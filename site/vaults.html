@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vaults · Pactolus</title>
+  <meta name="description" content="Pactolus vaults on Elysium: deposit once into a Uniswap v4 pool, and a keeper keeps the range centred and compounds the fees.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261209v9">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./">
+      <img src="assets/mark.svg" alt="" width="34" height="34">
+      <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
+    </a>
+    <nav id="nav">
+      <a href="pools.html">Pools</a>
+      <a href="vaults.html" aria-current="page">Vaults</a>
+      <a href="positions.html">Positions</a>
+      <a href="docs.html">Docs</a>
+      <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
+    </nav>
+    <div class="top-acts">
+      <button class="btn wallet" id="walletBtn" type="button">Connect wallet</button>
+      <button class="menu-btn" type="button" aria-controls="nav" aria-expanded="false" aria-label="Open menu"><span></span><span></span><span></span></button>
+    </div>
+  </header>
+
+  <section id="vaults" class="section pool-head">
+    <header class="sec-head no-plate">
+      <div>
+        <p class="eyebrow">The treasury</p>
+        <h1>Vaults</h1>
+        <p>Deposit once and let the vault do the work. Each vault holds one Uniswap v4 position; you hold shares. A keeper moves the range back around the price when it drifts, and the fees are folded back in.</p>
+      </div>
+    </header>
+    <div id="vaultList" class="vault-grid"><p class="muted">Reading the treasury…</p></div>
+  </section>
+
+  <div class="meander" aria-hidden="true"></div>
+
+  <section class="section how">
+    <figure class="plate"><img src="assets/plates/themis.jpg" alt="Themis weighs gold against a ship above a golden river"></figure>
+    <div>
+      <h2>How a vault works</h2>
+      <ol class="steps">
+        <li><b>Deposit</b> both tokens in the vault's current ratio (HYPE goes in natively). You receive vault shares.</li>
+        <li><b>Earn</b> swap fees from Uniswap v4 traders while price sits inside the vault's range. Fees are collected and added back into the vault automatically, so there is <b>nothing to claim</b>: each of your shares simply becomes worth more, and you receive the fees when you withdraw.</li>
+        <li><b>Re-centre.</b> When price nears an edge, the vault withdraws, swaps just enough to restore the ratio, and re-deposits around its anchor price, which follows the market by at most 5% a day. That keeps it earning, but it also locks in any loss from the move (impermanent loss).</li>
+        <li><b>Withdraw</b> any time, even if the vault is paused: you get your share of both tokens plus fees.</li>
+      </ol>
+      <h3>Before you deposit</h3>
+      <ul class="risks">
+        <li><b>Unaudited and capped.</b> The contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap.</li>
+        <li><b>Price moves can cost more than fees earn,</b> especially in a strong trend.</li>
+        <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="docs.html#reference">How it is bounded</a></li>
+        <li><b>10% performance fee</b> on the swap fees a vault earns. Nothing on deposits or withdrawals.</li>
+      </ul>
+      <p>Prefer to choose your own range? <a href="pools.html">Add liquidity directly</a> through Uniswap. · <a href="docs.html">Full documentation →</a></p>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="pools.html">Pools</a> · <a href="positions.html">Positions</a> · <a href="docs.html">Docs</a> · <a href="docs.html#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a></p>
+  </footer>
+
+  <dialog id="dlg">
+    <form method="dialog" class="dlg">
+      <button class="x" value="close" aria-label="Close">×</button>
+      <div id="dlgBody"></div>
+    </form>
+  </dialog>
+
+  <script src="js/nav.js?v=20261209v9"></script>
+  <script src="js/config.js?v=20261209v9"></script>
+  <script src="js/eth.js?v=20261209v9"></script>
+  <script src="js/lp.js?v=20261209v9"></script>
+  <script src="js/poolmath.js?v=20261209v9"></script>
+  <script src="js/wallet.js?v=20261209v9"></script>
+  <script src="js/app.js?v=20261209v9"></script>
+</body>
+</html>

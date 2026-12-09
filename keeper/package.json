@@ -1,0 +1,11 @@
+{
+  "name": "pactolus-keeper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node keeper.js"
+  },
+  "dependencies": {
+    "viem": "2.21.54"
+  }
+}

@@ -1,0 +1,28 @@
+# secrets — never commit
+*.key
+*.pem
+.env
+.env.*
+*.env
+
+# server / ops details stay private
+deploy/
+docs/OPERATIONS.md
+
+# generated / local
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+indexer/state/
+site/data/
+
+# internal drafts & large source art
+art-src/
+brand/x-posts/
+brand/x-posts.md
+keeper/keeper.v2-draft.js

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pactolus · Earn on Elysium liquidity</title>
+  <meta name="description" content="Earn trading fees on Elysium: add liquidity to Uniswap v4 pools yourself, or deposit into a Pactolus vault that keeps your range centred and compounds the fees.">
+  <script>(function go() { const t = { "#agora": "pools.html", "#vaults": "vaults.html" }[location.hash]; if (t) location.replace(t); addEventListener("hashchange", go, { once: true }); })();</script>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261209v9">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./">
+      <img src="assets/mark.svg" alt="" width="34" height="34">
+      <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
+    </a>
+    <nav id="nav">
+      <a href="pools.html">Pools</a>
+      <a href="vaults.html">Vaults</a>
+      <a href="positions.html">Positions</a>
+      <a href="docs.html">Docs</a>
+      <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
+    </nav>
+    <div class="top-acts">
+      <button class="btn wallet" id="walletBtn" type="button">Connect wallet</button>
+      <button class="menu-btn" type="button" aria-controls="nav" aria-expanded="false" aria-label="Open menu"><span></span><span></span><span></span></button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <figure class="plate hero-plate">
+      <img src="assets/plates/hero.jpg" alt="King Midas kneels at the river Pactolus as its water turns to gold">
+    </figure>
+    <div class="hero-copy">
+      <p class="eyebrow">Plate I · The river of gold</p>
+      <h1>Let the river<br>work your gold.</h1>
+      <p class="lede">Every swap on Elysium pays a fee to the people who provide its liquidity. Pactolus helps you become one of them: pick a Uniswap v4 pool and add liquidity yourself, or deposit into a vault that keeps your position working for you.</p>
+      <div class="cta">
+        <a class="btn gold" href="pools.html">Browse pools</a>
+        <a class="btn" href="vaults.html">Explore vaults</a>
+      </div>
+      <dl class="tally" id="tally">
+        <div><dt>V4 volume · 24h</dt><dd data-k="vol">—</dd></div>
+        <div><dt>LP fees paid · 24h</dt><dd data-k="fees">—</dd></div>
+        <div><dt>HYPE</dt><dd data-k="hype">—</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="token-strip" aria-label="$PCTLS token">
+    <p><b>$PCTLS</b> <span class="muted">· the Pactolus token on Elysium</span></p>
+    <button class="ca" type="button" data-copy="0xdcF07e937fc04aC32CA58d5C580753497451e4c0" title="Copy contract address"><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code><span class="ca-tag">Copy</span></button>
+    <p class="token-links"><a href="pool.html?id=0x1fd3749608ea07bb">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="docs.html#token">About</a></p>
+  </section>
+
+  <div class="meander" aria-hidden="true"></div>
+
+  <section class="section">
+    <header class="center-head">
+      <p class="eyebrow">Two ways to earn</p>
+      <h2>Choose how hands-on you want to be</h2>
+    </header>
+    <div class="ways">
+      <article class="vault way">
+        <figure class="plate small"><img src="assets/plates/amphorae.jpg" alt="Amphorae pour gold into channels that join one basin"></figure>
+        <div class="pair"><h3>Pools · do it yourself</h3><span class="badge in">Live</span></div>
+        <p class="sub">You choose the pool and the price range. Your tokens go straight into Uniswap's own contracts and you hold the position as an NFT in your wallet.</p>
+        <ul class="ticks">
+          <li>See where each pool's liquidity sits and what your range would have earned</li>
+          <li>Bring both tokens, or just one: we swap half for you on Uniswap (0.15% fee on that swap only)</li>
+          <li>No Pactolus fee when you bring both tokens; collect or remove any time</li>
+          <li>You move the range yourself when price leaves it</li>
+        </ul>
+        <div class="acts"><a class="btn gold" href="pools.html">Browse pools</a></div>
+      </article>
+      <article class="vault way">
+        <figure class="plate small"><img src="assets/plates/treasury-card.jpg" alt="A scribe counts gold in a temple treasury"></figure>
+        <div class="pair"><h3>Vaults · set and forget</h3><span class="badge in">Live · capped</span></div>
+        <p class="sub">Deposit once into a vault for one pool. A keeper moves the range back around the price when it drifts, and fees are folded back in automatically.</p>
+        <ul class="ticks">
+          <li>Type a dollar amount and pay with just HYPE: one click buys the other half and deposits</li>
+          <li>Fees compound into the position</li>
+          <li>Withdraw any time, even if a vault is paused</li>
+          <li>10% performance fee on earned fees · new and unaudited, so small caps</li>
+        </ul>
+        <div class="acts"><a class="btn gold" href="vaults.html">Explore vaults</a></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="section flow" aria-label="How adding liquidity works">
+    <ol class="flow-row">
+      <li><span>I</span><b>Pick a pool</b><small>Sorted by fees, with an honest APR estimate</small></li>
+      <li><span>II</span><b>Choose a range</b><small>See where liquidity sits and what your range earns</small></li>
+      <li><span>III</span><b>Add liquidity</b><small>Through Uniswap's own contracts, NFT to your wallet</small></li>
+      <li><span>IV</span><b>Collect &amp; manage</b><small>Fees, range status and removal under Positions</small></li>
+    </ol>
+  </section>
+
+  <section class="section home-lists">
+    <div>
+      <div class="panel-head"><h2>Top pools today</h2><a href="pools.html">All pools →</a></div>
+      <p class="muted small">Hookless Uniswap v4 pools by fees earned in the last 24h, with the estimated APR for $10k at ±5%.</p>
+      <div id="topPools" class="mini-list"><p class="muted">Gathering the merchants…</p></div>
+    </div>
+    <div>
+      <div class="panel-head"><h2>Vaults</h2><a href="vaults.html">All vaults →</a></div>
+      <p class="muted small">Live Pactolus vaults, what they hold and their estimated APR after fees.</p>
+      <div id="vaultMini" class="mini-list"><p class="muted">Reading the treasury…</p></div>
+    </div>
+  </section>
+
+  <div class="meander" aria-hidden="true"></div>
+
+  <section id="how" class="section how">
+    <figure class="plate"><img src="assets/plates/themis.jpg" alt="Themis weighs gold against a ship above a golden river"></figure>
+    <div>
+      <p class="eyebrow">Plate IV · The scales</p>
+      <h2>Weigh the risks</h2>
+      <ul class="risks">
+        <li><b>Price moves cost money.</b> As price moves, a position sells the rising token and holds more of the falling one (impermanent loss). Fees have to outrun that; in a strong trend they may not.</li>
+        <li><b>Out of range, no fees.</b> A position only earns while price is inside its range. Narrow ranges earn more per dollar but fall out of range sooner.</li>
+        <li><b>Estimates look backwards.</b> APR figures repeat the last 24 hours. Volume changes, and thin pools can show numbers that won't last.</li>
+        <li><b>Vaults are unaudited.</b> The Pactolus vault contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap. Withdrawals always work, even if a vault is paused. Direct liquidity uses only Uniswap's contracts.</li>
+      </ul>
+      <p><a href="docs.html">Read the full documentation →</a></p>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="pools.html">Pools</a> · <a href="vaults.html">Vaults</a> · <a href="positions.html">Positions</a> · <a href="docs.html">Docs</a> · <a href="docs.html#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a></p>
+  </footer>
+
+  <dialog id="dlg">
+    <form method="dialog" class="dlg">
+      <button class="x" value="close" aria-label="Close">×</button>
+      <div id="dlgBody"></div>
+    </form>
+  </dialog>
+
+  <script src="js/nav.js?v=20261209v9"></script>
+  <script src="js/config.js?v=20261209v9"></script>
+  <script src="js/eth.js?v=20261209v9"></script>
+  <script src="js/poolmath.js?v=20261209v9"></script>
+  <script src="js/wallet.js?v=20261209v9"></script>
+  <script src="js/app.js?v=20261209v9"></script>
+  <script>
+    document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+      const t = b.querySelector(".ca-tag");
+      try { await navigator.clipboard.writeText(b.dataset.copy); t.textContent = "Copied"; } catch { t.textContent = "Select & copy"; }
+      setTimeout(() => (t.textContent = "Copy"), 1600);
+    }));
+  </script>
+</body>
+</html>

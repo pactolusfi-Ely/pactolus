@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e7b94d"/>
+      <stop offset=".55" stop-color="#b5862b"/>
+      <stop offset="1" stop-color="#7d5514"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="#f3e9d2" stroke="#2b1d10" stroke-width="2"/>
+  <circle cx="32" cy="32" r="26.5" fill="none" stroke="#2b1d10" stroke-width=".8"/>
+  <!-- amphora, tipped -->
+  <g transform="rotate(-28 28 26)" fill="#2b1d10">
+    <path d="M24 9h8v3h-1.5c0 2 4.5 3.5 4.5 9.5 0 6.5-4 11-7 13-3-2-7-6.5-7-13 0-6 4.5-7.5 4.5-9.5H24z"/>
+    <path d="M20.5 15c-3 0-3.5 5 .5 6M35.5 15c3 0 3.5 5-.5 6" fill="none" stroke="#2b1d10" stroke-width="1.6"/>
+    <path d="M22.5 22h11M23 26h10" stroke="#e7b94d" stroke-width="1.1"/>
+  </g>
+  <!-- golden stream into a river -->
+  <path d="M38 21c3 4 3 9 1 14s-1 8 2 10" fill="none" stroke="url(#g)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M10 46c5-3 9 3 14 0s9-3 14 0 9 3 16 0" fill="none" stroke="url(#g)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M13 52c4-2.5 8 2.5 12 0s8-2.5 12 0 8 2.5 13 0" fill="none" stroke="#b5862b" stroke-width="1.6" stroke-linecap="round" opacity=".8"/>
+</svg>

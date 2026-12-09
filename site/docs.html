@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pactolus Docs · Liquidity vaults on Elysium</title>
+  <meta name="description" content="How Pactolus vaults work: deposits, withdrawals, re-centring, the reference price, fees, risks and contract details.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261209v9">
+</head>
+<body class="docs-page">
+  <header class="top">
+    <a class="brand" href="./">
+      <img src="assets/mark.svg" alt="" width="34" height="34">
+      <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
+    </a>
+    <nav id="nav">
+      <a href="pools.html">Pools</a>
+      <a href="vaults.html">Vaults</a>
+      <a href="positions.html">Positions</a>
+      <a href="docs.html" aria-current="page">Docs</a>
+      <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
+    </nav>
+    <div class="top-acts">
+      <button class="btn wallet" id="walletBtn" type="button">Connect wallet</button>
+      <button class="menu-btn" type="button" aria-controls="nav" aria-expanded="false" aria-label="Open menu"><span></span><span></span><span></span></button>
+    </div>
+  </header>
+
+  <div class="docs">
+    <aside class="toc" aria-label="Contents">
+      <p class="eyebrow">Contents</p>
+      <ol>
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#vault">How a vault works</a></li>
+        <li><a href="#deposit">Depositing</a></li>
+        <li><a href="#withdraw">Withdrawing</a></li>
+        <li><a href="#keeper">The keeper &amp; re-centring</a></li>
+        <li><a href="#reference">The reference price &amp; anchor</a></li>
+        <li><a href="#fees">Fees</a></li>
+        <li><a href="#agora">Reading the Agora</a></li>
+        <li><a href="#depth">Reading a pool page</a></li>
+        <li><a href="#risks">Risks</a></li>
+        <li><a href="#contracts">Contracts</a></li>
+        <li><a href="#token">$PCTLS token</a></li>
+        <li><a href="#roadmap">Roadmap: flywheel</a></li>
+        <li><a href="#faq">FAQ</a></li>
+        <li><a href="#glossary">Glossary</a></li>
+      </ol>
+    </aside>
+
+    <article class="doc">
+      <p class="eyebrow">The scrolls</p>
+      <h1>Pactolus documentation</h1>
+      <p class="lede">Pactolus runs automated liquidity vaults on <b>Uniswap v4</b> on <b>Elysium</b>, Kinetiq's Hyperliquid L2. You deposit a token pair once. The vault keeps a concentrated position near the current price, moves it when price wanders, and reinvests the trading fees it earns.</p>
+
+      <div class="callout warn">
+        <b>Status: pre-launch.</b> The vault contracts are tested against a fork of Elysium mainnet but are <b>not audited</b>. They are live on Elysium with a small deposit cap per vault.
+      </div>
+
+      <section id="overview">
+        <h2>Overview</h2>
+        <p>Providing liquidity on Uniswap v4 means picking a price range. A narrow range earns far more fees per dollar than a wide one, but only while price stays inside it. Once price leaves the range your position stops earning and sits entirely in one token. Keeping a narrow range earning means watching it and moving it by hand.</p>
+        <p>A Pactolus vault does that for you:</p>
+        <ul>
+          <li>Each vault is tied to <b>one Uniswap v4 pool</b>, for example HYPE/USDC 0.3%, and holds <b>one range position</b> in it.</li>
+          <li>Depositors receive <b>vault shares</b> (an ERC-20 token). Your shares are your fraction of everything the vault holds.</li>
+          <li>An off-chain <b>keeper</b> moves the range back around the price when price nears an edge, and reinvests fees.</li>
+          <li><b>Withdrawals are always open</b>, even if the vault is paused or the keeper is offline.</li>
+        </ul>
+        <p>Pactolus does not run its own exchange. Trades still happen in the ordinary Uniswap v4 pools that wallets and aggregators already route to, so the vault earns from volume that already exists on Elysium.</p>
+      </section>
+
+      <section id="vault">
+        <h2>How a vault works</h2>
+        <p>A vault owns:</p>
+        <ul>
+          <li><b>The position:</b> liquidity between a lower and an upper price in the pool.</li>
+          <li><b>Idle balances:</b> small amounts of either token that did not fit into the position, for example rounding leftovers or the unused side after a re-centre.</li>
+          <li><b>Pending fees:</b> fees the position has earned that haven't been collected yet.</li>
+        </ul>
+        <p>The vault's total value is the sum of all three, after the performance fee is taken off pending fees. Each share is worth <code>your shares ÷ total shares</code> of that total. Fees therefore raise the value of every share. No new shares are minted when fees come in.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 150" role="img" aria-label="A price axis with the vault range as a gold band around the current price, and re-centre trigger zones at each edge">
+            <line x1="20" y1="110" x2="620" y2="110" class="ax"/>
+            <rect x="170" y="50" width="300" height="60" class="band"/>
+            <rect x="170" y="50" width="45" height="60" class="edge"/>
+            <rect x="425" y="50" width="45" height="60" class="edge"/>
+            <line x1="330" y1="36" x2="330" y2="118" class="now"/>
+            <text x="330" y="28" class="lbl now-t">price now</text>
+            <text x="170" y="134" class="lbl">lower</text>
+            <text x="470" y="134" class="lbl">upper</text>
+            <text x="192" y="44" class="lbl sm">re-centre zone</text>
+            <text x="448" y="44" class="lbl sm">re-centre zone</text>
+            <text x="320" y="86" class="lbl band-t">earning fees</text>
+          </svg>
+          <figcaption>The position earns while price is inside the band. When price drifts into the outer 15% on either side, the keeper moves the band back around the price.</figcaption>
+        </figure>
+        <p>Native HYPE is supported directly: in HYPE pairs HYPE is <code>currency0</code>, and you send it as plain HYPE with no wrapping.</p>
+      </section>
+
+      <section id="deposit">
+        <h2>Depositing</h2>
+        <ol>
+          <li>Connect a browser wallet (Rabby, MetaMask or any EIP-6963 wallet). The site will ask to add or switch to Elysium (chain ID 99901).</li>
+          <li>Open a vault and enter how much of each token you are willing to put in.</li>
+          <li>Approve the non-HYPE token once, then confirm the deposit.</li>
+        </ol>
+        <p>A vault only accepts tokens <b>in its current ratio</b>. You give the most you're willing to deposit of each token, and the vault takes as much as fits that ratio. Any HYPE it doesn't use is sent straight back in the same transaction, and any unused ERC-20 tokens are simply never pulled from your wallet.</p>
+        <p>A deposit is refused if:</p>
+        <ul>
+          <li>the vault is <b>paused</b>;</li>
+          <li>the <b>reference price</b> is stale or the pool price is too far from it (see <a href="#reference">below</a>). This protects you from depositing into a manipulated price;</li>
+          <li>it would push total shares past the vault's <b>deposit cap</b>;</li>
+          <li>you would receive fewer shares than the minimum you set (slippage protection).</li>
+        </ul>
+        <p>Before minting shares, each deposit first collects the fees earned so far. You therefore buy in at a price that includes everything the vault has already earned, and existing holders are not diluted.</p>
+        <p class="note">The very first deposit into a vault permanently locks 1,000 wei of shares at a dead address. This is a standard defence against share-price inflation attacks and costs a negligible amount.</p>
+      </section>
+
+      <section id="withdraw">
+        <h2>Withdrawing</h2>
+        <p>Burn any number of shares and receive your exact pro-rata slice of:</p>
+        <ul>
+          <li>the vault's idle balances;</li>
+          <li>the liquidity in the position;</li>
+          <li>the fees earned, after the performance fee.</li>
+        </ul>
+        <p>You get both tokens back. The split depends on where price sits in the range: near the lower edge you get mostly the first token, near the upper edge mostly the second.</p>
+        <p>Withdrawals <b>never depend on the keeper or the reference price</b> and work while the vault is paused. You can set minimum amounts for each token, and the transaction reverts if you would receive less.</p>
+      </section>
+
+      <section id="keeper">
+        <h2>The keeper &amp; re-centring</h2>
+        <p>The keeper is a bot run by Pactolus that checks every vault about every 30 seconds. In v3 it no longer decides <i>where</i> the range goes or <i>how much</i> to swap. The vault contract decides both; the keeper only decides <i>when</i>.</p>
+        <ol>
+          <li><b>Posts a reference price.</b> It keeps a rolling median of the last ten price samples (about five minutes) and posts it on-chain when the stored reference is getting old or price has moved. The contract only accepts a post that moves <b>toward</b> the live pool price, never past it, by at most <b>0.5%</b>, and at most once every <b>2 minutes</b>.</li>
+          <li><b>Re-centres.</b> When the price comes within 15% of the range width from either edge, or leaves the range, the keeper calls <code>rebalance()</code>. It takes no arguments. The vault:
+            <ul>
+              <li>removes the liquidity;</li>
+              <li>picks the new range itself: the same width, centred on its slow <b>anchor</b> price (see <a href="#reference">below</a>);</li>
+              <li>swaps only as much as the new range needs, and never at a price worse than <b>0.5%</b> from the anchor;</li>
+              <li>re-adds everything.</li>
+            </ul>
+            A vault re-centres at most once every 10 minutes.</li>
+          <li><b>Compounds and claims.</b> Every 6 hours it adds earned fees back into the position. Once a day it sends the performance fee to the fee address. Anyone can call <code>compound()</code> and <code>claimFees()</code>.</li>
+        </ol>
+        <p><b>What the keeper cannot do:</b> withdraw funds, mint shares, change fees, change the cap, send tokens anywhere, choose the range or set the swap price. The owner is not a keeper and cannot act as one.</p>
+      </section>
+
+      <section id="reference">
+        <h2>The reference price and the anchor</h2>
+        <p>Uniswap v4 pools have no built-in time-weighted average price (TWAP). Without one, an attacker could push the pool price with a large swap and then deposit at the distorted price, or trick a re-centre into selling at a bad price. Pactolus uses two prices instead:</p>
+        <ul>
+          <li><b>Reference price.</b> Follows the market within minutes. Deposits, compounds and re-centres revert unless it is at most <b>15 minutes</b> old and the pool price is within <b>1.5%</b> of it.</li>
+          <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>5% per day</b>. The vault centres every new range on the anchor and only swaps near it.</li>
+        </ul>
+        <p>So even a keeper working with someone who moves the pool price cannot make the vault buy high and sell low in a hurry. In tests that replayed the attacks found in earlier reviews (repeated sandwiches, walking the reference up step by step), the vault lost nothing.</p>
+        <p><b>The trade-off:</b> after a large, genuine move, the vault waits for the anchor to catch up before re-centring all the way. Meanwhile the position may sit near or outside its range and earn less. Deposits pause for a few minutes after sharp moves. Withdrawals are never affected.</p>
+      </section>
+
+      <section id="fees">
+        <h2>Fees</h2>
+        <table class="spec">
+          <tr><th>Deposit fee</th><td>None</td></tr>
+          <tr><th>Withdrawal fee</th><td>None</td></tr>
+          <tr><th>Management fee</th><td>None</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the Pactolus treasury <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>, which uses it to buy back $PCTLS.</td></tr>
+          <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
+          <tr><th>Uniswap pool fee</th><td>Paid by traders to the pool (for example 0.3%). This is what the vault earns.</td></tr>
+          <tr><th>Re-centring swap</th><td>When the keeper swaps to rebalance, the vault pays the pool fee on that swap like any trader would. This cost is shared by all holders.</td></tr>
+        </table>
+        <p>If the owner changes the performance fee, fees earned before the change are charged at the old rate.</p>
+      </section>
+
+      <section id="agora">
+        <h2>Reading the Agora</h2>
+        <p>The Agora lists every Uniswap pool on Elysium that traded in the last 24 hours, refreshed about every 3 minutes from on-chain swap events. Prices come from the pools themselves and are converted to USD using the HYPE price on Hyperliquid.</p>
+        <dl class="defs">
+          <dt>Volume 24h</dt><dd>The USD value of tokens traders sold into the pool over the last 24 hours.</dd>
+          <dt>Fees 24h</dt><dd>The swap fees liquidity providers earned in that time, using the fee that applied to each swap. This matters for pools whose hook changes the fee.</dd>
+          <dt>Depth ±2%</dt><dd>The USD value of liquidity within 2% of the current price, which is roughly what a trade can absorb before moving price 2%.</dd>
+          <dt>Range APR</dt><dd>What liquidity concentrated <b>±10%</b> around price would earn per year at today's fee rate. It is calculated as 24h fees × 365 ÷ the value of liquidity in that ±10% band. It is hidden when that band holds less than $10k, because then a single LP or a few swaps would dominate the figure. It is a guide, not a promise: yesterday's volume does not guarantee tomorrow's.</dd>
+          <dt>Est. APR (on a vault)</dt><dd>The pool's Range APR scaled by how much narrower the vault's range is than ±10%, capped at 4×. It does not include the cost of re-centring or impermanent loss.</dd>
+          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Pactolus only creates vaults on <b>hookless</b> pools by default.</dd>
+        </dl>
+      </section>
+
+      <section id="depth">
+        <h2>Reading a pool page</h2>
+        <p>Pick any pool in the <a href="pools.html">Pools</a> list to open its page. It shows where liquidity actually sits in that pool, what new liquidity would have earned, and lets you add yours. It covers every active Uniswap v4 pool (up to 200, by fees). Every few minutes the indexer reads each pool's initialised ticks within 50% of the current price, directly from the Uniswap v4 StateView contract, and rebuilds the liquidity curve from them.</p>
+        <dl class="defs">
+          <dt>The chart</dt><dd>The USD value of liquidity in each price step around the current price. Bars left of the line are held in the second token of the pair, bars right of it in the first. Tall bars are where trades meet resistance; gaps are where price can move quickly. Hatched areas are outside the scanned window.</dd>
+          <dt>Depth −2% / +2%</dt><dd>The USD of liquidity between the current price and 2% below or above it. This is roughly what a trade has to swap to push price that far.</dd>
+          <dt>Est. APR ±5%</dt><dd>What a new $10k position spread over ±5% around price would have earned over the last 24 hours. The indexer records the price range of every hour, so only fees paid while price was inside that ±5% count. The position then gets its share of those fees in proportion to its liquidity against the liquidity active at today's price. Pools with under $10k of liquidity within ±10% show "thin" instead, because a handful of swaps would dominate the figure.</dd>
+          <dt>Place liquidity</dt><dd>The same estimate for any amount and range you choose, with the token amounts you would need to deposit and how much of the last 24 hours price spent inside the range. Narrow ranges in volatile pools look rich per dollar but are rarely in range, and this shows it. Thin pools show no APR, and a warning appears when your deposit would be a large share of the pool's liquidity. It ignores impermanent loss and the cost of moving the range when price leaves it.</dd>
+        </dl>
+        <h3>Adding liquidity directly</h3>
+        <p>The <b>Add liquidity</b> button puts your tokens straight into the pool through <b>Uniswap's own v4 contracts</b>: the Uniswap v4 PositionManager (<code>0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518</code>) and Uniswap's Permit2 (<code>0x000000000022D473030F116dDEE9F6B43aC78BA3</code>). Pactolus deploys no contract for this and never holds your tokens. You receive a Uniswap position NFT in your wallet.</p>
+        <ol>
+          <li><b>Approve</b> each non-HYPE token for Permit2, once per token.</li>
+          <li><b>Allow</b> the PositionManager to take exactly this deposit's amount through Permit2. The allowance expires after one hour.</li>
+          <li><b>Add liquidity.</b> You deposit at most the amounts shown. If the price moves more than about 0.5% before the transaction lands, Uniswap refuses it and nothing is spent. Unused HYPE is refunded in the same transaction.</li>
+        </ol>
+        <p><b>Paying with one token.</b> In the Add liquidity dialog you can choose <b>Pay with: Only HYPE</b> (or only the other token). Uniswap's own Universal Router (<code>0xa13f7611115752deb2b13813bdde16a5073e4b45</code>) first swaps about half of it into the other token in the same pool, refusing the swap if it would return less than 99% of the quote, and then both go into your position as above. On the swapped half you pay the pool's fee, which goes to the pool's liquidity providers, plus a <b>0.15% Pactolus fee</b> taken from the swap's output inside the same Uniswap router transaction (the way Uniswap's own app charges its fee). Paying with both tokens has no Pactolus fee.</p>
+        <p>Under <b>Your positions</b> you see every Uniswap v4 position in your wallet, on any pool, with its range, what it holds and the fees waiting to be collected. You can collect fees or remove 25–100% of a position at any time; removals are refused if the price moves more than 1% while they are in flight. Unlike a Pactolus vault, a direct position is <b>not</b> moved for you: when price leaves your range it stops earning until you remove it and add again. Only hookless pools can be added from Pactolus.</p>
+      </section>
+
+      <section id="risks">
+        <h2>Risks</h2>
+        <p>Please read these before depositing.</p>
+        <ul class="risks">
+          <li><b>Smart contract risk.</b> The contracts have not been audited. A bug could lose funds. Deposit caps limit how much is at risk while that holds.</li>
+          <li><b>Impermanent loss.</b> As price moves, the vault ends up holding more of whichever token is falling. Re-centring makes that loss permanent, because it rebalances at the new price. A strongly trending market can cost more than the fees earned. Narrow ranges earn more fees but re-centre more often.</li>
+          <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and the swap price. Because there is no on-chain price oracle, a compromised keeper working with a price manipulator could still drag the anchor by up to 5% a day and make the vault trade at slightly worse prices than the market. That is the bound, not the expected case, and the owner can remove a keeper instantly. The owner can pause deposits, change the cap and fee recipient and remove the keeper at once. Adding a new keeper, changing the performance fee (up to 20%), changing safety settings or handing over ownership each waits <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
+          <li><b>Keeper downtime.</b> If the keeper stops, the position stays where it is: price may leave the range and stop earning, and deposits stop once the reference goes stale. Withdrawals keep working.</li>
+          <li><b>Token risk.</b> A vault is only as safe as the tokens in it. If either token loses its value or is a malicious contract, the vault's value falls with it.</li>
+          <li><b>Chain and Uniswap risk.</b> Pactolus depends on Elysium and the Uniswap v4 PoolManager working correctly.</li>
+        </ul>
+      </section>
+
+      <section id="contracts">
+        <h2>Contracts</h2>
+        <table class="spec addr">
+          <tr><th>Network</th><td>Elysium · chain ID <code>99901</code> · RPC <code>https://rpc.elysium.kinetiq.xyz</code></td></tr>
+          <tr><th>Uniswap v4 PoolManager</th><td><code>0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1</code></td></tr>
+          <tr><th>Uniswap v4 StateView</th><td><code>0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE</code></td></tr>
+          <tr><th>$PCTLS token</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
+          <tr><th>PactolusFactoryV3</th><td><code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code></td></tr>
+          <tr><th>Vault HYPE/KNTQ 0.3%</th><td><code>0x1120fCb6e89fB4438eFd5F611F8d72e1b06f0180</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3%</th><td><code>0x02Be79df08550BB9d3f269461fc078F33fD35f43</code></td></tr>
+          <tr><th>Treasury (fee address)</th><td><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></td></tr>
+          <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, safety settings and ownership</td></tr>
+        </table>
+        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0x1032d872335c5dB0b213366e4932B652E4Cd8A15" target="_blank" rel="noopener">Elysium explorer</a>. The earlier v1 vaults (factory <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>) are retired: withdrawals still work, deposits are closed.</p>
+        <h3>PactolusVault: public functions</h3>
+        <table class="spec fn">
+          <tr><th><code>deposit(amount0Max, amount1Max, minShares, to)</code></th><td>Payable. Deposits up to the given amounts in the vault's ratio and mints shares to <code>to</code>. Unused HYPE is refunded.</td></tr>
+          <tr><th><code>withdraw(shares, amount0Min, amount1Min, to)</code></th><td>Burns shares and sends the pro-rata tokens to <code>to</code>. Always available.</td></tr>
+          <tr><th><code>compound()</code></th><td>Anyone can call it. Collects fees and adds them to the position.</td></tr>
+          <tr><th><code>getTotalAmounts()</code></th><td>Everything the vault owns in token0 and token1, net of the performance fee.</td></tr>
+          <tr><th><code>pendingFees()</code></th><td>Uncollected fees in the position, before the performance fee.</td></tr>
+          <tr><th><code>lower()</code>, <code>upper()</code>, <code>sqrtPrice()</code></th><td>The current range ticks and the pool price.</td></tr>
+          <tr><th><code>poolId()</code>, <code>currency0()</code>, <code>currency1()</code>, <code>fee()</code></th><td>The Uniswap v4 pool the vault provides liquidity to.</td></tr>
+          <tr><th><code>refSqrtPriceX96()</code>, <code>anchorSqrtPriceX96()</code></th><td>The reference price and the slow anchor the next range is centred on.</td></tr>
+          <tr><th><code>claimFees()</code></th><td>Anyone can call it. Sends the accrued performance fee to the fee address.</td></tr>
+        </table>
+        <p>Vault shares are a standard ERC-20 with 18 decimals and can be transferred freely.</p>
+      </section>
+
+      <section id="token">
+        <h2>$PCTLS token</h2>
+        <p><b>$PCTLS</b> (PACTOLUS) is the Pactolus token. It launched on <b>Montra</b>, the Elysium launchpad, and trades against HYPE on a Uniswap v4 pool that uses Montra's hook.</p>
+        <table class="spec addr">
+          <tr><th>Contract</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
+          <tr><th>Network</th><td>Elysium · chain ID <code>99901</code></td></tr>
+          <tr><th>Symbol · decimals</th><td>PCTLS · 18</td></tr>
+          <tr><th>Total supply</th><td>1,000,000,000</td></tr>
+          <tr><th>Main pool</th><td>HYPE/PCTLS · Uniswap v4 · Montra hook · <a href="pool.html?id=0x1fd3749608ea07bb">pool page</a></td></tr>
+        </table>
+        <p>Check the address on the <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Elysium explorer</a> before you buy. This address, the one on <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">@pactolus_fi</a> and the one on this site are the only official ones. Any other token named Pactolus or PCTLS is not ours.</p>
+        <p class="note">The token is not needed to use Pactolus. Pools and vaults work the same with or without it. Holding it gives no claim on vault deposits or fees.</p>
+      </section>
+
+      <section id="roadmap">
+        <h2>Roadmap: flywheel</h2>
+        <div class="callout"><b>Planned, not live yet.</b> This describes what we intend to build. Details may change, and nothing here is a promise of returns.</div>
+        <p>The plan is to turn the treasury's share of $PCTLS trading fees into lasting liquidity rather than spending it:</p>
+        <ol>
+          <li><b>Fees → liquidity.</b> The treasury's share is added, automatically and on a schedule, as liquidity: into a hookless PCTLS/HYPE pool on Uniswap v4, managed by a Pactolus vault that keeps the range centred and compounds fees. (Pactolus vaults only accept hookless pools, so this is a separate pool from the Montra one.)</li>
+          <li><b>Liquidity → fees.</b> That liquidity earns trading fees like any other position, and deepens the market for the token.</li>
+          <li><b>Fees → buybacks.</b> The fees earned are used to buy $PCTLS back on the open market, in small amounts over time rather than one large buy, so the purchases can't be front-run.</li>
+        </ol>
+        <p>A treasury bot will run this the same way the vault keeper runs today. The treasury is <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>: it already holds treasury liquidity in both Pactolus vaults and receives the vaults' 10% performance fee. Before the bot goes live we will publish the exact rules (how much goes where, and how often), so anyone can follow every step on-chain.</p>
+        <p class="note">The usual risks apply: liquidity paired with the token loses value if the token's price falls (impermanent loss), fees depend on trading volume, and the contracts involved are unaudited and will start with capped amounts.</p>
+      </section>
+
+      <section id="faq">
+        <h2>FAQ</h2>
+        <details><summary>Why build on Uniswap instead of a new exchange?</summary><p>Almost all swap volume on Elysium already flows through Uniswap v4 (about $13M a day), and every wallet and aggregator routes there. A new exchange would start with empty pools and no routing. Building on Uniswap means vault liquidity earns from that existing flow from day one.</p></details>
+        <details><summary>Can I lose money?</summary><p>Yes. See <a href="#risks">Risks</a>. The main ways are impermanent loss in a trending market and smart contract risk.</p></details>
+        <details><summary>Why was my deposit refused with "price is moving fast" or "reference price is refreshing"?</summary><p>The pool price is more than 1.5% from the reference price, or the reference is older than 15 minutes. This usually clears within a few minutes once the keeper posts a new reference.</p></details>
+        <details><summary>Why do I get back a different mix of tokens than I put in?</summary><p>Your share of the vault is a share of the position, and the position's token mix changes as price moves through the range. The value of what you get back is your fraction of the vault's total value at that moment.</p></details>
+        <details><summary>What happens if Pactolus disappears?</summary><p>Withdrawals need no keeper, no site and no owner. You can call <code>withdraw</code> on the vault contract directly from a block explorer or any wallet that can send contract calls.</p></details>
+        <details><summary>Why only hookless pools?</summary><p>A hook can charge, block or redirect liquidity changes. A vault on a hooked pool is only as safe as that hook's code, so the factory refuses hooked pools unless one has been explicitly reviewed.</p></details>
+      </section>
+
+      <section id="glossary">
+        <h2>Glossary</h2>
+        <dl class="defs">
+          <dt>Range / ticks</dt><dd>The price interval a position provides liquidity in. Uniswap measures prices in ticks: each tick is a 0.01% step, and ranges must start and end on multiples of the pool's tick spacing.</dd>
+          <dt>Re-centre</dt><dd>Removing the position and re-adding it around the current price, keeping the same width.</dd>
+          <dt>Compound</dt><dd>Adding collected fees back into the position so they earn fees too.</dd>
+          <dt>Reference price</dt><dd>A recent, settled pool price the keeper posts on-chain. Risky actions are checked against it.</dd>
+          <dt>Performance fee</dt><dd>The protocol's cut of the swap fees a vault earns.</dd>
+          <dt>Deposit cap</dt><dd>The maximum total shares a vault will issue.</dd>
+          <dt>Hook</dt><dd>Custom code a Uniswap v4 pool runs on swaps or liquidity changes.</dd>
+        </dl>
+      </section>
+    </article>
+  </div>
+
+  <footer class="foot">
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="./">Back to the app</a> · <a href="docs.html#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a></p>
+  </footer>
+  <dialog id="dlg">
+    <form method="dialog" class="dlg">
+      <button class="x" value="close" aria-label="Close">×</button>
+      <div id="dlgBody"></div>
+    </form>
+  </dialog>
+  <script src="js/nav.js?v=20261209v9"></script>
+  <script src="js/config.js?v=20261209v9"></script>
+  <script src="js/eth.js?v=20261209v9"></script>
+  <script src="js/poolmath.js?v=20261209v9"></script>
+  <script src="js/wallet.js?v=20261209v9"></script>
+</body>
+</html>

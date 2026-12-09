@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pools · Pactolus</title>
+  <meta name="description" content="Every Uniswap pool on Elysium that traded in the last 24 hours, with volume, fees, depth and an honest APR estimate. Pick one to add liquidity.">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261209v9">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./">
+      <img src="assets/mark.svg" alt="" width="34" height="34">
+      <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
+    </a>
+    <nav id="nav">
+      <a href="pools.html" aria-current="page">Pools</a>
+      <a href="vaults.html">Vaults</a>
+      <a href="positions.html">Positions</a>
+      <a href="docs.html">Docs</a>
+      <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
+    </nav>
+    <div class="top-acts">
+      <button class="btn wallet" id="walletBtn" type="button">Connect wallet</button>
+      <button class="menu-btn" type="button" aria-controls="nav" aria-expanded="false" aria-label="Open menu"><span></span><span></span><span></span></button>
+    </div>
+  </header>
+
+  <section id="agora" class="section pool-head">
+    <header class="sec-head no-plate">
+      <div>
+        <p class="eyebrow">The agora</p>
+        <h1>Pools</h1>
+        <p>Every Uniswap pool on Elysium that traded in the last 24 hours. Pick one to see where its liquidity sits and add yours, with both tokens or just one. <em>Est. APR</em> is what $10k spread ±5% around today's price would have earned from the fees paid while price was in that range: a guide, not a promise.</p>
+      </div>
+    </header>
+    <dl class="tally pools-tally">
+      <div><dt>V4 volume · 24h</dt><dd data-k="vol">—</dd></div>
+      <div><dt>LP fees paid · 24h</dt><dd data-k="fees">—</dd></div>
+      <div><dt>HYPE</dt><dd data-k="hype">—</dd></div>
+    </dl>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Search a token…" autocomplete="off">
+      <label><input type="checkbox" id="hookless"> Hookless pools only</label>
+      <label><input type="checkbox" id="minvol" checked> Over $1k volume</label>
+      <span class="muted" id="updated"></span>
+    </div>
+    <div class="table-wrap">
+      <table class="pools agora">
+        <thead><tr>
+          <th data-s="pair">Pair</th>
+          <th data-s="venue">Venue · fee</th>
+          <th data-s="vol24h" class="num">Volume 24h</th>
+          <th data-s="fees24h" class="num">Fees 24h</th>
+          <th data-s="depth2" class="num">Depth ±2%</th>
+          <th data-s="apr" class="num">Est. APR</th>
+          <th class="act"><span class="sr">Action</span></th>
+        </tr></thead>
+        <tbody id="poolRows"><tr><td colspan="7" class="muted">Gathering the merchants…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="note muted">Prefer not to manage a range? <a href="vaults.html">Vaults</a> keep it centred for you.</p>
+  </section>
+
+  <footer class="foot">
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="vaults.html">Vaults</a> · <a href="positions.html">Positions</a> · <a href="docs.html">Docs</a> · <a href="docs.html#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a></p>
+  </footer>
+
+  <dialog id="dlg">
+    <form method="dialog" class="dlg">
+      <button class="x" value="close" aria-label="Close">×</button>
+      <div id="dlgBody"></div>
+    </form>
+  </dialog>
+
+  <script src="js/nav.js?v=20261209v9"></script>
+  <script src="js/config.js?v=20261209v9"></script>
+  <script src="js/eth.js?v=20261209v9"></script>
+  <script src="js/poolmath.js?v=20261209v9"></script>
+  <script src="js/wallet.js?v=20261209v9"></script>
+  <script src="js/app.js?v=20261209v9"></script>
+</body>
+</html>

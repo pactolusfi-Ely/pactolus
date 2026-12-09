@@ -1,0 +1,135 @@
+// Shared header wallet button + dialog helpers for every page (window.UI).
+// Reconnects silently to the last wallet, so moving between pages keeps you connected.
+(() => {
+  const C = window.PACTOLUS, E = window.ETH, esc = window.PM.esc;
+  const $ = (id) => document.getElementById(id);
+  const dlg = $("dlg");
+
+  const show = (html) => { $("dlgBody").innerHTML = html; if (!dlg.open) dlg.showModal(); return $("dlgBody"); };
+  const close = () => dlg.open && dlg.close();
+  const short = (a) => a.slice(0, 6) + "…" + a.slice(-4);
+  const txLink = (h) => `<a href="${C.explorer}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}…</a>`;
+
+  function friendly(e) {
+    const m = e?.message || String(e);
+    if (/user rejected|denied|4001/i.test(m)) return "Cancelled in the wallet.";
+    if (/insufficient funds/i.test(m)) return "Not enough HYPE for this amount plus gas.";
+    if (/StaleReference|stale/i.test(m)) return "The vault's reference price is refreshing. Try again in a minute.";
+    if (/PriceDeviation/i.test(m)) return "Pool price is moving fast right now. Try again shortly.";
+    if (/CapExceeded/i.test(m)) return "This deposit would exceed the vault's cap.";
+    if (/revert/i.test(m)) return "The transaction was refused on-chain, most likely because the price moved. Reopen this and try again.";
+    return m.length > 180 ? m.slice(0, 180) + "…" : m;
+  }
+
+  const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+
+  // Shown when no extension is visible: point to WalletConnect, a wallet app's own browser, or the extension's site access.
+  function noWallet() {
+    const here = location.host + location.pathname + location.search;
+    return isMobile()
+      ? `<p class="muted">Or open Pactolus inside your wallet app's browser:</p>
+         <a class="btn ghost" href="https://metamask.app.link/dapp/${esc(here)}">Open in MetaMask app</a>`
+      : `<p class="muted">No wallet extension found in this browser. Use WalletConnect with your phone, or install <a href="https://rabby.io" target="_blank" rel="noopener">Rabby</a> / <a href="https://metamask.io" target="_blank" rel="noopener">MetaMask</a>. If one is installed, allow it on this site (extension icon → site access) and <a href="#" id="wReload">reload</a>.</p>`;
+  }
+
+  const WC_ICON = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#3b99fc"/><path fill="#fff" d="M7.3 9.4c2.6-2.5 6.8-2.5 9.4 0l.3.3a.3.3 0 0 1 0 .5l-1.1 1a.2.2 0 0 1-.2 0l-.4-.4a4.7 4.7 0 0 0-6.5 0l-.5.4a.2.2 0 0 1-.2 0l-1-1a.3.3 0 0 1 0-.5l.2-.3Zm11.6 2.1 1 .9c.1.2.1.4 0 .5l-4.3 4.2a.4.4 0 0 1-.5 0l-3-3a.1.1 0 0 0-.2 0l-3 3a.4.4 0 0 1-.5 0L4.1 13a.3.3 0 0 1 0-.5l1-1a.4.4 0 0 1 .4 0l3 3h.2l3-3a.4.4 0 0 1 .5 0l3 3h.2l3-3a.4.4 0 0 1 .5 0Z"/></svg>`;
+
+  function openWallets(then, retried) {
+    if (!retried) window.dispatchEvent(new Event("eip6963:requestProvider"));
+    const list = [...E.wallets.values()];
+    // wallets can announce a moment after the page loads: wait briefly once before deciding
+    if (!list.length && !window.ethereum && !retried) { show(`<h3>Connect a wallet</h3><p class="sub">Looking for wallets…</p>`); return setTimeout(() => openWallets(then, true), 600); }
+    const ext = list.length ? list.map((w) => `<button type="button" class="btn" data-w="${w.info.uuid}"><img src="${esc(w.info.icon)}" alt="">${esc(w.info.name)}</button>`).join("")
+      : window.ethereum ? `<button type="button" class="btn" data-w="">Browser wallet</button>` : "";
+    const wc = C.wcProjectId ? `<button type="button" class="btn" id="wcBtn">${WC_ICON}WalletConnect${isMobile() ? "" : " (phone wallet)"}</button>` : "";
+    const body = show(`<h3>Connect a wallet</h3><p class="sub">Wallets on Elysium (chain ${C.chainId}).</p>
+      <div class="walletlist">${ext}${wc}${ext ? "" : noWallet()}</div>
+      <p class="err" id="wst"></p>`);
+    body.querySelector("#wReload")?.addEventListener("click", (e) => { e.preventDefault(); location.reload(); });
+    body.querySelector("#wcBtn")?.addEventListener("click", () => openWC(then));
+    E.loadWC?.().catch(() => {}); // warm up so the QR appears quickly
+    body.querySelectorAll("[data-w]").forEach((b) => b.addEventListener("click", async () => {
+      try { await E.connect(b.dataset.w); close(); then?.(); } catch (e) { $("wst").textContent = friendly(e); }
+    }));
+  }
+
+  // WalletConnect: QR code on desktop, wallet-app links on phones.
+  function openWC(then) {
+    let live = true;
+    const body = show(`<h3>WalletConnect</h3><p class="sub">Preparing a secure link…</p><div id="wcArea" class="wc-area"></div><p class="err" id="wst"></p>`);
+    const stop = () => { live = false; E.cancelWC(); };
+    dlg.addEventListener("close", stop, { once: true });
+    const onUri = (uri) => {
+      if (!live) return;
+      const u = encodeURIComponent(uri);
+      const sub = body.querySelector(".sub");
+      if (isMobile()) {
+        sub.textContent = "Pick your wallet app, approve there, then come back to this page.";
+        $("wcArea").innerHTML = `<div class="walletlist">
+          <a class="btn" href="https://metamask.app.link/wc?uri=${u}">MetaMask</a>
+          <a class="btn" href="https://rnbwapp.com/wc?uri=${u}">Rainbow</a>
+          <a class="btn" href="https://link.trustwallet.com/wc?uri=${u}">Trust Wallet</a>
+          <a class="btn" href="${esc(uri)}">Other wallet app</a>
+          <button type="button" class="btn ghost" id="wcCopy">Copy link</button></div>`;
+      } else {
+        sub.textContent = "Scan with your phone wallet (MetaMask, Rabby, Rainbow…), then approve there.";
+        const q = window.WCKit.qrcode(0, "M"); q.addData(uri); q.make();
+        $("wcArea").innerHTML = `<div class="wc-qr">${q.createSvgTag({ cellSize: 4, margin: 3, scalable: true })}</div>
+          <button type="button" class="btn ghost" id="wcCopy">Copy link</button>`;
+      }
+      $("wcCopy")?.addEventListener("click", async (e) => { try { await navigator.clipboard.writeText(uri); e.target.textContent = "Copied"; } catch {} });
+    };
+    E.connectWC(onUri).then(() => {
+      if (!live) return;
+      dlg.removeEventListener("close", stop); close(); then?.();
+    }).catch((e) => {
+      if (!live) return;
+      $("wst").textContent = /Elysium|chain|namespace|99901|unsupported/i.test(e?.message || "")
+        ? "This wallet doesn't support Elysium over WalletConnect. Try MetaMask or Rabby." : friendly(e);
+    });
+  }
+
+  function openAccount() {
+    const body = show(`<h3>Your wallet</h3><p class="sub">${esc(E.W.name || "Browser wallet")} · Elysium</p>
+      <p class="mono-addr">${esc(E.W.address)}</p>
+      <div class="acts-col">
+        <a class="btn gold" href="positions.html">Your positions</a>
+        <a class="btn" href="${C.explorer}/address/${E.W.address}" target="_blank" rel="noopener">View on explorer</a>
+        <button type="button" class="btn ghost" id="discBtn">Disconnect</button>
+      </div>`);
+    body.querySelector("#discBtn").addEventListener("click", () => { E.disconnect(); close(); });
+  }
+
+  /** run `fn` with a connected wallet, asking to connect first if needed */
+  const withWallet = (fn) => (E.W.address ? fn() : openWallets(fn));
+
+  const btn = $("walletBtn");
+  btn?.addEventListener("click", () => (E.W.address ? openAccount() : openWallets()));
+  document.addEventListener("pactolus:account", () => {
+    if (!btn) return;
+    btn.textContent = E.W.address ? short(E.W.address) : "Connect wallet";
+    btn.classList.toggle("on", !!E.W.address);
+  });
+  document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
+
+  // ---- Pactolus TVL bar above the header on every page (data/stats.json from the indexer)
+  (async () => {
+    try {
+      const r = await fetch("data/stats.json", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json(), usd = window.PM.usd;
+      const bar = document.createElement("div");
+      bar.className = "statbar";
+      bar.innerHTML = `<div class="statbar-in">
+        <span class="sb-main"><i>Pactolus TVL</i><b>${usd(d.tvl)}</b></span>
+        <a href="vaults.html"><i>In vaults</i><b>${usd(d.vaults.tvl)}</b></a>
+        <a href="positions.html"><i>Direct positions</i><b>${usd(d.direct.tvl)}</b><small>${d.direct.positions}</small></a>
+        <a href="pools.html" class="sb-wide"><i>Elysium v4 volume 24h</i><b>${usd(d.uniswapV4.vol24h)}</b></a>
+        <span class="sb-wide"><i>HYPE</i><b>$${(d.hypeUsd || 0).toFixed(2)}</b></span></div>`;
+      document.body.prepend(bar);
+    } catch {}
+  })();
+
+  window.UI = { show, close, friendly, txLink, openWallets, withWallet, short };
+  E.resume();
+})();

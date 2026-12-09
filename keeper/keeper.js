@@ -1,0 +1,208 @@
+// Pactolus keeper. Every TICK_MS, for each vault in the factory:
+//   1. samples the pool price and keeps a rolling median (the "settled" price);
+//   2. posts that median as the vault's reference price when it's getting old or has moved,
+//      but only while the live price agrees with it (so a manipulated block never becomes the reference);
+//   3. (v3) when the pool nears an edge, calls rebalance(): the vault itself picks the new range (centred on its
+//      slow anchor), the swap size and the worst swap price; the keeper only decides *when*;
+//   4. keeps posting while the anchor lags the reference so the anchor can catch up (it leaks ≤ maxDailyDriftBps/day);
+//   5. claims performance fees daily and compounds every COMPOUND_HOURS.
+//
+//   RPC_URL=...  FACTORY=0x...  KEEPER_PRIVATE_KEY=0x...  node keeper.js
+//   Optional: TICK_MS (30000), DRY_RUN=1, STATUS_FILE (/var/lib/pactolus/keeper.json)
+
+import { createPublicClient, createWalletClient, http, parseAbi, defineChain } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+const { RPC_URL, FACTORY, KEEPER_PRIVATE_KEY } = process.env;
+if (!RPC_URL || !FACTORY || !KEEPER_PRIVATE_KEY) {
+  console.error("Set RPC_URL, FACTORY and KEEPER_PRIVATE_KEY.");
+  process.exit(1);
+}
+const TICK_MS = Number(process.env.TICK_MS ?? 30_000);
+const DRY = process.env.DRY_RUN === "1";
+const STATUS_FILE = process.env.STATUS_FILE ?? "/var/lib/pactolus/keeper.json";
+const SAMPLES = 10;                 // median over the last ~5 minutes
+const REBALANCE_COOLDOWN_MS = Number(process.env.REBALANCE_COOLDOWN_MS ?? 10 * 60_000);
+const CLAIM_HOURS = Number(process.env.CLAIM_HOURS ?? 24);
+const COMPOUND_HOURS = Number(process.env.COMPOUND_HOURS ?? 6);
+const STABLE_BPS = 50;              // live price must be within 0.5% of the median to act
+
+const elysium = defineChain({
+  id: 99901, name: "Elysium", nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
+  rpcUrls: { default: { http: [RPC_URL] } },
+  contracts: { multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" } },
+});
+const account = privateKeyToAccount(KEEPER_PRIVATE_KEY);
+const pub = createPublicClient({ chain: elysium, transport: http(RPC_URL) });
+const wallet = createWalletClient({ chain: elysium, transport: http(RPC_URL), account });
+
+const factoryAbi = parseAbi(["function allVaults() view returns (address[])"]);
+const vaultAbi = parseAbi([
+  "function sqrtPrice() view returns (uint160 sqrtP, int24 tick)",
+  "function lower() view returns (int24)",
+  "function upper() view returns (int24)",
+  "function tickSpacing() view returns (int24)",
+  "function positionLiquidity() view returns (uint128)",
+  "function getTotalAmounts() view returns (uint256, uint256)",
+  "function refSqrtPriceX96() view returns (uint160)",
+  "function refUpdatedAt() view returns (uint64)",
+  "function maxRefAge() view returns (uint32)",
+  "function maxDeviationBps() view returns (uint16)",
+  "function paused() view returns (bool)",
+  "function totalSupply() view returns (uint256)",
+  "function poolId() view returns (bytes32)",
+  "function stateView() view returns (address)",
+  "function maxRefStepBps() view returns (uint16)",
+  "function minRefInterval() view returns (uint32)",
+  "function maxSwapImpactBps() view returns (uint16)",
+  "function maxSwapShareBps() view returns (uint16)",
+  "function minRebalanceInterval() view returns (uint32)",
+  "function lastRebalance() view returns (uint64)",
+  "function owed0() view returns (uint256)",
+  "function owed1() view returns (uint256)",
+  "function claimFees()",
+  "function postReferencePrice(uint160)",
+  "function rebalance()",
+  "function anchorSqrtPriceX96() view returns (uint160)",
+  "function edgeTicks() view returns (int24)",
+  "function compound()",
+  "error BadRange()", "error NotNeeded()", "error TooSoon()", "error StaleReference()",
+  "error PriceDeviation()", "error ReferenceStep()", "error IsPaused()", "error NotKeeper()",
+]);
+const svAbi = parseAbi(["function getLiquidity(bytes32) view returns (uint128)"]);
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const Q96 = 2n ** 96n;
+const state = new Map(); // vault -> { samples: [], lastRebalance, lastCompound, last }
+
+const sqrtToF = (s) => Number(s) / 2 ** 96;                 // sqrt(price), raw units
+const tickToSqrt = (t) => Math.pow(1.0001, t / 2);
+const ref0 = (v) => v.refSqrtPriceX96 === 0n ? 0 : sqrtToF(v.refSqrtPriceX96);
+const median = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+
+async function read(vault) {
+  const c = { address: vault, abi: vaultAbi };
+  const names = ["sqrtPrice", "lower", "upper", "tickSpacing", "positionLiquidity", "getTotalAmounts",
+    "refSqrtPriceX96", "refUpdatedAt", "maxRefAge", "maxDeviationBps", "paused", "totalSupply", "poolId", "stateView",
+    "maxRefStepBps", "minRefInterval", "minRebalanceInterval", "lastRebalance", "owed0", "owed1", "anchorSqrtPriceX96", "edgeTicks"];
+  const r = await pub.multicall({ contracts: names.map((functionName) => ({ ...c, functionName })), allowFailure: false });
+  const v = Object.fromEntries(names.map((n, i) => [n, r[i]]));
+  v.poolL = await pub.readContract({ address: v.stateView, abi: svAbi, functionName: "getLiquidity", args: [v.poolId] });
+  return v;
+}
+
+async function send(vault, functionName, args, what) {
+  if (DRY) { log(`[dry] ${vault} ${what}`); return; }
+  // simulate first: a revert here costs nothing
+  const { request } = await pub.simulateContract({ account, address: vault, abi: vaultAbi, functionName, args });
+  const hash = await wallet.writeContract(request);
+  const rc = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+  log(`${vault} ${what}: ${rc.status} ${hash}`);
+  if (rc.status !== "success") throw new Error(`${what} reverted`);
+}
+
+async function handle(vault) {
+  const s = state.get(vault) ?? { samples: [], lastRebalance: 0, lastCompound: Date.now(), last: null };
+  state.set(vault, s);
+  const v = await read(vault);
+  const now = Date.now();
+  const anchor = v.anchorSqrtPriceX96 === 0n ? 0 : sqrtToF(v.anchorSqrtPriceX96);
+  const live = sqrtToF(v.sqrtPrice[0]);
+  const tick = v.sqrtPrice[1];
+  s.samples.push(live);
+  if (s.samples.length > SAMPLES) s.samples.shift();
+  const med = median(s.samples);
+  const stable = Math.abs(live / med - 1) * 2 * 10_000 < STABLE_BPS; // price = sqrt^2 -> ×2
+  s.last = { tick, lower: v.lower, upper: v.upper, supply: v.totalSupply.toString(), stable, at: now,
+    anchorLagBps: anchor && ref0(v) ? Math.round(Math.abs(anchor / ref0(v) - 1) * 2 * 10_000) : 0, waiting: s.waiting ?? null };
+  if (v.paused) return;
+
+  // ---- reference price
+  const ref = v.refSqrtPriceX96 === 0n ? 0 : sqrtToF(v.refSqrtPriceX96);
+  const refAge = chainNow - Number(v.refUpdatedAt);    // chain time, not this machine's clock
+  const refOff = ref ? Math.abs(med / ref - 1) * 2 * 10_000 : Infinity;
+  const anchorLag = anchor && ref ? Math.abs(anchor / ref - 1) * 2 * 10_000 : 0;
+  const enoughSamples = s.samples.length >= Math.min(SAMPLES, 3);
+  // post when the reference is ageing, the market moved, or the anchor is still catching up (it only leaks on posts)
+  if (stable && enoughSamples && refAge >= v.minRefInterval &&
+      (refAge > v.maxRefAge * 0.6 || refOff > 40 || (anchorLag > 10 && refAge >= 10 * 60))) {
+    let target = med;
+    if (ref) {   // v3: always a step toward the pool (the owner seeds the first reference)
+      // move toward the live pool price only, never past it, at most ~90% of maxRefStepBps per post
+      // stay a little inside the live price so a tiny nudge of the pool cannot make the post "past" it
+      const inside = ref + (live - ref) * 0.97;
+      const lo = Math.min(ref, inside), hi = Math.max(ref, inside);
+      target = Math.min(hi, Math.max(lo, target));
+      const f = Math.sqrt(1 + 0.9 * v.maxRefStepBps / 10_000), g = Math.sqrt(1 - 0.9 * v.maxRefStepBps / 10_000);
+      target = Math.min(ref * f, Math.max(ref * g, target));
+    }
+    await send(vault, "postReferencePrice", [BigInt(Math.round(target * 2 ** 96))],
+      `reference -> ${refOff === Infinity ? "set" : `step (${refOff.toFixed(0)} bps off, anchor lag ${anchorLag.toFixed(0)} bps)`} at tick ${tick}`);
+    return; // act on the fresh reference next tick
+  }
+
+  // only move funds on a settled price with a current reference
+  if (v.totalSupply === 0n || !stable || s.samples.length < 5 || refOff > 40) return;
+
+  // ---- rebalance: the vault decides range, swap and limit; we only pick the moment
+  const nearEdge = tick < v.lower + v.edgeTicks || tick >= v.upper - v.edgeTicks;
+  const sinceRebalance = chainNow - Number(v.lastRebalance);
+  if (nearEdge && now - s.lastRebalance > REBALANCE_COOLDOWN_MS && sinceRebalance >= v.minRebalanceInterval) {
+    try {
+      await send(vault, "rebalance", [], `rebalance [${v.lower},${v.upper}] at tick ${tick}`);
+      s.lastRebalance = now; s.waiting = null;
+    } catch (e) {
+      const m = String(e.shortMessage || "") + String(e.message || e);
+      // BadRange: the anchor-centred range doesn't contain the price yet; it catches up as the anchor leaks
+      const why = /BadRange|0x9aab2bb0/.test(m) ? "anchor catching up" : /NotNeeded|0xfe9e99a1/.test(m) ? "not needed" : /TooSoon|0x6fed7d85/.test(m) ? "too soon" : null;
+      if (!why) throw e;
+      if (s.waiting !== why) log(`${vault} rebalance waits: ${why} (tick ${tick}, range [${v.lower},${v.upper}])`);
+      s.waiting = why; s.lastRebalance = now - REBALANCE_COOLDOWN_MS + 2 * 60_000;   // retry in ~2 min
+    }
+    return;
+  }
+
+  // ---- send accrued performance fees to the fee recipient once a day (anyone may call claimFees)
+  if ((v.owed0 > 0n || v.owed1 > 0n) && now - (s.lastClaim || 0) > CLAIM_HOURS * 3600_000) {
+    s.lastClaim = now;
+    await send(vault, "claimFees", [], "claim performance fees");
+    return;
+  }
+
+  // ---- compound
+  if (now - s.lastCompound > COMPOUND_HOURS * 3600_000) {
+    await send(vault, "compound", [], "compound");
+    s.lastCompound = now;
+  }
+}
+
+function writeStatus() {
+  try {
+    mkdirSync(dirname(STATUS_FILE), { recursive: true });
+    writeFileSync(STATUS_FILE, JSON.stringify({
+      updated: Math.floor(Date.now() / 1000), keeper: account.address,
+      vaults: Object.fromEntries([...state].map(([k, s]) => [k, s.last])),
+    }));
+  } catch (e) { log("status write failed:", e.message); }
+}
+
+let chainNow = Math.floor(Date.now() / 1000);   // latest block timestamp, refreshed every loop
+
+async function loop() {
+  try {
+    const vaults = await pub.readContract({ address: FACTORY, abi: factoryAbi, functionName: "allVaults" });
+    try { chainNow = Number((await pub.getBlock()).timestamp); } catch {}
+    for (const v of vaults) {
+      try { await handle(v); } catch (e) { log(`${v}: ${e.shortMessage ?? e.message}`); }
+    }
+    writeStatus();
+  } catch (e) {
+    log("loop:", e.shortMessage ?? e.message);
+  }
+  setTimeout(loop, TICK_MS);
+}
+
+log(`pactolus keeper ${account.address} factory ${FACTORY}${DRY ? " (dry run)" : ""}`);
+loop();
