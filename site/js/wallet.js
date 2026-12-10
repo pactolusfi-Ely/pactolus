@@ -112,23 +112,26 @@
   });
   document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
 
-  // ---- Pactolus TVL bar above the header on every page (data/stats.json from the indexer)
-  (async () => {
+  // ---- Pactolus TVL bar above the header on every page (data/stats.json from the indexer, every ~3 min);
+  // refreshed every minute and shortly after a deposit / withdrawal on this page
+  async function statbar() {
     try {
       const r = await fetch("data/stats.json", { cache: "no-store" });
       if (!r.ok) return;
       const d = await r.json(), usd = window.PM.usd;
-      const bar = document.createElement("div");
-      bar.className = "statbar";
+      let bar = document.querySelector(".statbar");
+      if (!bar) { bar = document.createElement("div"); bar.className = "statbar"; document.body.prepend(bar); }
       bar.innerHTML = `<div class="statbar-in">
         <span class="sb-main"><i>Pactolus TVL</i><b>${usd(d.tvl)}</b></span>
         <a href="vaults.html"><i>In vaults</i><b>${usd(d.vaults.tvl)}</b></a>
         <a href="positions.html"><i>Direct positions</i><b>${usd(d.direct.tvl)}</b><small>${d.direct.positions}</small></a>
         <a href="pools.html" class="sb-wide"><i>Elysium v4 volume 24h</i><b>${usd(d.uniswapV4.vol24h)}</b></a>
         <span class="sb-wide"><i>HYPE</i><b>$${(d.hypeUsd || 0).toFixed(2)}</b></span></div>`;
-      document.body.prepend(bar);
     } catch {}
-  })();
+  }
+  statbar();
+  setInterval(statbar, 60_000);
+  document.addEventListener("pactolus:stats", () => { [20, 70, 200].forEach((s) => setTimeout(statbar, s * 1000)); });
 
   window.UI = { show, close, friendly, txLink, openWallets, withWallet, short };
   E.resume();

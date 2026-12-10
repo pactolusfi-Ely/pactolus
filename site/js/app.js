@@ -392,8 +392,13 @@
         const d = [10 ** t0.dec, 10 ** t1.dec], a0 = $("#a0"), a1 = $("#a1");
         a0.addEventListener("input", () => { const x = parseFloat(a0.value); a1.value = isFinite(x) && isFinite(ratio) ? +(x * d[0] * ratio / d[1]).toPrecision(8) : ""; });
         a1.addEventListener("input", () => { const x = parseFloat(a1.value); a0.value = isFinite(x) && ratio > 0 ? +(x * d[1] / ratio / d[0]).toPrecision(8) : ""; });
+        // Max: as much as both balances allow at the vault's ratio (the clicked side, or less if the other side runs out)
         $("#dlgBody").querySelectorAll("[data-max]").forEach((b) => b.addEventListener("click", () => {
-          const k = +b.dataset.max; $("#a" + k).value = +toUnits(spendable(k), T[k].dec).toPrecision(8); $("#a" + k).dispatchEvent(new Event("input"));
+          let k = +b.dataset.max;
+          const o = 1 - k, need = toUnits(spendable(k), T[k].dec) * (k === 0 ? ratio * d[0] / d[1] : d[1] / ratio / d[0]);
+          if (isFinite(need) && need > toUnits(spendable(o), T[o].dec)) k = o;     // the other token is the limit
+          $("#a" + k).value = Math.floor(toUnits(spendable(k), T[k].dec) * 1e6 * 0.997) / 1e6;  // a hair under, for the 0.3% drift headroom
+          $("#a" + k).dispatchEvent(new Event("input"));
         }));
       }
       preview();
@@ -491,7 +496,7 @@
         st.className = "ok"; st.innerHTML = `Deposited. Your gold is in the river. See it under <a href="positions.html">Your positions</a>.`;
         S.done = true; S.busy = false;
         btn.textContent = "Done"; btn.disabled = false;
-        loadVaults();
+        loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
         return;
       } catch (e) { say(friendly(e)); }
       S.busy = false;
@@ -529,7 +534,7 @@
         st.textContent = "Confirm the withdrawal in your wallet…";
         await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(W.address) });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
-        loadVaults();
+        loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
       } catch (e) {
         st.textContent = friendly(e);
       } finally { go.disabled = false; }
