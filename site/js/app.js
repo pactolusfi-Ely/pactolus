@@ -8,6 +8,7 @@
   let POOLS = null;      // pools.json
   let DEPTH = null;      // depth.json via PM.loadDepth(): per-pool liquidity + in-range fee estimate
   let VAULTS = [];       // on-chain vault state
+  let PERF = {};         // vault -> since-launch result from the indexer (data/stats.json)
   let sort = { k: "vol24h", asc: false };
 
   // ------------------------------------------------------------------ formatting
@@ -170,6 +171,10 @@
       const rank = (v) => (v.retired ? 2 : v.v4 && !v.official ? 1 : 0);
       VAULTS.sort((a, b) => rank(a) - rank(b) || (b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));
       await tokens(VAULTS.flatMap((v) => [v.c0, v.c1]));
+      try {   // since-launch result vs holding, computed by the indexer every ~3 min
+        const d = await (await fetch("data/stats.json", { cache: "no-store" })).json();
+        PERF = Object.fromEntries((d.vaults?.list || []).filter((x) => x.perf).map((x) => [x.vault.toLowerCase(), x.perf]));
+      } catch {}
     } catch (e) {
       // the public Elysium RPC sheds load in bursts: keep what we had and try again shortly
       VAULTS = VAULTS.filter((v) => v.ok);
@@ -234,6 +239,17 @@
       <div class="now" style="left:${at(v.tick)}%" data-l="${num(px)}"></div></div>`;
   }
 
+  /** since launch: one share now vs just holding the launch token mix (both at today's prices) */
+  function perfLine(v) {
+    const p = PERF[v.addr.toLowerCase()];
+    if (!p || v.retired) return "";
+    const age = p.days < 1 ? `${Math.max(1, Math.round(p.days * 24))}h` : `${Math.round(p.days)}d`;
+    const r = p.vsHold * 100, sign = r >= 0 ? "+" : "−", cls = r >= 0 ? "up" : "down";
+    return `<div class="perf" title="Value of one vault share now vs simply holding the tokens the vault started with, both at today's prices. Includes earned fees, price moves (impermanent loss) and the performance fee.">
+      <span><i>Since launch · ${age}</i><b class="${cls}">${sign}${Math.abs(r).toFixed(Math.abs(r) < 1 ? 2 : 1)}%</b><small>vs just holding</small></span>
+      <span><i>Fees earned</i><b>${usd(p.feesUsd)}</b><small>after the ${(v.perf / 100).toFixed(0)}% fee</small></span></div>`;
+  }
+
   /** home page: one line per live vault, linking to the Vaults page */
   function renderVaultMini() {
     const el = $("#vaultMini");
@@ -290,6 +306,7 @@
           <div><dt>${esc(t0.sym)}</dt><dd>${num(toUnits(v.total0, t0.dec))}</dd></div>
           <div><dt>${esc(t1.sym)}</dt><dd>${num(toUnits(v.total1, t1.dec))}</dd></div>
         </dl>
+        ${perfLine(v)}
         ${v.retired ? "" : `<div class="calc">
           <label>Estimate for <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
           <p class="calc-out" id="calc${i}"></p>

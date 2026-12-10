@@ -551,6 +551,10 @@ FACTORIES = ["0x404cded4099020b772be60c1353dabf40a3efb38"]   # newest first; ret
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
 T_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+T_V_DEPOSIT = "0x4e2ca0515ed1aef1395f66b5303bb5d6f1bf9d61a353fa53f73f8ac9973fa9f6"     # Deposit(sender,to,shares,a0,a1)
+T_V_FEES = "0xd26e4be0d81e07d25b9e783e24adfe4f3ffc3dfdbf7e7992b248c09628e7609d"        # FeesEarned(f0,f1,perf0,perf1)
+VAULTS_FROM_BLOCK = 21506400                # v4 factory deployment
+MIN_SHARES = 1000                           # burned on a vault's first deposit
 ZERO_TOPIC = "0x" + "0" * 64
 
 
@@ -583,6 +587,49 @@ def scan_pactolus_mints(st, tip):
     st["mint_scan_last"] = tip
 
 
+def scan_vault_events(st, vaults, tip):
+    """Per vault, from its own events: the token mix of the first deposit (the 'just hold' baseline) and the
+    swap fees it has earned (gross and the performance-fee part). Incremental: only new blocks each run."""
+    vp = st.setdefault("vperf", {})
+    start = st.get("vperf_last") or VAULTS_FROM_BLOCK - 1
+    if not vaults or start >= tip:
+        return
+    logs = logs_range({"address": vaults, "topics": [[T_V_DEPOSIT, T_V_FEES]]}, start + 1, tip)
+    for l in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
+        v = l["address"].lower()
+        e = vp.setdefault(v, {"fees0": 0, "fees1": 0, "perf0": 0, "perf1": 0})
+        d = l["data"]
+        if l["topics"][0] == T_V_DEPOSIT:
+            shares = u(word(d, 0))
+            if "first" not in e and shares > 0:
+                blk = rpc("eth_getBlockByNumber", [l["blockNumber"], False])
+                e["first"] = {"block": int(l["blockNumber"], 16), "ts": u(blk["timestamp"]),
+                              "shares": shares + MIN_SHARES, "a0": u(word(d, 1)), "a1": u(word(d, 2))}
+        else:
+            for i, k in enumerate(("fees0", "fees1", "perf0", "perf1")):
+                e[k] += u(word(d, i))
+    st["vperf_last"] = tip
+
+
+def vault_perf(e, tot0, tot1, supply, usd, a0, a1, pend=(0, 0), perf_bps=0):
+    """Since launch, per share: the vault's value now vs holding the launch token mix (both at today's prices)."""
+    f = e.get("first") if e else None
+    if not f or supply == 0:
+        return None
+    vault = (usd(a0, tot0 * f["shares"] / supply) or 0) + (usd(a1, tot1 * f["shares"] / supply) or 0)
+    hold = (usd(a0, f["a0"]) or 0) + (usd(a1, f["a1"]) or 0)
+    if hold <= 0:
+        return None
+    # collected fees (events) + fees still waiting in the position, both after the performance fee
+    k = 1 - perf_bps / 10_000
+    net0 = e["fees0"] - e["perf0"] + pend[0] * k
+    net1 = e["fees1"] - e["perf1"] + pend[1] * k
+    return {"since": f["ts"], "days": round((time.time() - f["ts"]) / 86400, 2),
+            "vsHold": round(vault / hold - 1, 6),
+            "feesUsd": round((usd(a0, net0) or 0) + (usd(a1, net1) or 0), 2),
+            "perfFeeUsd": round((usd(a0, e["perf0"]) or 0) + (usd(a1, e["perf1"]) or 0), 2)}
+
+
 def build_stats(st, data, state_dir):
     """stats.json for the site's top bar: Pactolus TVL = vault holdings + value of tagged positions."""
     hu = data["hypeUsd"] or 0
@@ -602,16 +649,24 @@ def build_stats(st, data, state_dir):
             vaults += ["0x" + x[24:] for x in w[2: 2 + int(w[1], 16)]]
     vtvl, vrows = 0.0, []
     if vaults:
-        r = multicall([(v, sel) for v in vaults for sel in ("0x79f1232b", "0x10d737b8", "0xc4a7761e", "0x95d89b41")])
+        n = 7
+        r = multicall([(v, sel) for v in vaults for sel in ("0x79f1232b", "0x10d737b8", "0xc4a7761e", "0x95d89b41", "0x18160ddd", "0x224438d1", "0xb9d4e879")])
         for i, v in enumerate(vaults):
-            c0, c1, tot = r[4 * i], r[4 * i + 1], r[4 * i + 2]
+            c0, c1, tot, sup = r[n * i], r[n * i + 1], r[n * i + 2], r[n * i + 4]
             if not (c0 and c1 and tot):
                 continue
             a0, a1 = addr(word(c0, 0)), addr(word(c1, 0))
             x0, x1 = usd(a0, u(word(tot, 0))), usd(a1, u(word(tot, 1)))
             val = (x0 or 0) + (x1 or 0)
             vtvl += val
-            vrows.append({"vault": v, "symbol": decode_string(r[4 * i + 3]) if r[4 * i + 3] else "", "tvl": round(val, 2)})
+            row = {"vault": v, "symbol": decode_string(r[n * i + 3]) if r[n * i + 3] else "", "tvl": round(val, 2)}
+            perf = vault_perf(st.get("vperf", {}).get(v.lower()), u(word(tot, 0)), u(word(tot, 1)),
+                              u(word(sup, 0)) if sup else 0, usd, a0, a1,
+                              (u(word(r[n * i + 5], 0)), u(word(r[n * i + 5], 1))) if r[n * i + 5] else (0, 0),
+                              u(word(r[n * i + 6], 0)) if r[n * i + 6] else 0)
+            if perf:
+                row["perf"] = perf
+            vrows.append(row)
 
     # direct positions minted from the site (+ any listed by hand in extra_positions.json)
     ids = set(st.get("pactolus_ids", []))
@@ -694,6 +749,16 @@ def main():
         print(f"depth failed: {e}", file=sys.stderr)
     try:                                   # Pactolus TVL for the site's top bar
         scan_pactolus_mints(st, tip)
+        try:
+            lists = multicall([(f, "0x063effeb") for f in FACTORIES])
+            vs = []
+            for r0 in lists:
+                if r0:
+                    w = [r0[2 + 64 * i: 2 + 64 * (i + 1)] for i in range((len(r0) - 2) // 64)]
+                    vs += ["0x" + x[24:] for x in w[2: 2 + int(w[1], 16)]]
+            scan_vault_events(st, vs, tip)
+        except Exception as e:
+            print(f"vault events failed: {e}", file=sys.stderr)
         stats = build_stats(st, data, args.state)
         save_json(sp, st)
         save_json(os.path.join(args.out, "stats.json"), stats)

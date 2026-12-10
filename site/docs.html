@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261210v11">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261210v12">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -190,6 +190,7 @@
           <dt>Depth ±2%</dt><dd>The USD value of liquidity within 2% of the current price, which is roughly what a trade can absorb before moving price 2%.</dd>
           <dt>Range APR</dt><dd>What liquidity concentrated <b>±10%</b> around price would earn per year at today's fee rate. It is calculated as 24h fees × 365 ÷ the value of liquidity in that ±10% band. It is hidden when that band holds less than $10k, because then a single LP or a few swaps would dominate the figure. It is a guide, not a promise: yesterday's volume does not guarantee tomorrow's.</dd>
           <dt>Est. APR (on a vault)</dt><dd>The pool's Range APR scaled by how much narrower the vault's range is than ±10%, capped at 4×. It does not include the cost of re-centring or impermanent loss.</dd>
+          <dt>Since launch vs just holding (on a vault)</dt><dd>The value of one vault share today compared with simply holding the tokens the vault started with, both at today's prices. It includes everything: fees earned, price moves (impermanent loss), rebalancing costs and the performance fee. Positive means the vault did better than holding; a strong trend can make it negative. <b>Fees earned</b> is what the vault has earned for its holders since launch, after the performance fee. Both update about every 3 minutes.</dd>
           <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Vaults can only be opened on <b>hookless</b> pools, because a hook could block withdrawals.</dd>
         </dl>
       </section>
@@ -324,10 +325,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261210v11"></script>
-  <script src="js/config.js?v=20261210v11"></script>
-  <script src="js/eth.js?v=20261210v11"></script>
-  <script src="js/poolmath.js?v=20261210v11"></script>
-  <script src="js/wallet.js?v=20261210v11"></script>
+  <script src="js/nav.js?v=20261210v12"></script>
+  <script src="js/config.js?v=20261210v12"></script>
+  <script src="js/eth.js?v=20261210v12"></script>
+  <script src="js/poolmath.js?v=20261210v12"></script>
+  <script src="js/wallet.js?v=20261210v12"></script>
 </body>
 </html>
