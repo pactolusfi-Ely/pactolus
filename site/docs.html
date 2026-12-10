@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261209v9">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261210v10">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -81,11 +81,12 @@
         <h2>How a vault works</h2>
         <p>A vault owns:</p>
         <ul>
-          <li><b>The position:</b> liquidity between a lower and an upper price in the pool.</li>
-          <li><b>Idle balances:</b> small amounts of either token that did not fit into the position, for example rounding leftovers or the unused side after a re-centre.</li>
+          <li><b>The main position:</b> liquidity between a lower and an upper price in the pool, centred on the vault's anchor price.</li>
+          <li><b>The reserve position:</b> whatever does not fit the main position's ratio (for example the extra token after a big move, or after a deposit) goes into a second, one-sided range right next to the current price. It needs no swap, earns fees whenever trades cross it, and is converted by those trades rather than by the vault.</li>
+          <li><b>Idle balances:</b> rounding leftovers only. The keeper puts anything larger back to work within minutes.</li>
           <li><b>Pending fees:</b> fees the position has earned that haven't been collected yet.</li>
         </ul>
-        <p>The vault's total value is the sum of all three, after the performance fee is taken off pending fees. Each share is worth <code>your shares ÷ total shares</code> of that total. Fees therefore raise the value of every share. No new shares are minted when fees come in.</p>
+        <p>The vault's total value is the sum of all of these, after the performance fee is taken off pending fees. Each share is worth <code>your shares ÷ total shares</code> of that total. Fees therefore raise the value of every share. No new shares are minted when fees come in.</p>
         <figure class="diagram">
           <svg viewBox="0 0 640 150" role="img" aria-label="A price axis with the vault range as a gold band around the current price, and re-centre trigger zones at each edge">
             <line x1="20" y1="110" x2="620" y2="110" class="ax"/>
@@ -138,17 +139,18 @@
 
       <section id="keeper">
         <h2>The keeper &amp; re-centring</h2>
-        <p>The keeper is a bot run by Pactolus that checks every vault about every 30 seconds. In v3 it no longer decides <i>where</i> the range goes or <i>how much</i> to swap. The vault contract decides both; the keeper only decides <i>when</i>.</p>
+        <p>The keeper is a bot run by Pactolus that checks every vault, official and community, about every 30 seconds. It never decides <i>where</i> the ranges go or <i>how much</i> to swap. The vault contract decides both; the keeper only decides <i>when</i>.</p>
         <ol>
           <li><b>Posts a reference price.</b> It keeps a rolling median of the last ten price samples (about five minutes) and posts it on-chain when the stored reference is getting old or price has moved. The contract only accepts a post that moves <b>toward</b> the live pool price, never past it, by at most <b>0.5%</b>, and at most once every <b>2 minutes</b>.</li>
           <li><b>Re-centres.</b> When the price comes within 15% of the range width from either edge, or leaves the range, the keeper calls <code>rebalance()</code>. It takes no arguments. The vault:
             <ul>
               <li>removes the liquidity;</li>
               <li>picks the new range itself: the same width, centred on its slow <b>anchor</b> price (see <a href="#reference">below</a>);</li>
-              <li>swaps only as much as the new range needs, and never at a price worse than <b>0.5%</b> from the anchor;</li>
-              <li>re-adds everything.</li>
+              <li>swaps only as much as the new range needs, and never at a price worse than <b>0.5%</b> from the anchor (if the pool is further away it skips the swap);</li>
+              <li>re-adds as much as fits, and puts the rest into the reserve position next to the price.</li>
             </ul>
             A vault re-centres at most once every 10 minutes.</li>
+          <li><b>Redeploys the leftover.</b> When more than 2% of a vault sits idle, or the reserve range has drifted away from the price, the keeper calls <code>redeploy()</code>. Without swapping, the vault tops up the main position and places a fresh reserve range next to the current price. Also at most once every 10 minutes.</li>
           <li><b>Compounds and claims.</b> Every 6 hours it adds earned fees back into the position. Once a day it sends the performance fee to the fee address. Anyone can call <code>compound()</code> and <code>claimFees()</code>.</li>
         </ol>
         <p><b>What the keeper cannot do:</b> withdraw funds, mint shares, change fees, change the cap, send tokens anywhere, choose the range or set the swap price. The owner is not a keeper and cannot act as one.</p>
@@ -162,7 +164,7 @@
           <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>5% per day</b>. The vault centres every new range on the anchor and only swaps near it.</li>
         </ul>
         <p>So even a keeper working with someone who moves the pool price cannot make the vault buy high and sell low in a hurry. In tests that replayed the attacks found in earlier reviews (repeated sandwiches, walking the reference up step by step), the vault lost nothing.</p>
-        <p><b>The trade-off:</b> after a large, genuine move, the vault waits for the anchor to catch up before re-centring all the way. Meanwhile the position may sit near or outside its range and earn less. Deposits pause for a few minutes after sharp moves. Withdrawals are never affected.</p>
+        <p><b>The trade-off:</b> after a large, genuine move, the vault waits for the anchor to catch up before re-centring all the way. Meanwhile the main position may sit near or outside its range and earn less, while the reserve position keeps the leftover token working next to the price. Deposits pause for a few minutes after sharp moves. Withdrawals are never affected.</p>
       </section>
 
       <section id="fees">
@@ -171,7 +173,7 @@
           <tr><th>Deposit fee</th><td>None</td></tr>
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
-          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the Pactolus treasury <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>, which uses it to buy back $PCTLS.</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the Pactolus treasury <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>, which uses it to buy back $PCTLS. On a <b>community vault</b>, 25% of the performance fee goes to the person who opened it.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
           <tr><th>Uniswap pool fee</th><td>Paid by traders to the pool (for example 0.3%). This is what the vault earns.</td></tr>
           <tr><th>Re-centring swap</th><td>When the keeper swaps to rebalance, the vault pays the pool fee on that swap like any trader would. This cost is shared by all holders.</td></tr>
@@ -188,7 +190,7 @@
           <dt>Depth ±2%</dt><dd>The USD value of liquidity within 2% of the current price, which is roughly what a trade can absorb before moving price 2%.</dd>
           <dt>Range APR</dt><dd>What liquidity concentrated <b>±10%</b> around price would earn per year at today's fee rate. It is calculated as 24h fees × 365 ÷ the value of liquidity in that ±10% band. It is hidden when that band holds less than $10k, because then a single LP or a few swaps would dominate the figure. It is a guide, not a promise: yesterday's volume does not guarantee tomorrow's.</dd>
           <dt>Est. APR (on a vault)</dt><dd>The pool's Range APR scaled by how much narrower the vault's range is than ±10%, capped at 4×. It does not include the cost of re-centring or impermanent loss.</dd>
-          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Pactolus only creates vaults on <b>hookless</b> pools by default.</dd>
+          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Vaults can only be opened on <b>hookless</b> pools, because a hook could block withdrawals.</dd>
         </dl>
       </section>
 
@@ -219,6 +221,7 @@
           <li><b>Smart contract risk.</b> The contracts have not been audited. A bug could lose funds. Deposit caps limit how much is at risk while that holds.</li>
           <li><b>Impermanent loss.</b> As price moves, the vault ends up holding more of whichever token is falling. Re-centring makes that loss permanent, because it rebalances at the new price. A strongly trending market can cost more than the fees earned. Narrow ranges earn more fees but re-centre more often.</li>
           <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and the swap price. Because there is no on-chain price oracle, a compromised keeper working with a price manipulator could still drag the anchor by up to 5% a day and make the vault trade at slightly worse prices than the market. That is the bound, not the expected case, and the owner can remove a keeper instantly. The owner can pause deposits, change the cap and fee recipient and remove the keeper at once. Adding a new keeper, changing the performance fee (up to 20%), changing safety settings or handing over ownership each waits <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
+          <li><b>Community vaults.</b> Anyone can open a vault for any hookless pool. Pactolus runs the keeper and keeps the safety controls on every vault, but has not reviewed the pool or its tokens. A community vault takes deposits only after Pactolus sets a deposit cap for it. If its pool is thin, the price at creation may have been pushed, and the anchor then needs time (5% a day) to correct.</li>
           <li><b>Keeper downtime.</b> If the keeper stops, the position stays where it is: price may leave the range and stop earning, and deposits stop once the reference goes stale. Withdrawals keep working.</li>
           <li><b>Token risk.</b> A vault is only as safe as the tokens in it. If either token loses its value or is a malicious contract, the vault's value falls with it.</li>
           <li><b>Chain and Uniswap risk.</b> Pactolus depends on Elysium and the Uniswap v4 PoolManager working correctly.</li>
@@ -232,13 +235,14 @@
           <tr><th>Uniswap v4 PoolManager</th><td><code>0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1</code></td></tr>
           <tr><th>Uniswap v4 StateView</th><td><code>0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE</code></td></tr>
           <tr><th>$PCTLS token</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
-          <tr><th>PactolusFactoryV3</th><td><code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code></td></tr>
-          <tr><th>Vault HYPE/KNTQ 0.3%</th><td><code>0x1120fCb6e89fB4438eFd5F611F8d72e1b06f0180</code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3%</th><td><code>0x02Be79df08550BB9d3f269461fc078F33fD35f43</code></td></tr>
+          <tr><th>PactolusFactoryV4</th><td><code>0x404cDED4099020B772Be60C1353daBf40a3eFB38</code></td></tr>
+          <tr><th>Vault implementation (v4)</th><td><code>0xB1661208eeD9320549A6c2b295314e521eb8C55E</code></td></tr>
+          <tr><th>Vault HYPE/KNTQ 0.3% (official)</th><td><code>0xd4B9825a3f166A8021739d53C74c8730B320Ce51</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3% (official)</th><td><code>0xC8bB2D09438dFC69292969aE07e8B3E48e054f55</code></td></tr>
           <tr><th>Treasury (fee address)</th><td><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></td></tr>
           <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, safety settings and ownership</td></tr>
         </table>
-        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0x1032d872335c5dB0b213366e4932B652E4Cd8A15" target="_blank" rel="noopener">Elysium explorer</a>. The earlier v1 vaults (factory <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>) are retired: withdrawals still work, deposits are closed. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
+        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0x404cDED4099020B772Be60C1353daBf40a3eFB38" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of the one verified implementation, so each vault page shows the full code under "Read/Write as proxy". The earlier v1 and v3 vaults (factories <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>, <code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code>) are retired and empty. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
         <h3>PactolusVault: public functions</h3>
         <table class="spec fn">
           <tr><th><code>deposit(amount0Max, amount1Max, minShares, to)</code></th><td>Payable. Deposits up to the given amounts in the vault's ratio and mints shares to <code>to</code>. Unused HYPE is refunded.</td></tr>
@@ -250,6 +254,11 @@
           <tr><th><code>poolId()</code>, <code>currency0()</code>, <code>currency1()</code>, <code>fee()</code></th><td>The Uniswap v4 pool the vault provides liquidity to.</td></tr>
           <tr><th><code>refSqrtPriceX96()</code>, <code>anchorSqrtPriceX96()</code></th><td>The reference price and the slow anchor the next range is centred on.</td></tr>
           <tr><th><code>claimFees()</code></th><td>Anyone can call it. Sends the accrued performance fee to the fee address.</td></tr>
+          <tr><th><code>limitLower()</code>, <code>limitUpper()</code>, <code>limitLiquidity()</code></th><td>The reserve range and its liquidity (equal bounds: no reserve position right now).</td></tr>
+          <tr><th><code>redeploy()</code></th><td>Keeper only. Puts idle tokens back into the main position and a fresh reserve range next to the price, without swapping.</td></tr>
+          <tr><th><code>creator()</code>, <code>claimCreatorFees()</code></th><td>Who opened the vault; the creator calls <code>claimCreatorFees()</code> to collect their share of the performance fee.</td></tr>
+          <tr><th>Factory <code>createVault(key, width)</code></th><td>Anyone can call it. Opens a vault for a hookless, initialised pool, with a range <code>width</code> ticks wide centred on the current price. One vault per pool and width.</td></tr>
+          <tr><th>Factory <code>official(vault)</code>, <code>creatorOf(vault)</code>, <code>vaultFor(poolId, width)</code></th><td>Whether Pactolus vouches for a vault, who opened it, and the vault for a pool and width.</td></tr>
         </table>
         <p>Vault shares are a standard ERC-20 with 18 decimals and can be transferred freely.</p>
       </section>
@@ -315,10 +324,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261209v9"></script>
-  <script src="js/config.js?v=20261209v9"></script>
-  <script src="js/eth.js?v=20261209v9"></script>
-  <script src="js/poolmath.js?v=20261209v9"></script>
-  <script src="js/wallet.js?v=20261209v9"></script>
+  <script src="js/nav.js?v=20261210v10"></script>
+  <script src="js/config.js?v=20261210v10"></script>
+  <script src="js/eth.js?v=20261210v10"></script>
+  <script src="js/poolmath.js?v=20261210v10"></script>
+  <script src="js/wallet.js?v=20261210v10"></script>
 </body>
 </html>

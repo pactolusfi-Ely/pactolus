@@ -121,7 +121,9 @@
 
   // ------------------------------------------------------------------ vaults
   const VAULT_FIELDS = ["currency0", "currency1", "fee", "tickSpacing", "hooks", "lower", "upper", "getTotalAmounts",
-    "totalSupply", "sqrtPrice", "maxTotalSupply", "paused", "name", "symbol", "performanceFeeBps", "refUpdatedAt", "maxRefAge"];
+    "totalSupply", "sqrtPrice", "maxTotalSupply", "paused", "name", "symbol", "performanceFeeBps", "refUpdatedAt", "maxRefAge",
+    // v4 only (v1-v3 vaults revert these, which reads as null)
+    "limitLower", "limitUpper", "limitLiquidity", "creator"];
 
   let vaultTries = 0;
   async function loadVaults() {
@@ -138,27 +140,35 @@
       for (const a of addrs) {
         for (const f of VAULT_FIELDS) calls.push({ to: a, data: SEL[f] });
         calls.push({ to: a, data: SEL.balanceOf + enc.addr(W.address || NATIVE) });
+        calls.push({ to: C.factory, data: SEL.official + enc.addr(a) });   // v4 factory; null on older ones
       }
       const r = await batchCall(calls);
-      const n = VAULT_FIELDS.length + 1;
+      const n = VAULT_FIELDS.length + 2;
       VAULTS = addrs.map((a, i) => {
         const x = Object.fromEntries(VAULT_FIELDS.map((f, j) => [f, r[i * n + j]]));
         return {
           addr: a,
           c0: dec.addr(x.currency0), c1: dec.addr(x.currency1),
-          fee: Number(dec.uint(x.fee)), ts: Number(dec.int(x.tickSpacing)), hooks: dec.addr(x.hooks),
+          fee: Number(dec.uint(x.fee)), ts: Number(dec.int(x.tickSpacing)), hooks: x.hooks ? dec.addr(x.hooks) : NATIVE,
           lower: Number(dec.int(x.lower)), upper: Number(dec.int(x.upper)),
           total0: dec.uint(x.getTotalAmounts, 0), total1: dec.uint(x.getTotalAmounts, 1),
           supply: dec.uint(x.totalSupply), sqrtP: dec.uint(x.sqrtPrice, 0), tick: Number(dec.int(x.sqrtPrice, 1)),
           cap: dec.uint(x.maxTotalSupply), paused: dec.bool(x.paused),
           name: dec.string(x.name), symbol: dec.string(x.symbol), perf: Number(dec.uint(x.performanceFeeBps)),
           refAt: Number(dec.uint(x.refUpdatedAt)), refAge: Number(dec.uint(x.maxRefAge)),
-          mine: dec.uint(r[i * n + n - 1]),
+          mine: dec.uint(r[i * n + n - 2]),
           retired: legacy.has(a.toLowerCase()),
+          v4: !!(x.limitLower && x.creator),
+          limitLower: x.limitLower ? Number(dec.int(x.limitLower)) : 0, limitUpper: x.limitUpper ? Number(dec.int(x.limitUpper)) : 0,
+          limitL: x.limitLiquidity ? dec.uint(x.limitLiquidity) : 0n, creator: x.creator ? dec.addr(x.creator) : null,
+          official: !!(r[i * n + n - 1] && dec.bool(r[i * n + n - 1])),
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
       });
       if (VAULTS.some((v) => !v.ok)) throw new Error("busy");
+      // official vaults first, then community vaults by size (empty ones last); retired at the end
+      const rank = (v) => (v.retired ? 2 : v.v4 && !v.official ? 1 : 0);
+      VAULTS.sort((a, b) => rank(a) - rank(b) || (b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));
       await tokens(VAULTS.flatMap((v) => [v.c0, v.c1]));
     } catch (e) {
       // the public Elysium RPC sheds load in bursts: keep what we had and try again shortly
@@ -173,6 +183,7 @@
     }
     vaultTries = 0;
     renderVaults();
+    renderCreate();
   }
 
   const tickPrice = (t, d0, d1) => Math.pow(1.0001, t) * 10 ** (d0 - d1);
@@ -210,13 +221,16 @@
   }
 
   function rangeBar(v) {
-    const span = (v.upper - v.lower) * 2;
-    const left = v.lower - span / 4;
+    const hasLimit = v.v4 && v.limitL > 0n && v.limitUpper > v.limitLower;
+    const lo = hasLimit ? Math.min(v.lower, v.limitLower) : v.lower, hi = hasLimit ? Math.max(v.upper, v.limitUpper) : v.upper;
+    const span = (hi - lo) * 2;
+    const left = lo - span / 4;
     const at = (t) => Math.max(0, Math.min(100, (t - left) / span * 100));
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const px = tickPrice(v.tick, t0.dec, t1.dec);
     return `<div class="range" title="Range ${num(tickPrice(v.lower, t0.dec, t1.dec))} – ${num(tickPrice(v.upper, t0.dec, t1.dec))} ${esc(t1.sym)} per ${esc(t0.sym)}">
-      <div class="band" style="left:${at(v.lower)}%;width:${at(v.upper) - at(v.lower)}%"></div>
+      <div class="band${hasLimit ? " over" : ""}" style="left:${at(v.lower)}%;width:${at(v.upper) - at(v.lower)}%"></div>
+      ${hasLimit ? `<div class="band limit" style="left:${at(v.limitLower)}%;width:${at(v.limitUpper) - at(v.limitLower)}%" title="Reserve range ${num(tickPrice(v.limitLower, t0.dec, t1.dec))} – ${num(tickPrice(v.limitUpper, t0.dec, t1.dec))}: the leftover token waits here, next to the price, and earns fees when trades cross it"></div>` : ""}
       <div class="now" style="left:${at(v.tick)}%" data-l="${num(px)}"></div></div>`;
   }
 
@@ -263,9 +277,13 @@
       const capUsd = perShare != null ? Number(v.cap) * perShare : null, roomUsd = perShare != null ? Number(v.cap - (v.cap > v.supply ? v.supply : v.cap)) * perShare : null;
       return `<article class="vault">
         <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-          <span class="badge ${v.retired ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></div>
-        <p class="sub">${v.retired ? "v1 vault · withdraw only. Moved to the safer v3 vault above; withdraw here and deposit there." : `Uniswap v4 · ${feeLabel(v.fee)} pool · ${(v.perf / 100).toFixed(0)}% performance fee`}</p>
+          <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}
+          <span class="badge ${v.retired ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></span></div>
+        <p class="sub">${v.retired ? "Older vault version · withdraw only. Withdraw here and deposit into the current vault above."
+          : `Uniswap v4 · ${feeLabel(v.fee)} pool · ±${((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0)}% range · ${(v.perf / 100).toFixed(0)}% performance fee`
+            + (v.v4 && !v.official ? `<br>Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a> · not reviewed by Pactolus. Check the pool before you deposit.` : "")}</p>
         ${rangeBar(v)}
+        ${v.v4 && v.limitL > 0n && !v.retired ? `<p class="range-key"><i class="k-base"></i>Main range <i class="k-limit"></i>Reserve range (leftover token, no swap)</p>` : ""}
         <dl class="kv">
           <div><dt>Deposits</dt><dd>${usd(tvl)}${capUsd != null ? `<small class="cap-of"> of ~${usd(capUsd)} cap</small>` : ""}</dd></div>
           <div><dt>Est. APR</dt><dd>${pct(apr)}</dd></div>
@@ -515,6 +533,82 @@
       } catch (e) {
         st.textContent = friendly(e);
       } finally { go.disabled = false; }
+    });
+  }
+
+  // ------------------------------------------------------------------ open a vault (v4 factory)
+  const WIDTHS = [[0.03, "±3%", "tight: most fees, re-centres often"], [0.06, "±6%", "balanced"], [0.12, "±12%", "wide: calmer, fewer fees"]];
+  const widthTicks = (pct, ts) => 2 * Math.max(2 * ts, Math.round(Math.log(1 + pct) / Math.log(1.0001) / ts) * ts);
+  const CREATE_ERR = { "0x846ec056": "This pool already has a vault with this range width. Deposit into that one instead.",
+    "0x4ce125e2": "Pools with a hook can't get a vault: a hook could block withdrawals.",
+    "0x486aa307": "This pool doesn't exist on Uniswap v4 yet.", "0x07cc321c": "This range width doesn't fit this pool's tick spacing." };
+
+  function renderCreate() {
+    const box = $("#createBox");
+    if (!box || !(C.factoryVersion >= 4) || !POOLS) { if (box) box.innerHTML = ""; return; }
+    if (box.dataset.ready) return;
+    box.dataset.ready = "1";
+    box.innerHTML = `<article class="create-card"><div><h3>Open a vault for any pair</h3>
+      <p class="sub">Pick a Uniswap v4 pool without a hook and a range width. The vault gets the same keeper and safety limits as ours; you receive a share of its performance fee as the creator. It shows as a community vault until we review it.</p></div>
+      <button class="btn gold" type="button" id="openCreate">Open a vault</button></article>`;
+    $("#openCreate").addEventListener("click", openCreate);
+  }
+
+  async function openCreate() {
+    if (!W.address) return window.UI.openWallets(openCreate);
+    const pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && (p.hooks || NATIVE) === NATIVE && p.fee !== 8388608 && p.tickSpacing > 0)
+      .sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, 150);
+    let share = 0;
+    try { const [r] = await batchCall([{ to: C.factory, data: SEL.creatorShareBps }]); share = r ? Number(dec.uint(r)) : 0; } catch {}
+    const S = { q: "", pool: pools[0], w: 1 };
+    const label = (p) => `${p.t0.sym} / ${p.t1.sym} · ${feeLabel(p.fee)}`;
+    show(`<h3>Open a vault</h3>
+      <label class="field"><span>Pool <small class="muted">(Uniswap v4, no hook)</small></span><input id="cq" placeholder="Search a token…" autocomplete="off"></label>
+      <div class="pool-pick" id="cpick"></div>
+      <div class="field"><span>Range width</span><div class="zoom paywith" role="group" id="cw">${WIDTHS.map(([, l], i) => `<button type="button" data-width="${i}">${l}</button>`).join("")}</div></div>
+      <p class="note" id="cinfo"></p>
+      <p class="err" id="cst"></p>
+      <button class="btn gold full" type="button" id="cgo">Open vault</button>
+      <p class="note">Costs gas only (about 0.6M). The range starts centred on the current price. ${share ? `As creator you get ${share / 100}% of the vault's performance fee.` : ""} Pactolus keeps the safety controls (pause, cap, keeper).</p>`);
+    const pick = $("#cpick"), st = $("#cst");
+    const keyOf = (p) => ({ c0: p.t0.addr, c1: p.t1.addr, fee: p.fee, ts: p.tickSpacing });
+    // depth.json marks pools with < $10k within ±10% of the price as thin (same rule as the APR estimates)
+    const isThin = (p) => { const q = DEPTH?.pools.find((d) => d.t0.addr === p.t0.addr && d.t1.addr === p.t1.addr && d.fee === p.fee && d.tickSpacing === p.tickSpacing && !d.hooks); return q ? !!q.thin : !(p.tvl >= 10_000); };
+    const draw = () => {
+      const q = S.q.trim().toLowerCase();
+      const list = pools.filter((p) => !q || `${p.t0.sym} ${p.t1.sym} ${p.t0.addr} ${p.t1.addr}`.toLowerCase().includes(q)).slice(0, 8);
+      if (!list.includes(S.pool)) S.pool = list[0] || null;
+      pick.innerHTML = list.map((p) => `<button type="button" data-id="${p.id}" class="${p === S.pool ? "on" : ""}"><b>${esc(label(p))}</b><span>${usd(p.vol24h)} vol${p.tvl ? ` · ${usd(p.tvl)} liquidity` : ""}</span></button>`).join("")
+        || `<p class="muted">No hookless v4 pool matches.</p>`;
+      pick.querySelectorAll("[data-id]").forEach((b) => b.addEventListener("click", () => { S.pool = pools.find((p) => p.id === b.dataset.id); draw(); }));
+      $("#cw").querySelectorAll("[data-width]").forEach((b) => b.classList.toggle("on", Number(b.dataset.width) === S.w));
+      const p = S.pool;
+      if (!p) { $("#cinfo").textContent = ""; return; }
+      const w = widthTicks(WIDTHS[S.w][0], p.tickSpacing), k = keyOf(p);
+      const dup = VAULTS.find((v) => !v.retired && v.c0 === k.c0 && v.c1 === k.c1 && v.fee === k.fee && v.ts === k.ts && v.upper - v.lower === w);
+      $("#cinfo").innerHTML = `<b>${esc(label(p))}</b>, ${WIDTHS[S.w][1]} (${WIDTHS[S.w][2]}).`
+        + (dup ? ` <span class="err">A vault for this pool and width already exists: deposit there instead.</span>` : "")
+        + (isThin(p) ? ` <span class="muted">Thin pool: little liquidity near the price, so it is easy to push and the starting price may be off.</span>` : "");
+      $("#cgo").disabled = !!dup;
+    };
+    $("#cq").addEventListener("input", (e) => { S.q = e.target.value; draw(); });
+    $("#cw").addEventListener("click", (e) => { const b = e.target.closest("[data-width]"); if (b) { S.w = Number(b.dataset.width); draw(); } });
+    draw();
+    $("#cgo").addEventListener("click", async () => {
+      const go = $("#cgo"), p = S.pool;
+      if (!p) return;
+      const k = keyOf(p), w = widthTicks(WIDTHS[S.w][0], p.tickSpacing);
+      const data = SEL.createVault + enc.addr(k.c0) + enc.addr(k.c1) + enc.uint(k.fee) + enc.uint(k.ts) + enc.addr(NATIVE) + enc.uint(w);
+      try {
+        go.disabled = true; st.textContent = "Checking…";
+        // dry run first so a refusal is explained in words, not as a failed transaction
+        try { await window.ETH.rpc("eth_call", [{ from: W.address, to: C.factory, data }, "latest"]); }
+        catch (e) { const sel = (String(e.data || e.message).match(/0x[0-9a-f]{8}/i) || [])[0]?.toLowerCase(); throw new Error(CREATE_ERR[sel] || friendly(e)); }
+        st.textContent = "Confirm in your wallet…";
+        const h = await sendTx({ to: C.factory, data });
+        st.innerHTML = `<span class="ok">Vault opened (${window.UI.txLink(h)}). It shows up in the list in a moment; the keeper starts on it right away.</span>`;
+        setTimeout(loadVaults, 4000);
+      } catch (e) { st.textContent = e.message && !/revert|RPC/i.test(e.message) ? e.message : friendly(e); go.disabled = false; }
     });
   }
 

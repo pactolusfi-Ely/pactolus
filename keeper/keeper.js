@@ -5,10 +5,14 @@
 //   3. (v3) when the pool nears an edge, calls rebalance(): the vault itself picks the new range (centred on its
 //      slow anchor), the swap size and the worst swap price; the keeper only decides *when*;
 //   4. keeps posting while the anchor lags the reference so the anchor can catch up (it leaks ≤ maxDailyDriftBps/day);
-//   5. claims performance fees daily and compounds every COMPOUND_HOURS.
+//   5. claims performance fees daily and compounds every COMPOUND_HOURS;
+//   6. (v4) calls redeploy() when too much sits idle or the limit range drifted away from the price, so the
+//      leftover goes back to work without a swap (the vault places it; the keeper only picks *when*).
 //
-//   RPC_URL=...  FACTORY=0x...  KEEPER_PRIVATE_KEY=0x...  node keeper.js
-//   Optional: TICK_MS (30000), DRY_RUN=1, STATUS_FILE (/var/lib/pactolus/keeper.json)
+//   RPC_URL=...  FACTORY=0x...[,0x...]  KEEPER_PRIVATE_KEY=0x...  node keeper.js
+//   FACTORY may list several factories (e.g. v3 and v4); one keeper runs every vault of all of them.
+//   Optional: TICK_MS (30000), DRY_RUN=1, STATUS_FILE (/var/lib/pactolus/keeper.json),
+//             IDLE_BPS (200 = redeploy when >2% of a v4 vault is idle), REDEPLOY_COOLDOWN_MS (30 min)
 
 import { createPublicClient, createWalletClient, http, parseAbi, defineChain } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -28,6 +32,9 @@ const REBALANCE_COOLDOWN_MS = Number(process.env.REBALANCE_COOLDOWN_MS ?? 10 * 6
 const CLAIM_HOURS = Number(process.env.CLAIM_HOURS ?? 24);
 const COMPOUND_HOURS = Number(process.env.COMPOUND_HOURS ?? 6);
 const STABLE_BPS = 50;              // live price must be within 0.5% of the median to act
+const IDLE_BPS = Number(process.env.IDLE_BPS ?? 200);
+const REDEPLOY_COOLDOWN_MS = Number(process.env.REDEPLOY_COOLDOWN_MS ?? 30 * 60_000);
+const FACTORIES = FACTORY.split(",").map((a) => a.trim()).filter(Boolean);
 
 const elysium = defineChain({
   id: 99901, name: "Elysium", nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
@@ -68,10 +75,22 @@ const vaultAbi = parseAbi([
   "function anchorSqrtPriceX96() view returns (uint160)",
   "function edgeTicks() view returns (int24)",
   "function compound()",
+  "function redeploy()",
+  "function limitLower() view returns (int24)",
+  "function limitUpper() view returns (int24)",
+  "function limitLiquidity() view returns (uint128)",
+  "function rangeWidth() view returns (int24)",
+  "function currency0() view returns (address)",
+  "function currency1() view returns (address)",
+  "function creatorOwed0() view returns (uint256)",
+  "function creatorOwed1() view returns (uint256)",
   "error BadRange()", "error NotNeeded()", "error TooSoon()", "error StaleReference()",
   "error PriceDeviation()", "error ReferenceStep()", "error IsPaused()", "error NotKeeper()",
 ]);
 const svAbi = parseAbi(["function getLiquidity(bytes32) view returns (uint128)"]);
+const balAbi = parseAbi(["function balanceOf(address) view returns (uint256)", "function getEthBalance(address) view returns (uint256)"]);
+const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const V4_NAMES = ["limitLower", "limitUpper", "limitLiquidity", "rangeWidth", "currency0", "currency1", "creatorOwed0", "creatorOwed1"];
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const Q96 = 2n ** 96n;
@@ -90,6 +109,19 @@ async function read(vault) {
   const r = await pub.multicall({ contracts: names.map((functionName) => ({ ...c, functionName })), allowFailure: false });
   const v = Object.fromEntries(names.map((n, i) => [n, r[i]]));
   v.poolL = await pub.readContract({ address: v.stateView, abi: svAbi, functionName: "getLiquidity", args: [v.poolId] });
+  // v4 vaults have a limit range; v3 vaults revert on these reads
+  const r4 = await pub.multicall({ contracts: V4_NAMES.map((functionName) => ({ ...c, functionName })), allowFailure: true });
+  v.v4 = r4.every((x) => x.status === "success");
+  if (v.v4) {
+    V4_NAMES.forEach((n, i) => { v[n] = r4[i].result; });
+    const bal = (t) => t === "0x0000000000000000000000000000000000000000"
+      ? { address: MULTICALL3, abi: balAbi, functionName: "getEthBalance", args: [vault] }
+      : { address: t, abi: balAbi, functionName: "balanceOf", args: [vault] };
+    const [b0, b1] = await pub.multicall({ contracts: [bal(v.currency0), bal(v.currency1)], allowFailure: false });
+    const sub = (a, b) => (a > b ? a - b : 0n);
+    v.idle0 = sub(b0, v.owed0 + v.creatorOwed0);
+    v.idle1 = sub(b1, v.owed1 + v.creatorOwed1);
+  }
   return v;
 }
 
@@ -117,6 +149,18 @@ async function handle(vault) {
   const stable = Math.abs(live / med - 1) * 2 * 10_000 < STABLE_BPS; // price = sqrt^2 -> ×2
   s.last = { tick, lower: v.lower, upper: v.upper, supply: v.totalSupply.toString(), stable, at: now,
     anchorLagBps: anchor && ref0(v) ? Math.round(Math.abs(anchor / ref0(v) - 1) * 2 * 10_000) : 0, waiting: s.waiting ?? null };
+  let idleBps = 0, limitFar = false;
+  if (v.v4) {
+    const p = live * live;                                       // token1 per token0, raw units
+    const [t0, t1] = v.getTotalAmounts;
+    const total = Number(t0) * p + Number(t1);
+    idleBps = total > 0 ? Math.round((Number(v.idle0) * p + Number(v.idle1)) / total * 10_000) : 0;
+    const hasLimit = v.limitLiquidity > 0n;
+    const dist = !hasLimit ? 0 : tick < v.limitLower ? v.limitLower - tick : tick >= v.limitUpper ? tick - v.limitUpper : 0;
+    limitFar = hasLimit && dist > Math.max(Math.floor(v.rangeWidth / 4), 2 * v.tickSpacing);
+    Object.assign(s.last, { v4: true, idleBps, limitLower: v.limitLower, limitUpper: v.limitUpper,
+      limitLiquidity: v.limitLiquidity.toString(), limitFar });
+  }
   if (v.paused) return;
 
   // ---- reference price
@@ -160,6 +204,22 @@ async function handle(vault) {
       if (!why) throw e;
       if (s.waiting !== why) log(`${vault} rebalance waits: ${why} (tick ${tick}, range [${v.lower},${v.upper}])`);
       s.waiting = why; s.lastRebalance = now - REBALANCE_COOLDOWN_MS + 2 * 60_000;   // retry in ~2 min
+      if (!v.v4) return;
+      // v4: while the base waits for the anchor, the leftover can still go next to the price (below)
+    }
+    if (!v.v4 || !s.waiting) return;
+  }
+
+  // ---- v4: put idle tokens / a drifted limit back next to the price (no swap; the vault picks the ranges)
+  if (v.v4 && (idleBps > IDLE_BPS || limitFar) && now - (s.lastRedeploy || 0) > REDEPLOY_COOLDOWN_MS &&
+      sinceRebalance >= v.minRebalanceInterval) {
+    s.lastRedeploy = now;
+    try {
+      await send(vault, "redeploy", [], `redeploy (${(idleBps / 100).toFixed(1)}% idle${limitFar ? ", limit drifted" : ""}) at tick ${tick}`);
+    } catch (e) {
+      const m = String(e.shortMessage || "") + String(e.message || e);
+      if (!/TooSoon|0x6fed7d85|StaleReference|0x84a3d11a|PriceDeviation|0x94e8dec3/.test(m)) throw e;
+      log(`${vault} redeploy waits: ${m.match(/TooSoon|StaleReference|PriceDeviation/)?.[0] ?? "guard"}`);
     }
     return;
   }
@@ -188,11 +248,19 @@ function writeStatus() {
   } catch (e) { log("status write failed:", e.message); }
 }
 
+const factoryErr = new Map();
 let chainNow = Math.floor(Date.now() / 1000);   // latest block timestamp, refreshed every loop
 
 async function loop() {
   try {
-    const vaults = await pub.readContract({ address: FACTORY, abi: factoryAbi, functionName: "allVaults" });
+    const vaults = [];
+    for (const f of FACTORIES) {
+      try { vaults.push(...await pub.readContract({ address: f, abi: factoryAbi, functionName: "allVaults" })); }
+      catch (e) {   // log a broken factory once, not every tick
+        const m = e.shortMessage ?? e.message;
+        if (factoryErr.get(f) !== m) { factoryErr.set(f, m); log(`factory ${f}: ${m}`); }
+      }
+    }
     try { chainNow = Number((await pub.getBlock()).timestamp); } catch {}
     for (const v of vaults) {
       try { await handle(v); } catch (e) { log(`${v}: ${e.shortMessage ?? e.message}`); }
@@ -204,5 +272,5 @@ async function loop() {
   setTimeout(loop, TICK_MS);
 }
 
-log(`pactolus keeper ${account.address} factory ${FACTORY}${DRY ? " (dry run)" : ""}`);
+log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${DRY ? " (dry run)" : ""}`);
 loop();

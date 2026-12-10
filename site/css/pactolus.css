@@ -600,3 +600,32 @@ a.pick:hover dt { color: var(--lapis); }
 .token-strip .ca code { font-size: 13px; overflow-wrap: anywhere; text-align: left; }
 .token-strip .ca:hover { border-color: var(--gold); }
 .ca-tag { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--gold); }
+
+/* ---- v4 vaults: badges, reserve (limit) range, open-a-vault card */
+.vault .badges { display: inline-flex; gap: 6px; margin-left: auto; }
+.badge.official { color: var(--gold-deep); background: rgba(217, 169, 63, .14); }
+.badge.community { color: var(--muted); }
+.range .band.over { bottom: 14px; }   /* main range on top, reserve range on a lane below */
+.range .band.limit {
+  background: repeating-linear-gradient(135deg, rgba(47, 74, 122, .35) 0 4px, rgba(47, 74, 122, .1) 4px 8px);
+  border: 1px dashed var(--lapis); top: auto; bottom: 3px; height: 8px;
+}
+.vault .pair { flex-wrap: wrap; }
+.vault .pair h3 { white-space: nowrap; }
+.range-key { margin: -10px 0 12px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.range-key i { display: inline-block; width: 14px; height: 9px; border: 1px solid var(--gold-deep); background: rgba(217, 169, 63, .5); }
+.range-key i.k-limit { border: 1px dashed var(--lapis); background: rgba(43, 78, 130, .16); margin-left: 8px; }
+#createBox { margin-top: 22px; }
+.create-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+  border: 1px dashed var(--line); padding: 18px 22px; background: rgba(255, 250, 236, .45);
+}
+.create-card h3 { margin: 0 0 4px; letter-spacing: .04em; }
+.create-card .sub { margin: 0; color: var(--muted); max-width: 46em; }
+.pool-pick { display: grid; gap: 6px; margin: -4px 0 12px; max-height: 260px; overflow-y: auto; }
+.pool-pick button {
+  display: flex; justify-content: space-between; gap: 10px; text-align: left; padding: 8px 10px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; font: inherit; color: inherit;
+}
+.pool-pick button span { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pool-pick button.on { border-color: var(--gold-deep); background: rgba(217, 169, 63, .14); }

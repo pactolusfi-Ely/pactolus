@@ -18,7 +18,10 @@
     });
     if (r.status === 429) throw new Error("rate limit (429)");
     const d = await r.json();
-    if (d.error) throw Object.assign(new Error(d.error.message || "RPC error"), { code: d.error.code });
+    if (d.error) {   // keep the revert data: callers map custom-error selectors to plain words
+      const data = typeof d.error.data === "string" ? d.error.data : d.error.data?.data;
+      throw Object.assign(new Error((d.error.message || "RPC error") + (data ? ` [${data}]` : "")), { code: d.error.code, data });
+    }
     return d.result;
   }
 
@@ -112,6 +115,9 @@
     refUpdatedAt: "0x3b0b3260", maxRefAge: "0x777a8e5b", pendingFees: "0x224438d1",
     allowance: "0xdd62ed3e", approve: "0x095ea7b3", deposit: "0xfad3cc4b", withdraw: "0xd331bef7",
     decimals: "0x313ce567",
+    // v4 vaults + factory
+    limitLower: "0x51e87af7", limitUpper: "0x0f35bcac", limitLiquidity: "0xde961d93", creator: "0x02d05d3f",
+    official: "0x0b676d88", createVault: "0xe60a778b", creatorShareBps: "0xb1a25c94",
   };
 
   // ---- EIP-6963 wallets

@@ -11,11 +11,20 @@ window.PACTOLUS = {
   explorer: "https://elysium.kinetiq.xyz",
   // WalletConnect (Reown) project id: public by design, restricted to pactolus.fun in the Reown dashboard
   wcProjectId: "3991830909071d3127ea93359b67006e",
-  factory: "0x1032d872335c5dB0b213366e4932B652E4Cd8A15",            // v3 (anchor-bounded keeper)
-  legacyFactories: ["0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e"],  // v1: shown withdraw-only to holders
+  factory: "0x404cDED4099020B772Be60C1353daBf40a3eFB38",            // v4: open factory, base + reserve range
+  factoryVersion: 4,                                                // 4 = open factory: anyone may create a vault
+  legacyFactories: [],                                              // retired factories (shown withdraw-only to holders); v1 + v3 are empty
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,
   swapFeeRecipient: "0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639",
   poolsUrl: "data/pools.json",
   keeperUrl: "data/keeper.json",
 };
+// Local testing only (localhost): ?rpc=http://127.0.0.1:8546&factory=0x…&v=4&legacy=0x…,0x… points the page at a fork.
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  const q = new URLSearchParams(location.search), P = window.PACTOLUS;
+  if (q.get("rpc")) P.rpc = P.walletRpc = q.get("rpc");
+  if (q.get("factory")) P.factory = q.get("factory");
+  if (q.get("v")) P.factoryVersion = Number(q.get("v"));
+  if (q.has("legacy")) P.legacyFactories = q.get("legacy").split(",").filter(Boolean);
+}

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261209v9">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261210v10">
 </head>
 <body>
   <header class="top">
@@ -38,10 +38,11 @@
       <div>
         <p class="eyebrow">The treasury</p>
         <h1>Vaults</h1>
-        <p>Deposit once and let the vault do the work. Each vault holds one Uniswap v4 position; you hold shares. A keeper moves the range back around the price when it drifts, and the fees are folded back in.</p>
+        <p>Deposit once and let the vault do the work. Each vault holds a Uniswap v4 position plus a small reserve range next to the price for any leftover; you hold shares. A keeper moves the range back around the price when it drifts, and the fees are folded back in. Anyone can open a vault for another pair.</p>
       </div>
     </header>
     <div id="vaultList" class="vault-grid"><p class="muted">Reading the treasury…</p></div>
+    <div id="createBox"></div>
   </section>
 
   <div class="meander" aria-hidden="true"></div>
@@ -53,7 +54,7 @@
       <ol class="steps">
         <li><b>Deposit</b> both tokens in the vault's current ratio (HYPE goes in natively). You receive vault shares.</li>
         <li><b>Earn</b> swap fees from Uniswap v4 traders while price sits inside the vault's range. Fees are collected and added back into the vault automatically, so there is <b>nothing to claim</b>: each of your shares simply becomes worth more, and you receive the fees when you withdraw.</li>
-        <li><b>Re-centre.</b> When price nears an edge, the vault withdraws, swaps just enough to restore the ratio, and re-deposits around its anchor price, which follows the market by at most 5% a day. That keeps it earning, but it also locks in any loss from the move (impermanent loss).</li>
+        <li><b>Re-centre.</b> When price nears an edge, the vault withdraws, swaps just enough to restore the ratio, and re-deposits around its anchor price, which follows the market by at most 5% a day. Anything that doesn't fit goes into a reserve range right next to the price, so it keeps earning instead of sitting idle. That keeps it earning, but it also locks in any loss from the move (impermanent loss).</li>
         <li><b>Withdraw</b> any time, even if the vault is paused: you get your share of both tokens plus fees.</li>
       </ol>
       <h3>Before you deposit</h3>
@@ -62,6 +63,7 @@
         <li><b>Price moves can cost more than fees earn,</b> especially in a strong trend.</li>
         <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="docs.html#reference">How it is bounded</a></li>
         <li><b>10% performance fee</b> on the swap fees a vault earns. Nothing on deposits or withdrawals.</li>
+        <li><b>Community vaults</b> are opened by other users. Pactolus runs them with the same keeper and safety limits but has not reviewed their pools or tokens. They open for deposits once we set a cap.</li>
       </ul>
       <p>Prefer to choose your own range? <a href="pools.html">Add liquidity directly</a> through Uniswap. · <a href="docs.html">Full documentation →</a></p>
     </div>
@@ -78,12 +80,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261209v9"></script>
-  <script src="js/config.js?v=20261209v9"></script>
-  <script src="js/eth.js?v=20261209v9"></script>
-  <script src="js/lp.js?v=20261209v9"></script>
-  <script src="js/poolmath.js?v=20261209v9"></script>
-  <script src="js/wallet.js?v=20261209v9"></script>
-  <script src="js/app.js?v=20261209v9"></script>
+  <script src="js/nav.js?v=20261210v10"></script>
+  <script src="js/config.js?v=20261210v10"></script>
+  <script src="js/eth.js?v=20261210v10"></script>
+  <script src="js/lp.js?v=20261210v10"></script>
+  <script src="js/poolmath.js?v=20261210v10"></script>
+  <script src="js/wallet.js?v=20261210v10"></script>
+  <script src="js/app.js?v=20261210v10"></script>
 </body>
 </html>

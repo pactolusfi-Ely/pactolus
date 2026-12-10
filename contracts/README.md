@@ -9,6 +9,22 @@ Solidity 0.8.28, Foundry, `via_ir`, EVM `cancun`. Built against the **Uniswap v4
 
 > **Not audited.** Launch with small deposit caps.
 
+## Live: v4 (since 2026-12-10)
+
+| Contract | Address |
+|---|---|
+| `PactolusFactoryV4` | `0x404cDED4099020B772Be60C1353daBf40a3eFB38` |
+| `PactolusVaultV4` (implementation) | `0xB1661208eeD9320549A6c2b295314e521eb8C55E` |
+| pHYPE-KNTQ (official) | `0xd4B9825a3f166A8021739d53C74c8730B320Ce51` |
+| pHYPE-USDC (official) | `0xC8bB2D09438dFC69292969aE07e8B3E48e054f55` |
+
+- **`src/PactolusVaultV4.sol`**: the v3 vault (slow anchor, keeper only picks *when*, guarded swap) as an EIP-1167 clone with `initialize()`, plus a second, one-sided **reserve (limit) position** (salt 1) next to the current price for whatever does not fit the base range's ratio. Fixes v3's idle leftover after a skipped rebalance swap. `redeploy()` (keeper, rate-limited) re-places the leftover without swapping. `creatorShareBps` of the performance fee accrues to the vault's creator (`claimCreatorFees()`).
+- **`src/PactolusFactoryV4.sol`**: permissionless `createVault(key, width)` for initialised **hookless** pools; range centred on the current tick; one vault per (pool, width), except the owner may add more so nobody can squat a slot. Vault owner/keeper/fee recipient/perf fee come from timelocked factory defaults; `official` marks vaults Pactolus vouches for; `defaultCap` (0 at launch) means community vaults take deposits only once the owner sets a cap.
+- **`test/PactolusVaultV4Fork.t.sol`**: mainnet-fork tests, including the v3 incident replayed on both versions (v3 44% idle, v4 ~0%).
+- **`script/DeployV4.s.sol`** (deploy), **`script/LocalSetupV4.s.sol`** (anvil keeper rehearsal).
+
+The sections below describe the original v1 design; v3/v4 keep its accounting and roles and add the anchor, the reserve position and the open factory.
+
 ## Files
 
 | File | Purpose |

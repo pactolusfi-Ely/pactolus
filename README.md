@@ -26,13 +26,14 @@
 
 | Contract | Address (verified on [the explorer](https://elysium.kinetiq.xyz)) |
 |---|---|
-| PactolusFactoryV3 | `0x1032d872335c5dB0b213366e4932B652E4Cd8A15` |
-| Vault pHYPE-KNTQ (0.3%) | `0x1120fCb6e89fB4438eFd5F611F8d72e1b06f0180` |
-| Vault pHYPE-USDC (0.3%) | `0x02Be79df08550BB9d3f269461fc078F33fD35f43` |
+| PactolusFactoryV4 (open: anyone can create a vault) | `0x404cDED4099020B772Be60C1353daBf40a3eFB38` |
+| PactolusVaultV4 implementation | `0xB1661208eeD9320549A6c2b295314e521eb8C55E` |
+| Vault pHYPE-KNTQ (0.3%, official) | `0xd4B9825a3f166A8021739d53C74c8730B320Ce51` |
+| Vault pHYPE-USDC (0.3%, official) | `0xC8bB2D09438dFC69292969aE07e8B3E48e054f55` |
 | $PCTLS token | `0xdcF07e937fc04aC32CA58d5C580753497451e4c0` |
 | Treasury (fee address) | `0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639` |
 
-All contracts are verified on the [Elysium explorer](https://elysium.kinetiq.xyz). User docs: [pactolus.fun/docs.html](https://pactolus.fun/docs.html).
+All contracts are verified on the [Elysium explorer](https://elysium.kinetiq.xyz); vaults are EIP-1167 clones of the verified implementation. The v1 and v3 vaults are retired and empty. User docs: [pactolus.fun/docs.html](https://pactolus.fun/docs.html).
 
 ## Security
 
@@ -42,7 +43,7 @@ Found something? Reach us on X at [@pactolus_fi](https://x.com/pactolus_fi).
 
 ### Trust model
 
-Withdrawals depend on nothing but the vault contract and Uniswap, and work even while deposits are paused. In v3 the **keeper** only decides *when* to act: it posts a reference price and calls `rebalance`, but the vault centres the new range on a slow on-chain anchor (it can drift at most 5% a day) and only swaps near it, so a compromised keeper cannot move the range or trade far from the market. The **owner** can pause deposits, change the cap and fee recipient, and remove the keeper at once; adding a keeper, raising the performance fee (hard max 20%), changing safety settings and handing over ownership wait 24 hours in public. Neither role can move user funds. Hooked pools are refused, since a hook could block withdrawals. Details in [contracts/README.md](contracts/README.md#roles-and-trust).
+Withdrawals depend on nothing but the vault contract and Uniswap, and work even while deposits are paused. The **keeper** only decides *when* to act: it posts a reference price and calls `rebalance` or `redeploy`, but the vault centres the new range on a slow on-chain anchor (it can drift at most 5% a day) and only swaps near it, so a compromised keeper cannot move the range or trade far from the market. Whatever does not fit the range's ratio goes into a one-sided reserve range next to the price (no swap), so it keeps earning. Anyone can open a vault for a hookless pool; community vaults get the same keeper and owner controls and only take deposits once the owner sets a cap. The **owner** can pause deposits, change the cap and fee recipient, and remove the keeper at once; adding a keeper, raising the performance fee (hard max 20%), changing safety settings and handing over ownership wait 24 hours in public. Neither role can move user funds. Hooked pools are refused, since a hook could block withdrawals. Details in [contracts/README.md](contracts/README.md#roles-and-trust).
 
 ---
 
@@ -52,8 +53,8 @@ Withdrawals depend on nothing but the vault contract and Uniswap, and work even 
 
 | Path | What it is |
 |---|---|
-| [`contracts/`](contracts/) | Foundry project: `PactolusVaultV3` / `PactolusFactoryV3` (live), the retired v1/v2, fork tests and deploy scripts. See [contracts/README.md](contracts/README.md). |
-| [`keeper/`](keeper/) | Node.js bot (viem) that posts reference prices, re-centres and compounds. |
+| [`contracts/`](contracts/) | Foundry project: `PactolusVaultV4` / `PactolusFactoryV4` (live), the retired v1–v3, fork tests and deploy scripts. See [contracts/README.md](contracts/README.md). |
+| [`keeper/`](keeper/) | Node.js bot (viem) that posts reference prices, re-centres, redeploys leftovers and compounds, for every vault of one or more factories. |
 | [`indexer/`](indexer/) | Python (stdlib only) indexer that writes rolling 24h stats for every Uniswap pool to `pools.json`, and tick-level liquidity plus each hour's price range and fees for every active v4 pool (up to 200) to `depth.json`. |
 | [`site/`](site/) | Static site with no build step and no dependencies: home page (`index.html`), pools list (`pools.html`), vaults (`vaults.html`), one page per pool with liquidity map and add-liquidity (`pool.html?id=…`), your positions (`positions.html`) and docs (`docs.html`). Direct liquidity goes through Uniswap's own v4 PositionManager, Permit2 and (for one-token deposits) Universal Router (`js/lp.js`); `depth.html` only redirects old links. |
 
