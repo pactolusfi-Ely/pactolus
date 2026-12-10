@@ -106,7 +106,7 @@
       });
     return depthP;
   }
-  const poolUrl = (id) => "pool.html?id=" + id.slice(0, 18);
+  const poolUrl = (id) => "/pool?id=" + id.slice(0, 18);
 
   window.PM = { LN, THIN, sqrtAt, esc, usd, pct, num, amt, plain, signed, feeLabel, ago, prep, between, feesInRange, plan, loadDepth, poolUrl };
 })();

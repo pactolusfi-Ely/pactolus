@@ -5,10 +5,10 @@
   <title>Pactolus</title>
   <meta name="robots" content="noindex">
   <script>
-    // The Depth page became the pool page; keep old links (depth.html#0xabc…) working.
+    // The Depth page became the pool page; keep old links (/depth#0xabc…) working.
     const h = location.hash.slice(1);
-    location.replace(h && h.startsWith("0x") ? "pool.html?id=" + encodeURIComponent(h) : "pools.html");
+    location.replace(h && h.startsWith("0x") ? "/pool?id=" + encodeURIComponent(h) : "/pools");
   </script>
 </head>
-<body><p><a href="pools.html">Pactolus pools</a></p></body>
+<body><p><a href="/pools">Pactolus pools</a></p></body>
 </html>

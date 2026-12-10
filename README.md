@@ -33,7 +33,7 @@
 | $PCTLS token | `0xdcF07e937fc04aC32CA58d5C580753497451e4c0` |
 | Treasury (fee address) | `0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639` |
 
-All contracts are verified on the [Elysium explorer](https://elysium.kinetiq.xyz); vaults are EIP-1167 clones of the verified implementation. The v1 and v3 vaults are retired and empty. User docs: [pactolus.fun/docs.html](https://pactolus.fun/docs.html).
+All contracts are verified on the [Elysium explorer](https://elysium.kinetiq.xyz); vaults are EIP-1167 clones of the verified implementation. The v1 and v3 vaults are retired and empty. User docs: [pactolus.fun/docs](https://pactolus.fun/docs).
 
 ## Security
 

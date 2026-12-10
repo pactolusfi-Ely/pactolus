@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pactolus · Earn on Elysium liquidity</title>
   <meta name="description" content="Earn trading fees on Elysium: add liquidity to Uniswap v4 pools yourself, or deposit into a Pactolus vault that keeps your range centred and compounds the fees.">
-  <script>(function go() { const t = { "#agora": "pools.html", "#vaults": "vaults.html" }[location.hash]; if (t) location.replace(t); addEventListener("hashchange", go, { once: true }); })();</script>
+  <script>(function go() { const t = { "#agora": "/pools", "#vaults": "/vaults" }[location.hash]; if (t) location.replace(t); addEventListener("hashchange", go, { once: true }); })();</script>
   <link rel="icon" href="assets/favicon-32.png?v=2" type="image/png" sizes="32x32">
   <link rel="icon" href="assets/logo-64.png?v=2" type="image/png" sizes="64x64">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261210v15">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261210v16">
 </head>
 <body>
   <header class="top">
@@ -21,10 +21,10 @@
       <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
     </a>
     <nav id="nav">
-      <a href="pools.html">Pools</a>
-      <a href="vaults.html">Vaults</a>
-      <a href="positions.html">Positions</a>
-      <a href="docs.html">Docs</a>
+      <a href="/pools">Pools</a>
+      <a href="/vaults">Vaults</a>
+      <a href="/positions">Positions</a>
+      <a href="/docs">Docs</a>
       <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
       <a class="nav-x" href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener" aria-label="Pactolus source code on GitHub" title="Source code on GitHub"><svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="nav-x-txt">GitHub</span></a>
     </nav>
@@ -43,8 +43,8 @@
       <h1>Let the river<br>work your gold.</h1>
       <p class="lede">Every swap on Elysium pays a fee to the people who provide its liquidity. Pactolus helps you become one of them: pick a Uniswap v4 pool and add liquidity yourself, or deposit into a vault that keeps your position working for you.</p>
       <div class="cta">
-        <a class="btn gold" href="pools.html">Browse pools</a>
-        <a class="btn" href="vaults.html">Explore vaults</a>
+        <a class="btn gold" href="/pools">Browse pools</a>
+        <a class="btn" href="/vaults">Explore vaults</a>
       </div>
       <dl class="tally" id="tally">
         <div><dt>V4 volume · 24h</dt><dd data-k="vol">—</dd></div>
@@ -57,7 +57,7 @@
   <section class="token-strip" aria-label="$PCTLS token">
     <p><b>$PCTLS</b> <span class="muted">· the Pactolus token on Elysium</span></p>
     <button class="ca" type="button" data-copy="0xdcF07e937fc04aC32CA58d5C580753497451e4c0" title="Copy contract address"><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code><span class="ca-tag">Copy</span></button>
-    <p class="token-links"><a href="pool.html?id=0x1fd3749608ea07bb">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="docs.html#token">About</a></p>
+    <p class="token-links"><a href="/pool?id=0x1fd3749608ea07bb">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="/docs#token">About</a></p>
   </section>
 
   <div class="meander" aria-hidden="true"></div>
@@ -78,7 +78,7 @@
           <li>No Pactolus fee when you bring both tokens; collect or remove any time</li>
           <li>You move the range yourself when price leaves it</li>
         </ul>
-        <div class="acts"><a class="btn gold" href="pools.html">Browse pools</a></div>
+        <div class="acts"><a class="btn gold" href="/pools">Browse pools</a></div>
       </article>
       <article class="vault way">
         <figure class="plate small"><img src="assets/plates/treasury-card.jpg" alt="A scribe counts gold in a temple treasury"></figure>
@@ -90,7 +90,7 @@
           <li>Withdraw any time, even if a vault is paused</li>
           <li>New and unaudited, so small caps</li>
         </ul>
-        <div class="acts"><a class="btn gold" href="vaults.html">Explore vaults</a></div>
+        <div class="acts"><a class="btn gold" href="/vaults">Explore vaults</a></div>
       </article>
     </div>
   </section>
@@ -106,12 +106,12 @@
 
   <section class="section home-lists">
     <div>
-      <div class="panel-head"><h2>Top pools today</h2><a href="pools.html">All pools →</a></div>
+      <div class="panel-head"><h2>Top pools today</h2><a href="/pools">All pools →</a></div>
       <p class="muted small">Hookless Uniswap v4 pools by fees earned in the last 24h, with the estimated APR for $10k at ±5%.</p>
       <div id="topPools" class="mini-list"><p class="muted">Gathering the merchants…</p></div>
     </div>
     <div>
-      <div class="panel-head"><h2>Vaults</h2><a href="vaults.html">All vaults →</a></div>
+      <div class="panel-head"><h2>Vaults</h2><a href="/vaults">All vaults →</a></div>
       <p class="muted small">Live Pactolus vaults, what they hold and their estimated APR after fees.</p>
       <div id="vaultMini" class="mini-list"><p class="muted">Reading the treasury…</p></div>
     </div>
@@ -130,12 +130,12 @@
         <li><b>Estimates look backwards.</b> APR figures repeat the last 24 hours. Volume changes, and thin pools can show numbers that won't last.</li>
         <li><b>Vaults are unaudited.</b> The Pactolus vault contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap. Withdrawals always work, even if a vault is paused. Direct liquidity uses only Uniswap's contracts.</li>
       </ul>
-      <p><a href="docs.html">Read the full documentation →</a></p>
+      <p><a href="/docs">Read the full documentation →</a></p>
     </div>
   </section>
 
   <footer class="foot">
-    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="pools.html">Pools</a> · <a href="vaults.html">Vaults</a> · <a href="positions.html">Positions</a> · <a href="docs.html">Docs</a> · <a href="docs.html#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="/pools">Pools</a> · <a href="/vaults">Vaults</a> · <a href="/positions">Positions</a> · <a href="/docs">Docs</a> · <a href="/docs#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
   </footer>
 
   <dialog id="dlg">
@@ -145,12 +145,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261210v15"></script>
-  <script src="js/config.js?v=20261210v15"></script>
-  <script src="js/eth.js?v=20261210v15"></script>
-  <script src="js/poolmath.js?v=20261210v15"></script>
-  <script src="js/wallet.js?v=20261210v15"></script>
-  <script src="js/app.js?v=20261210v15"></script>
+  <script src="js/nav.js?v=20261210v16"></script>
+  <script src="js/config.js?v=20261210v16"></script>
+  <script src="js/eth.js?v=20261210v16"></script>
+  <script src="js/poolmath.js?v=20261210v16"></script>
+  <script src="js/wallet.js?v=20261210v16"></script>
+  <script src="js/app.js?v=20261210v16"></script>
   <script>
     document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
       const t = b.querySelector(".ca-tag");

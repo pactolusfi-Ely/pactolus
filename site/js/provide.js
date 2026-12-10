@@ -218,7 +218,7 @@
         UI.show(`<h3>Liquidity added</h3><p class="sub">${esc(A.q.pair)} · ±${(A.w * 100).toFixed(0)}%</p>
           <p class="ok">Your Uniswap position NFT is in your wallet. Transaction ${UI.txLink(h)}.</p>
           <p class="note muted">It earns fees while the price stays inside your range. Collect fees or remove it any time from Your positions.</p>
-          <div class="acts-col"><a class="btn gold" href="positions.html">See your positions</a><button type="button" class="btn" data-close>Stay here</button></div>`)
+          <div class="acts-col"><a class="btn gold" href="/positions">See your positions</a><button type="button" class="btn" data-close>Stay here</button></div>`)
           .querySelector("[data-close]").addEventListener("click", UI.close);
         document.dispatchEvent(new CustomEvent("pactolus:positions"));
         return;

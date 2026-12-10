@@ -259,7 +259,7 @@
     el.innerHTML = VAULTS.filter((v) => !v.retired).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper;
-      return `<a class="mini-row" href="vaults.html"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
+      return `<a class="mini-row" href="/vaults"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
         <span>${usd(vaultValue(v))} deposited</span><span class="apr-hi">${pct(estApr(v))}</span><span class="go-arrow">${v.paused ? "paused" : inRange ? "→" : "re-centring"}</span></a>`;
     }).join("");
   }
@@ -517,7 +517,7 @@
           if (C2[p.i] === NATIVE) left = left > 10n ** 15n ? left - 10n ** 15n : 0n;   // tiny margin for gas
           await depositAmounts(p.i === 0 ? left : got, p.i === 0 ? got : left, true, k, say);
         }
-        st.className = "ok"; st.innerHTML = `Deposited. Your gold is in the river. See it under <a href="positions.html">Your positions</a>.`;
+        st.className = "ok"; st.innerHTML = `Deposited. Your gold is in the river. See it under <a href="/positions">Your positions</a>.`;
         S.done = true; S.busy = false;
         btn.textContent = "Done"; btn.disabled = false;
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));

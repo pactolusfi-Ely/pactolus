@@ -220,7 +220,7 @@
       </dl>
       ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${amt(human(v.fees.f0, t0.dec))} ${esc(t0.sym)} + ${amt(human(v.fees.f1, t1.dec))} ${esc(t1.sym)}.
         They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : ""}
-      <div class="acts"><a class="btn" href="vaults.html">Deposit more</a><a class="btn gold" href="vaults.html">Withdraw</a></div>
+      <div class="acts"><a class="btn" href="/vaults">Deposit more</a><a class="btn gold" href="/vaults">Withdraw</a></div>
     </article>`;
   }
 

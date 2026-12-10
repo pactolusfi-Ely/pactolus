@@ -142,7 +142,7 @@
         if (cur) history.replaceState(null, "", PM.poolUrl(cur.id));
       }
       if (!cur) {
-        $("main").innerHTML = `<section class="section"><h1>Pool not found</h1><p class="lede">There's no liquidity map for this pool right now. Only active Uniswap v4 pools are covered.</p><a class="btn gold" href="pools.html">Browse pools</a></section>`;
+        $("main").innerHTML = `<section class="section"><h1>Pool not found</h1><p class="lede">There's no liquidity map for this pool right now. Only active Uniswap v4 pools are covered.</p><a class="btn gold" href="/pools">Browse pools</a></section>`;
         return;
       }
       $("updated").textContent = `Data from block ${D.data.block.toLocaleString("en-US")}, ${PM.ago(D.data.updated)}`;

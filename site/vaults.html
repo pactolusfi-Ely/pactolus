@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261210v15">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261210v16">
 </head>
 <body>
   <header class="top">
@@ -20,10 +20,10 @@
       <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
     </a>
     <nav id="nav">
-      <a href="pools.html">Pools</a>
-      <a href="vaults.html" aria-current="page">Vaults</a>
-      <a href="positions.html">Positions</a>
-      <a href="docs.html">Docs</a>
+      <a href="/pools">Pools</a>
+      <a href="/vaults" aria-current="page">Vaults</a>
+      <a href="/positions">Positions</a>
+      <a href="/docs">Docs</a>
       <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
       <a class="nav-x" href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener" aria-label="Pactolus source code on GitHub" title="Source code on GitHub"><svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="nav-x-txt">GitHub</span></a>
     </nav>
@@ -61,16 +61,16 @@
       <ul class="risks">
         <li><b>Unaudited and capped.</b> The contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap.</li>
         <li><b>Price moves can cost more than fees earn,</b> especially in a strong trend.</li>
-        <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="docs.html#reference">How it is bounded</a></li>
-        <li><b>No deposit or withdrawal fees.</b> <a href="docs.html#fees">How fees work</a></li>
+        <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="/docs#reference">How it is bounded</a></li>
+        <li><b>No deposit or withdrawal fees.</b> <a href="/docs#fees">How fees work</a></li>
         <li><b>Community vaults</b> are opened by other users. Pactolus runs them with the same keeper and safety limits but has not reviewed their pools or tokens. They open for deposits once we set a cap.</li>
       </ul>
-      <p>Prefer to choose your own range? <a href="pools.html">Add liquidity directly</a> through Uniswap. · <a href="docs.html">Full documentation →</a></p>
+      <p>Prefer to choose your own range? <a href="/pools">Add liquidity directly</a> through Uniswap. · <a href="/docs">Full documentation →</a></p>
     </div>
   </section>
 
   <footer class="foot">
-    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="pools.html">Pools</a> · <a href="positions.html">Positions</a> · <a href="docs.html">Docs</a> · <a href="docs.html#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="/pools">Pools</a> · <a href="/positions">Positions</a> · <a href="/docs">Docs</a> · <a href="/docs#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
   </footer>
 
   <dialog id="dlg">
@@ -80,12 +80,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261210v15"></script>
-  <script src="js/config.js?v=20261210v15"></script>
-  <script src="js/eth.js?v=20261210v15"></script>
-  <script src="js/lp.js?v=20261210v15"></script>
-  <script src="js/poolmath.js?v=20261210v15"></script>
-  <script src="js/wallet.js?v=20261210v15"></script>
-  <script src="js/app.js?v=20261210v15"></script>
+  <script src="js/nav.js?v=20261210v16"></script>
+  <script src="js/config.js?v=20261210v16"></script>
+  <script src="js/eth.js?v=20261210v16"></script>
+  <script src="js/lp.js?v=20261210v16"></script>
+  <script src="js/poolmath.js?v=20261210v16"></script>
+  <script src="js/wallet.js?v=20261210v16"></script>
+  <script src="js/app.js?v=20261210v16"></script>
 </body>
 </html>
