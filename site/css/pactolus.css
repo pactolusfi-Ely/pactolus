@@ -602,7 +602,7 @@ a.pick:hover dt { color: var(--lapis); }
 .ca-tag { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--gold); }
 
 /* ---- v4 vaults: badges, reserve (limit) range, open-a-vault card */
-.vault .badges { display: inline-flex; gap: 6px; margin-left: auto; }
+.vault .badges { display: flex; gap: 6px; flex-wrap: wrap; }
 .badge.official { color: var(--gold-deep); background: rgba(217, 169, 63, .14); }
 .badge.community { color: var(--muted); }
 .range .band.over { bottom: 14px; }   /* main range on top, reserve range on a lane below */
@@ -639,3 +639,6 @@ a.pick:hover dt { color: var(--lapis); }
 .vault .perf b.up { color: var(--olive); }
 .vault .perf b.down { color: var(--terracotta); }
 .vault .perf small { font-size: 12.5px; color: var(--muted); }
+
+/* every card: title on its own line, badges in one row under it (long pair names no longer shift the layout) */
+.vault .pair { flex-direction: column; align-items: flex-start; gap: 8px; }

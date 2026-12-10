@@ -283,6 +283,7 @@
       if (v.retired && !(v.mine > 0n)) return "";
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper;
+      const pending = v.v4 && !v.retired && v.cap === 0n;   // community vault not approved yet (deposit cap 0)
       const tvl = vaultValue(v);
       const pool = poolFor(v);
       const apr = estApr(v);
@@ -294,7 +295,7 @@
       return `<article class="vault">
         <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
           <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}
-          <span class="badge ${v.retired ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></span></div>
+          <span class="badge ${v.retired || pending ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : pending ? "Awaiting approval" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></span></div>
         <p class="sub">${v.retired ? "Older vault version · withdraw only. Withdraw here and deposit into the current vault above."
           : `Uniswap v4 · ${feeLabel(v.fee)} pool · ±${((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0)}% range`
             + (v.v4 && !v.official ? `<br>Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a> · not reviewed by Pactolus. Check the pool before you deposit.` : "")}</p>
@@ -314,9 +315,10 @@
         <div class="mine">${W.address ? (v.mine > 0n
           ? `Your share: <b>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%</b> ≈ ${usd(tvl != null ? tvl * share : null)}`
           : "You have no shares in this vault yet.") : "Connect a wallet to see your share."}
-          ${capLeft < 0.05 ? `<br><span class="muted">Deposit cap nearly reached.</span>` : ""}</div>
+          ${pending ? `<br><span class="muted">Deposits open once Pactolus has reviewed this vault.</span>`
+            : capLeft < 0.05 ? `<br><span class="muted">Deposit cap nearly reached.</span>` : ""}</div>
         <div class="acts">
-          ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused ? "disabled" : ""}>Deposit</button>`}
+          ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>`}
           <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
         </div>
       </article>`;
