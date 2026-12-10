@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261210v16">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261210v17">
 </head>
 <body>
   <header class="top">
@@ -58,6 +58,21 @@
     <p><b>$PCTLS</b> <span class="muted">· the Pactolus token on Elysium</span></p>
     <button class="ca" type="button" data-copy="0xdcF07e937fc04aC32CA58d5C580753497451e4c0" title="Copy contract address"><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code><span class="ca-tag">Copy</span></button>
     <p class="token-links"><a href="/pool?id=0x1fd3749608ea07bb">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="/docs#token">About</a></p>
+  </section>
+
+  <section class="section benefits-sec" aria-labelledby="why">
+    <header class="center-head">
+      <p class="eyebrow">Why Pactolus</p>
+      <h2 id="why">Your tokens earn while you do nothing</h2>
+    </header>
+    <div class="benefits">
+      <article><span>I</span><h3>Earn from trading, not price</h3><p>Every swap pays the liquidity providers. You don't need the price to go up, only people to trade.</p></article>
+      <article><span>II</span><h3>No babysitting</h3><p>Our keeper moves your range back onto the price around the clock, and fees compound on their own.</p></article>
+      <article><span>III</span><h3>Nothing sits idle</h3><p>Whatever doesn't fit the range waits in a reserve range right next to the price, still earning.</p></article>
+      <article><span>IV</span><h3>Just bring HYPE</h3><p>One token, one click. Half is swapped for you through Uniswap's own router.</p></article>
+      <article><span>V</span><h3>Your money, your exit</h3><p>Withdraw any time, even when deposits are paused. Nobody else can move your funds, not even us.</p></article>
+      <article><span>VI</span><h3>Honest numbers</h3><p>Every vault shows how it did against just holding, after fees, price moves and everything else.</p></article>
+    </div>
   </section>
 
   <div class="meander" aria-hidden="true"></div>
@@ -145,12 +160,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261210v16"></script>
-  <script src="js/config.js?v=20261210v16"></script>
-  <script src="js/eth.js?v=20261210v16"></script>
-  <script src="js/poolmath.js?v=20261210v16"></script>
-  <script src="js/wallet.js?v=20261210v16"></script>
-  <script src="js/app.js?v=20261210v16"></script>
+  <script src="js/nav.js?v=20261210v17"></script>
+  <script src="js/config.js?v=20261210v17"></script>
+  <script src="js/eth.js?v=20261210v17"></script>
+  <script src="js/poolmath.js?v=20261210v17"></script>
+  <script src="js/wallet.js?v=20261210v17"></script>
+  <script src="js/app.js?v=20261210v17"></script>
   <script>
     document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
       const t = b.querySelector(".ca-tag");
