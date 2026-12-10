@@ -415,6 +415,11 @@
         $("#dlgBody").querySelectorAll("[data-max]").forEach((b) => b.addEventListener("click", () => {
           let k = +b.dataset.max;
           const o = 1 - k, need = toUnits(spendable(k), T[k].dec) * (k === 0 ? ratio * d[0] / d[1] : d[1] / ratio / d[0]);
+          if (spendable(o) === 0n && spendable(k) > 0n) {   // none of the other token: pay with this one alone (part is swapped)
+            S.mode = k; render(); $("#maxUsd").click();
+            $("#st").textContent = `You have no ${T[o].sym}, so this pays with ${T[k].sym} only: part of it is swapped into ${T[o].sym} for you.`;
+            return;
+          }
           if (isFinite(need) && need > toUnits(spendable(o), T[o].dec)) k = o;     // the other token is the limit
           $("#a" + k).value = Math.floor(toUnits(spendable(k), T[k].dec) * 1e6 * 0.997) / 1e6;  // a hair under, for the 0.3% drift headroom
           $("#a" + k).dispatchEvent(new Event("input"));
