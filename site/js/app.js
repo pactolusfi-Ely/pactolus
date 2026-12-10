@@ -247,7 +247,7 @@
     const r = p.vsHold * 100, sign = r >= 0 ? "+" : "−", cls = r >= 0 ? "up" : "down";
     return `<div class="perf" title="Value of one vault share now vs simply holding the tokens the vault started with, both at today's prices. Includes earned fees, price moves (impermanent loss) and the performance fee.">
       <span><i>Since launch · ${age}</i><b class="${cls}">${sign}${Math.abs(r).toFixed(Math.abs(r) < 1 ? 2 : 1)}%</b><small>vs just holding</small></span>
-      <span><i>Fees earned</i><b>${usd(p.feesUsd)}</b><small>after the ${(v.perf / 100).toFixed(0)}% fee</small></span></div>`;
+      <span><i>Fees earned</i><b>${usd(p.feesUsd)}</b><small>for depositors</small></span></div>`;
   }
 
   /** home page: one line per live vault, linking to the Vaults page */
@@ -296,7 +296,7 @@
           <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}
           <span class="badge ${v.retired ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></span></div>
         <p class="sub">${v.retired ? "Older vault version · withdraw only. Withdraw here and deposit into the current vault above."
-          : `Uniswap v4 · ${feeLabel(v.fee)} pool · ±${((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0)}% range · ${(v.perf / 100).toFixed(0)}% performance fee`
+          : `Uniswap v4 · ${feeLabel(v.fee)} pool · ±${((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0)}% range`
             + (v.v4 && !v.official ? `<br>Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a> · not reviewed by Pactolus. Check the pool before you deposit.` : "")}</p>
         ${rangeBar(v)}
         ${v.v4 && v.limitL > 0n && !v.retired ? `<p class="range-key"><i class="k-base"></i>Main range <i class="k-limit"></i>Reserve range (leftover token, no swap)</p>` : ""}
