@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261213v22">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261213v23">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -41,6 +41,8 @@
         <li><a href="#vault">How a vault works</a></li>
         <li><a href="#deposit">Depositing</a></li>
         <li><a href="#withdraw">Withdrawing</a></li>
+        <li><a href="#launch">Single-sided launch vaults</a></li>
+        <li><a href="#embed">Launchpads: your own vault page</a></li>
         <li><a href="#keeper">The keeper &amp; re-centring</a></li>
         <li><a href="#reference">The reference price &amp; anchor</a></li>
         <li><a href="#fees">Fees</a></li>
@@ -113,7 +115,16 @@
           <li>Open a vault and enter how much of each token you are willing to put in.</li>
           <li>Approve the non-HYPE token once, then confirm the deposit.</li>
         </ol>
-        <p>A vault only accepts tokens <b>in its current ratio</b>. You give the most you're willing to deposit of each token, and the vault takes as much as fits that ratio. Any HYPE it doesn't use is sent straight back in the same transaction, and any unused ERC-20 tokens are simply never pulled from your wallet.</p>
+        <p><b>V6 vaults take any mix.</b> You can deposit only USDC, only HYPE, or any split of the two. Nothing is swapped and nothing is sold: the whole amount goes into the vault, and the keeper puts the extra token into the reserve range next to the price within minutes. Your shares are worked out like this:</p>
+        <ul>
+          <li>The part of your deposit that matches the vault's current mix gets shares exactly pro-rata, like any balanced deposit.</li>
+          <li>The rest is valued twice, at the pool price and at the keeper's reference price, and you get the <b>lower</b> of the two. Pushing the pool price around your own deposit therefore wins nothing.</li>
+          <li>That extra part pays a <b>0.3% fee to the people already in the vault</b>, which covers the cost of fitting it into the position.</li>
+          <li>One deposit can add at most <b>20% of the vault's shares</b> through its uneven part. A larger one is refused ("too uneven for this vault"); split it, or bring some of the other token.</li>
+        </ul>
+        <p>The site shows a <b>No swap</b> option on V6 vaults, on by default. Turn it off to have the site swap about half through Uniswap first and deposit a balanced pair instead.</p>
+        <p><b>Older (V4) vaults only accept tokens in their current ratio.</b> You give the most you're willing to deposit of each token, and the vault takes as much as fits that ratio. Any HYPE it doesn't use is sent straight back in the same transaction, and any unused ERC-20 tokens are simply never pulled from your wallet. With one token only, the site swaps about half for you first.</p>
+        <p class="note">The very first deposit into any vault must bring both tokens in the vault's ratio, because there is nothing yet to price one token against.</p>
         <p>A deposit is refused if:</p>
         <ul>
           <li>the vault is <b>paused</b>;</li>
@@ -135,6 +146,32 @@
         </ul>
         <p>You get both tokens back. The split depends on where price sits in the range: near the lower edge you get mostly the first token, near the upper edge mostly the second.</p>
         <p>Withdrawals <b>never depend on the keeper or the reference price</b> and work while the vault is paused. You can set minimum amounts for each token, and the transaction reverts if you would receive less.</p>
+      </section>
+
+      <section id="launch">
+        <h2>Single-sided launch vaults</h2>
+        <p>A launch vault holds <b>one token only</b>, on one side of the price. A project can put its own token in and get a sell wall above the price without bringing any HYPE or USDC; or put HYPE or USDC in and get a buy wall below the price. No swap, no oracle, no keeper needed for the position to work. Anyone can add to a launch vault with the same token and withdraw their share at any time.</p>
+        <p>The opener picks the range (width and gap from the price) and one of four modes:</p>
+        <table class="spec">
+          <tr><th>Fixed</th><td>The range stays where it was set. If the price passes through it and comes back, it trades back.</td></tr>
+          <tr><th>Lock</th><td>Like Fixed, but once the range is fully converted anyone can close it: the proceeds are taken out of the pool and kept, so a price coming back cannot trade them back.</td></tr>
+          <tr><th>Trail</th><td>The range follows the held token's price <b>up</b>. What was sold stays in the vault. It never moves back down, so a dump cannot drag a sell wall to a cheaper level.</td></tr>
+          <tr><th>Grow</th><td>Like Trail, and the proceeds go to work in a second range on the other side of the price: the vault sells above and buys back below, and grows into a two-sided pool around the price.</td></tr>
+        </table>
+        <p>Launch vaults work on hookless pools and on pools whose hook Pactolus has allowlisted behind a 24-hour timelock. A hook is refused if it has any permission that could block or tax liquidity going in or out. Deposits by others open once Pactolus sets a deposit cap for the vault; the opener can always add.</p>
+      </section>
+
+      <section id="embed">
+        <h2>Launchpads: your own vault page</h2>
+        <p>A launchpad or project can show Pactolus vaults on its own site, under its own name. One link does it:</p>
+        <p><code>https://pactolus.fun/embed?name=YourName&amp;partner=0xYourWallet&amp;token=0xYourToken&amp;accent=%23d4a24c</code></p>
+        <ul>
+          <li><b>name</b>: shown at the top of the page (up to 32 characters).</li>
+          <li><b>partner</b>: your fee wallet. Every vault opened from your page sends <b>20% of its creator fees</b> to it, automatically, through an on-chain split contract.</li>
+          <li><b>token</b> (optional): only vaults and pools with this token are shown, and new vaults are opened for it.</li>
+          <li><b>accent</b> (optional): your colour.</li>
+        </ul>
+        <p>Put the link in an iframe on your site, or link to it. Only this page can be framed by other sites; the rest of pactolus.fun refuses to be framed. Your users sign every transaction in their own wallet; neither you nor Pactolus can touch their funds.</p>
       </section>
 
       <section id="keeper">
@@ -174,6 +211,8 @@
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
           <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the Pactolus treasury <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>, which uses it to buy back $PCTLS. On a <b>community vault</b>, 25% of the performance fee goes to the person who opened it.</td></tr>
+          <tr><th>Uneven deposits (V6)</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.3%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
+          <tr><th>Swap-first deposits</th><td>When the site swaps half of a one-token deposit for you (V4 vaults, or V6 with No swap turned off), 0.15% of the swapped half's output goes to the Pactolus treasury.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
           <tr><th>Uniswap pool fee</th><td>Paid by traders to the pool (for example 0.3%). This is what the vault earns.</td></tr>
           <tr><th>Re-centring swap</th><td>When the keeper swaps to rebalance, the vault pays the pool fee on that swap like any trader would. This cost is shared by all holders.</td></tr>
@@ -223,6 +262,7 @@
           <li><b>Impermanent loss.</b> As price moves, the vault ends up holding more of whichever token is falling. Re-centring makes that loss permanent, because it rebalances at the new price. A strongly trending market can cost more than the fees earned. Narrow ranges earn more fees but re-centre more often.</li>
           <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and the swap price. Because there is no on-chain price oracle, a compromised keeper working with a price manipulator could still drag the anchor by up to 5% a day and make the vault trade at slightly worse prices than the market. That is the bound, not the expected case, and the owner can remove a keeper instantly. The owner can pause deposits, change the cap and fee recipient and remove the keeper at once. Adding a new keeper, changing the performance fee (up to 20%), changing safety settings or handing over ownership each waits <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
           <li><b>Community vaults.</b> Anyone can open a vault for any hookless pool. Pactolus runs the keeper and keeps the safety controls on every vault, but has not reviewed the pool or its tokens. A community vault takes deposits only after Pactolus sets a deposit cap for it. If its pool is thin, the price at creation may have been pushed, and the anchor then needs time (5% a day) to correct.</li>
+          <li><b>Launch vaults.</b> A single-sided vault sells its token as the price moves through the range: a sell wall ends up in the other token, a buy wall in the project token. In Trail and Grow mode the range only moves up, so after a sharp drop the vault may sit above the price and stop earning until the price comes back. A pool with an allowlisted hook depends on that hook's code too.</li>
           <li><b>Keeper downtime.</b> If the keeper stops, the position stays where it is: price may leave the range and stop earning, and deposits stop once the reference goes stale. Withdrawals keep working.</li>
           <li><b>Token risk.</b> A vault is only as safe as the tokens in it. If either token loses its value or is a malicious contract, the vault's value falls with it.</li>
           <li><b>Chain and Uniswap risk.</b> Pactolus depends on Elysium and the Uniswap v4 PoolManager working correctly.</li>
@@ -236,6 +276,12 @@
           <tr><th>Uniswap v4 PoolManager</th><td><code>0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1</code></td></tr>
           <tr><th>Uniswap v4 StateView</th><td><code>0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE</code></td></tr>
           <tr><th>$PCTLS token</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
+          <tr><th>PactolusFactoryV6 (any-mix vaults)</th><td><code>0xFFD65A99DA2e2bf198FcDf19E01f0a433C66588c</code></td></tr>
+          <tr><th>Vault implementation (V6)</th><td><code>0x369A90D76C00F9f98dB97D00Fa81a363C4150E9B</code></td></tr>
+          <tr><th>PactolusPricer (V6 deposit pricing)</th><td><code>0xF9f13075f02EF228CA35B96Dc8C4719bCaB6F232</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3% V6 (official)</th><td><code>0x7690aE0e4b302BB35c15A5be9853E1eC782d2e15</code></td></tr>
+          <tr><th>PactolusFactoryV52 (launch vaults)</th><td><code>0x81eB20914796f83deFAf3970402a89AeF88e8413</code></td></tr>
+          <tr><th>Launch vault implementation</th><td><code>0x27732800283Be83FE2432042713D01D63D1D5172</code></td></tr>
           <tr><th>PactolusFactoryV4</th><td><code>0x404cDED4099020B772Be60C1353daBf40a3eFB38</code></td></tr>
           <tr><th>Vault implementation (v4)</th><td><code>0xB1661208eeD9320549A6c2b295314e521eb8C55E</code></td></tr>
           <tr><th>Vault HYPE/KNTQ 0.3% (official)</th><td><code>0xd4B9825a3f166A8021739d53C74c8730B320Ce51</code></td></tr>
@@ -246,7 +292,8 @@
         <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0x404cDED4099020B772Be60C1353daBf40a3eFB38" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of the one verified implementation, so each vault page shows the full code under "Read/Write as proxy". The earlier v1 and v3 vaults (factories <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>, <code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code>) are retired and empty. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
         <h3>PactolusVault: public functions</h3>
         <table class="spec fn">
-          <tr><th><code>deposit(amount0Max, amount1Max, minShares, to)</code></th><td>Payable. Deposits up to the given amounts in the vault's ratio and mints shares to <code>to</code>. Unused HYPE is refunded.</td></tr>
+          <tr><th><code>deposit(amount0Max, amount1Max, minShares, to)</code></th><td>Payable. V6: takes the full amounts in any mix and mints shares to <code>to</code> as described under <a href="#deposit">Depositing</a>. V4: deposits up to the given amounts in the vault's ratio and refunds unused HYPE.</td></tr>
+          <tr><th><code>pricer()</code></th><td>V6 only. The contract that works out shares for uneven deposits.</td></tr>
           <tr><th><code>withdraw(shares, amount0Min, amount1Min, to)</code></th><td>Burns shares and sends the pro-rata tokens to <code>to</code>. Always available.</td></tr>
           <tr><th><code>compound()</code></th><td>Anyone can call it. Collects fees and adds them to the position.</td></tr>
           <tr><th><code>getTotalAmounts()</code></th><td>Everything the vault owns in token0 and token1, net of the performance fee.</td></tr>
@@ -259,6 +306,7 @@
           <tr><th><code>redeploy()</code></th><td>Keeper only. Puts idle tokens back into the main position and a fresh reserve range next to the price, without swapping.</td></tr>
           <tr><th><code>creator()</code>, <code>claimCreatorFees()</code></th><td>Who opened the vault; the creator calls <code>claimCreatorFees()</code> to collect their share of the performance fee.</td></tr>
           <tr><th>Factory <code>createVault(key, width)</code></th><td>Anyone can call it. Opens a vault for a hookless, initialised pool, with a range <code>width</code> ticks wide centred on the current price. One vault per pool and width.</td></tr>
+          <tr><th>Factory V6 <code>createVaultFor(key, width, partner)</code>, <code>partnerOf(vault)</code></th><td>Opens a vault whose creator fees are split with <code>partner</code> (20%), as used by the launchpad page.</td></tr>
           <tr><th>Factory <code>official(vault)</code>, <code>creatorOf(vault)</code>, <code>vaultFor(poolId, width)</code></th><td>Whether Pactolus vouches for a vault, who opened it, and the vault for a pool and width.</td></tr>
         </table>
         <p>Vault shares are a standard ERC-20 with 18 decimals and can be transferred freely.</p>
@@ -296,6 +344,7 @@
         <details><summary>Why build on Uniswap instead of a new exchange?</summary><p>Almost all swap volume on Elysium already flows through Uniswap v4 (about $13M a day), and every wallet and aggregator routes there. A new exchange would start with empty pools and no routing. Building on Uniswap means vault liquidity earns from that existing flow from day one.</p></details>
         <details><summary>Can I lose money?</summary><p>Yes. See <a href="#risks">Risks</a>. The main ways are impermanent loss in a trending market and smart contract risk.</p></details>
         <details><summary>Why was my deposit refused with "price is moving fast" or "reference price is refreshing"?</summary><p>The pool price is more than 1.5% from the reference price, or the reference is older than 15 minutes. This usually clears within a few minutes once the keeper posts a new reference.</p></details>
+        <details><summary>Can I deposit only one token?</summary><p>Yes. In a V6 vault it goes in as it is, with no swap; the uneven part pays 0.3% to existing holders and can be at most 20% of the vault per deposit. In a V4 vault the site swaps about half for you first. A launch vault holds one token by design.</p></details>
         <details><summary>Why do I get back a different mix of tokens than I put in?</summary><p>Your share of the vault is a share of the position, and the position's token mix changes as price moves through the range. The value of what you get back is your fraction of the vault's total value at that moment.</p></details>
         <details><summary>What happens if Pactolus disappears?</summary><p>Withdrawals need no keeper, no site and no owner. You can call <code>withdraw</code> on the vault contract directly from a block explorer or any wallet that can send contract calls.</p></details>
         <details><summary>Why only hookless pools?</summary><p>A hook can charge, block or redirect liquidity changes. A vault on a hooked pool is only as safe as that hook's code, so the factory refuses hooked pools unless one has been explicitly reviewed.</p></details>
@@ -325,10 +374,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261213v22"></script>
-  <script src="js/config.js?v=20261213v22"></script>
-  <script src="js/eth.js?v=20261213v22"></script>
-  <script src="js/poolmath.js?v=20261213v22"></script>
-  <script src="js/wallet.js?v=20261213v22"></script>
+  <script src="js/nav.js?v=20261213v23"></script>
+  <script src="js/config.js?v=20261213v23"></script>
+  <script src="js/eth.js?v=20261213v23"></script>
+  <script src="js/poolmath.js?v=20261213v23"></script>
+  <script src="js/wallet.js?v=20261213v23"></script>
 </body>
 </html>

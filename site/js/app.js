@@ -436,7 +436,7 @@
       const capUsd = perShare != null ? Number(v.cap) * perShare : null, roomUsd = perShare != null ? Number(v.cap - (v.cap > v.supply ? v.supply : v.cap)) * perShare : null;
       return `<article class="vault">
         <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-          <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}
+          <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}
           <span class="badge ${v.retired || pending ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : pending ? "Awaiting approval" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></span></div>
         <p class="sub">${v.retired ? "Older vault version · withdraw only. Withdraw here and deposit into the current vault above."
           : `Uniswap v4 · ${feeLabel(v.fee)} pool · ±${((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0)}% range`
@@ -510,7 +510,8 @@
     const px = [priceUsd(v.c0), priceUsd(v.c1)];                       // USD per whole token
     const key = { currency0: v.c0, currency1: v.c1, fee: v.fee, tickSpacing: v.ts, hooks: v.hooks };
     const pool = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && !p.hooks);
-    const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio };
+    const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio && v.supply > 0n };
+    const mix = !!v.anyRatio && v.supply > 0n;          // any mix needs a first, balanced deposit to price against
     const sp = Number(v.sqrtP) / 2 ** 96, pRaw = sp * sp;
     // V6: one token can go in as it is; the unbalanced part may be at most 20% of the vault per deposit
     const vaultUsd = vaultValue(v), capUsd = vaultUsd != null ? vaultUsd * 0.2 : null;
@@ -537,7 +538,7 @@
       const one = S.mode !== "both", i = S.mode;
       show(`<h3>Deposit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
         <div class="field"><span>Pay with</span><div class="zoom paywith" role="group">${modes.map(([m, l]) => `<button type="button" data-mode="${m}" class="${String(m) === String(S.mode) ? "on" : ""}">${l}</button>`).join("")}</div></div>
-        ${one ? `${v.anyRatio ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time.` : ""}</span></label>` : ""}
+        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time.` : ""}</span></label>` : ""}
             <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(toUnits(spendable(i), T[i].dec) * (px[i] || 0))}</button></span>
             <input id="usdIn" inputmode="decimal" placeholder="10" value="10"></label>
             <p class="note" id="eq"></p>`
@@ -550,8 +551,8 @@
           ? `Nothing is swapped. The vault takes your ${esc(T[i].sym)} as it is and its keeper puts it to work; the shares are priced at the worse of the pool price and the keeper's reference price, so moving the price around your deposit can't win you anything.`
           : one
           ? `One click does it all: Uniswap's own router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
-          : v.anyRatio ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.3% to its other holders.`
-          : `Both tokens go in at the vault's current ratio.${v.c0 === NATIVE ? " Unused HYPE is refunded in the same transaction." : ""}`}</p>`);
+          : mix ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.3% to its other holders.`
+          : `Both tokens go in at the vault's current ratio.${v.c0 === NATIVE ? " Unused HYPE is refunded in the same transaction." : ""}${v.anyRatio ? " This vault is empty: the first deposit sets the ratio, after that any mix works." : ""}`}</p>`);
       $("#dlgBody").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode === "both" ? "both" : +b.dataset.mode; render(); }));
       if (one) {
         $("#noswap")?.addEventListener("change", (e) => { S.noswap = e.target.checked; render(); });

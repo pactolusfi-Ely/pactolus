@@ -675,3 +675,4 @@ body.embed { background: var(--paper, #f1e6cc); }
 .embed #createBox { margin: 0 0 18px; }
 .embed-foot { margin-top: 22px; font-size: 14px; color: var(--muted); }
 .embed .btn.gold { background: var(--gold-deep); border-color: var(--gold-deep); color: #fff; }
+.badge.anymix { color: var(--olive); background: rgba(120, 140, 70, .12); }
