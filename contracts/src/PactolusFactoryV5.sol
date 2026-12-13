@@ -55,7 +55,7 @@ contract PactolusFactoryV5 {
 
     event VaultCreated(
         address indexed vault, bytes32 indexed poolId, address indexed creator, uint8 side, int24 lower, int24 upper,
-        address partner
+        address partner, bool trailing
     );
     event OfficialSet(address indexed vault, bool official);
     event HookAllowed(address indexed hook, bool allowed);
@@ -89,7 +89,8 @@ contract PactolusFactoryV5 {
     // ------------------------------------------------------------------ create
     /// @notice Open a single-sided vault. `side` 0 holds currency0 in a range above the price, 1 holds currency1 in
     ///         a range below it. `width` and `offset` (gap from the price) are in ticks, multiples of tickSpacing.
-    function createLaunchVault(PoolKey calldata key, uint8 side, int24 width, int24 offset, address partner)
+    ///         `trailing`: the range follows the held token's price up (see PactolusLaunchVault.trail).
+    function createLaunchVault(PoolKey calldata key, uint8 side, int24 width, int24 offset, address partner, bool trailing)
         external
         returns (address vault)
     {
@@ -124,6 +125,7 @@ contract PactolusFactoryV5 {
                 side: side,
                 lower: lower,
                 upper: upper,
+                trailing: trailing,
                 owner: owner,
                 feeRecipient: feeRecipient,
                 creator: creator,
@@ -135,7 +137,7 @@ contract PactolusFactoryV5 {
                 symbol: string.concat("pL", label)
             })
         );
-        emit VaultCreated(vault, id, msg.sender, side, lower, upper, partner);
+        emit VaultCreated(vault, id, msg.sender, side, lower, upper, partner, trailing);
     }
 
     /// @notice True when vaults may be opened on pools using `hook`: allowlisted, code unchanged since, and no

@@ -22,7 +22,10 @@ import {PoolKey, ModifyLiquidityParams, IPoolManager, IUnlockCallback, IStateVie
 ///         - deposits are pro-rata to what the vault holds (while nothing has traded yet that is the side token
 ///           alone); a pro-rata deposit cannot be gamed by moving the pool price, because a liquidity position's
 ///           holdings at its own price are worth the least there, so any pushed state only overcharges the attacker;
-///         - the range never trails the price, so a dump cannot drag a sell wall down to a cheaper level;
+///         - the range never moves toward a falling price, so a dump cannot drag a sell wall down to a cheaper
+///           level. With `trailing` on, it does follow a RISING price: once the price is a quarter of the way into
+///           the range, anyone may call `trail()`, which re-places the unsold token just beyond the new price
+///           (same width). It only ever moves in the direction that sells higher, never back;
 ///         - withdraw returns your share of the position and of the idle balance, always, even when paused.
 ///         Fees: performanceFeeBps of the swap fees earned (fixed at creation), creatorShareBps of that to the
 ///         creator (claimed by the creator), the rest to feeRecipient. `compound()` (anyone) puts fees back in range.
@@ -48,6 +51,8 @@ contract PactolusLaunchVault is IUnlockCallback {
     uint8 public side;        // 0: holds currency0 above the price; 1: holds currency1 below it
     int24 public lower;
     int24 public upper;
+    int24 public width;       // range width in ticks, kept when the range trails
+    bool public trailing;     // follow a rising price (see trail())
     uint16 public performanceFeeBps;
     address public creator;        // receives the creator fees (the project, or a PactolusSplit with a partner)
     uint16 public creatorShareBps;
@@ -78,6 +83,7 @@ contract PactolusLaunchVault is IUnlockCallback {
         uint8 side;
         int24 lower;
         int24 upper;
+        bool trailing;
         address owner;
         address feeRecipient;
         address creator;
@@ -97,6 +103,7 @@ contract PactolusLaunchVault is IUnlockCallback {
     event FeesClaimed(address indexed to, uint256 amount0, uint256 amount1);
     event ConfigChanged();
     event OwnershipTransferred(address indexed from, address indexed to);
+    event Trailed(int24 lower, int24 upper, uint128 liquidity);
 
     error Locked();
     error NotOwner();
@@ -106,6 +113,7 @@ contract PactolusLaunchVault is IUnlockCallback {
     error Slippage();
     error PriceMoved();
     error WrongSide();
+    error NotDue();
     error BadCallback();
     error BadConfig();
     error BadValue();
@@ -140,7 +148,7 @@ contract PactolusLaunchVault is IUnlockCallback {
         poolId = keccak256(abi.encode(p.key));
         (currency0, currency1, fee, tickSpacing, hooks) =
             (p.key.currency0, p.key.currency1, p.key.fee, p.key.tickSpacing, p.key.hooks);
-        (side, lower, upper) = (p.side, p.lower, p.upper);
+        (side, lower, upper, width, trailing) = (p.side, p.lower, p.upper, p.upper - p.lower, p.trailing);
         (, int24 tick) = sqrtPrice();
         // the range must start entirely on its side of the price, so the first deposit needs only that token
         if (p.side == 0 ? tick >= p.lower : tick < p.upper) revert WrongSide();
@@ -275,6 +283,46 @@ contract PactolusLaunchVault is IUnlockCallback {
         if (paused) revert IsPaused();
         _realiseFees();
         _addAll();
+    }
+
+    /// @notice With `trailing` on: once the price has moved a quarter of the way into the range (or past it), move
+    ///         the range so it starts right beyond the current price again, same width, holding all the unsold
+    ///         token. What was already sold stays in the vault. Only ever moves the way the held token's price
+    ///         rises (side 0: up in ticks; side 1: down), so it never sells cheaper. Anyone may call it.
+    function trail() external nonReentrant {
+        if (!trailing || paused) revert NotDue();
+        (, int24 tick) = sqrtPrice();
+        int24 ts = tickSpacing;
+        int24 c = tick / ts * ts;
+        if (tick < 0 && c != tick) c -= ts;
+        int24 l;
+        int24 u;
+        if (side == 0) {
+            if (tick < lower + width / 4) revert NotDue();
+            l = c + ts;
+            u = l + width;
+            if (l <= lower || u > TickMath.MAX_TICK) revert NotDue();
+        } else {
+            if (tick >= upper - width / 4) revert NotDue();
+            u = c;
+            l = u - width;
+            if (u >= upper || l < TickMath.MIN_TICK) revert NotDue();
+        }
+        uint128 liq = positionLiquidity();
+        if (liq > 0) {
+            (, int256 fees) = _modify(-int256(uint256(liq)));
+            _accrueFees(_pos0(fees), _pos1(fees));
+        }
+        (lower, upper) = (l, u);
+        _addAll();
+        emit Trailed(l, u, positionLiquidity());
+    }
+
+    /// @notice True when trail() would move the range now.
+    function trailDue() external view returns (bool) {
+        if (!trailing || paused) return false;
+        (, int24 tick) = sqrtPrice();
+        return side == 0 ? tick >= lower + width / 4 : tick < upper - width / 4;
     }
 
     function claimFees() external nonReentrant returns (uint256 a0, uint256 a1) {

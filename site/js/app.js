@@ -126,7 +126,7 @@
     // v4 only (v1-v3 vaults revert these, which reads as null)
     "limitLower", "limitUpper", "limitLiquidity", "creator",
     // V5 single-sided vaults only
-    "side", "launcher"];
+    "side", "launcher", "trailing"];
 
   let vaultTries = 0;
   async function loadVaults() {
@@ -169,7 +169,7 @@
           limitL: x.limitLiquidity ? dec.uint(x.limitLiquidity) : 0n, creator: x.creator ? dec.addr(x.creator) : null,
           official: !!(r[i * n + n - 1] && dec.bool(r[i * n + n - 1])),
           launch: !!(x.side && x.launcher), side: x.side ? Number(dec.uint(x.side)) : null,
-          launcher: x.launcher ? dec.addr(x.launcher) : null,
+          launcher: x.launcher ? dec.addr(x.launcher) : null, trailing: !!(x.trailing && dec.bool(x.trailing)),
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
       });
@@ -293,12 +293,13 @@
     const buyWall = isQuote(held.sym) && !isQuote(other.sym);
     const what = buyWall
       ? `Buys ${esc(other.sym)} as it dips, from ${num(1 / lo)} down to ${num(1 / hi)} ${esc(held.sym)}`
-      : `Sells ${esc(held.sym)} only into buyers, from ${num(lo)} up to ${num(hi)} ${esc(other.sym)}`;
+      : `Sells ${esc(held.sym)} only into buyers, from ${num(lo)} up to ${num(hi)} ${esc(other.sym)}`
+        + (v.trailing ? `; the range moves up with the price and never back down` : "");
     const state = pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"]
       : inRange ? ["in", "Trading"] : reached ? ["in", "Fully converted"] : ["soon", "Waiting for price"];
     return `<article class="vault">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-        <span class="badges"><span class="badge official">Single-sided</span>
+        <span class="badges"><span class="badge official">Single-sided</span>${v.trailing ? `<span class="badge in">Rises with price</span>` : ""}
         <span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>
         <span class="badge ${state[0]}">${state[1]}</span></span></div>
       <p class="sub">${what}. Now ${num(now)} ${esc(other.sym)}.${v.hooks !== NATIVE ? " Pool with a reviewed hook." : ""}
@@ -729,6 +730,7 @@
       <label class="field"><span>Pool <small class="muted">(Uniswap v4: hookless or a reviewed hook)</small></span><input id="lq" placeholder="Search a token…" autocomplete="off"></label>
       <div class="pool-pick" id="lpick"></div>
       <div class="field"><span>Token you provide</span><div class="zoom paywith" role="group" id="ltok"></div></div>
+      <label class="field check"><input type="checkbox" id="ltrail" checked> <span>Rise with the price: when buyers push the price up, the unsold part moves up too, so it keeps selling higher. It never moves down.</span></label>
       <div class="field"><span>Range</span><div class="zoom paywith" role="group" id="lspan">${LAUNCH_SPANS.map(([, l], i) => `<button type="button" data-span="${i}">${l}</button>`).join("")}</div></div>
       <p class="note" id="linfo"></p>
       <p class="err" id="lcst"></p>
@@ -764,7 +766,7 @@
       if (!p) return;
       const hooks = p.hooks || NATIVE, w = widthFor(LAUNCH_SPANS[S.span][0]);
       const data = SEL.createLaunchVault + enc.addr(p.t0.addr) + enc.addr(p.t1.addr) + enc.uint(p.fee) + enc.uint(p.tickSpacing) + enc.addr(hooks)
-        + enc.uint(S.k) + enc.uint(w) + enc.uint(0) + enc.addr(NATIVE);
+        + enc.uint(S.k) + enc.uint(w) + enc.uint(0) + enc.addr(NATIVE) + enc.bool($("#ltrail").checked);
       try {
         go.disabled = true; st.textContent = "Checking…";
         try { await window.ETH.rpc("eth_call", [{ from: W.address, to: C.factoryV5, data }, "latest"]); }

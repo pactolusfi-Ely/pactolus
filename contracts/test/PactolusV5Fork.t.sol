@@ -61,7 +61,7 @@ contract PactolusV5ForkTest is Test {
 
     function _open(uint8 side, int24 width, address p) internal returns (PactolusLaunchVault v) {
         vm.prank(team);
-        v = PactolusLaunchVault(payable(factory.createLaunchVault(key, side, width, 0, p)));
+        v = PactolusLaunchVault(payable(factory.createLaunchVault(key, side, width, 0, p, false)));
         for (uint256 i; i < 3; i++) {
             address u = [team, bob, trader][i];
             vm.prank(u);
@@ -84,6 +84,93 @@ contract PactolusV5ForkTest is Test {
     }
 
     // ------------------------------------------------------------------ tests
+    // ------------------------------------------------------------------ trailing
+    function _openTrailing(bool on) internal returns (PactolusLaunchVault v) {
+        vm.prank(team);
+        v = PactolusLaunchVault(payable(factory.createLaunchVault(key, 1, 1_200, 0, address(0), on)));
+        vm.prank(team);
+        gold.approve(address(v), type(uint256).max);
+        vm.prank(team);
+        v.deposit(0, 100_000 ether, 0, team);
+    }
+
+    /// same deposit, same buying pressure: run it with a fixed range and with trailing (a keeper calls trail()
+    /// whenever due). Trailing keeps selling as GOLD rises, at a higher average price, and holds some GOLD back.
+    function _sellRun(bool on) internal returns (uint256 hype, uint256 goldLeft) {
+        PactolusLaunchVault v = _openTrailing(on);
+        for (uint256 i; i < 12; i++) {
+            _buyGold(15_000 ether);
+            if (on && v.trailDue()) v.trail();
+        }
+        (hype, goldLeft) = v.getTotalAmounts();
+    }
+
+    function test_trailingSellsHigherThanFixed() public {
+        uint256 snap = vm.snapshotState();
+        (uint256 hF, uint256 gF) = _sellRun(false);
+        vm.revertToState(snap);
+        (uint256 hT, uint256 gT) = _sellRun(true);
+        uint256 avgF = hF * 1e18 / (100_000 ether - gF);
+        uint256 avgT = hT * 1e18 / (100_000 ether - gT);
+        console2.log("fixed:    HYPE in", hF / 1e18, "GOLD left", gF / 1e18);
+        console2.log("trailing: HYPE in", hT / 1e18, "GOLD left", gT / 1e18);
+        console2.log("avg HYPE per GOLD x1000, fixed vs trailing:", avgF * 1000 / 1e18, avgT * 1000 / 1e18);
+        assertGt(avgT, avgF, "trailing sells at a higher average price");
+    }
+
+    /// the range follows a rising GOLD price, re-placing all unsold GOLD beyond the price; it never moves back
+    function test_trailOnlyUp() public {
+        PactolusLaunchVault v = _openTrailing(true);
+        int24 u0 = v.upper();
+        assertFalse(v.trailDue(), "not due before the price moves in");
+        vm.expectRevert(PactolusLaunchVault.NotDue.selector);
+        v.trail();
+        _buyGold(40_000 ether);
+        assertTrue(v.trailDue());
+        vm.prank(bob);                       // anyone may call it
+        v.trail();
+        (, int24 tick) = v.sqrtPrice();
+        assertLt(v.upper(), u0, "range moved the way GOLD's price rises");
+        assertLe(v.upper(), tick, "range sits beyond the price again");
+        assertEq(v.upper() - v.lower(), 1_200, "same width");
+        (uint256 t0, uint256 t1) = v.getTotalAmounts();
+        assertGt(t0, 0, "what was sold stays as HYPE");
+        assertGt(t1, 0, "unsold GOLD re-placed");
+
+        int24 u1 = v.upper();
+        _sellGold(80_000 ether);             // dump: GOLD falls
+        assertFalse(v.trailDue());
+        vm.expectRevert(PactolusLaunchVault.NotDue.selector);
+        v.trail();
+        assertEq(v.upper(), u1, "never moves back toward a falling price");
+    }
+
+    function test_trailOffMeansFixed() public {
+        PactolusLaunchVault v = _openTrailing(false);
+        _buyGold(40_000 ether);
+        assertFalse(v.trailDue());
+        vm.expectRevert(PactolusLaunchVault.NotDue.selector);
+        v.trail();
+    }
+
+    /// pump GOLD to force a trail, then dump: the attacker loses, the vault ends up worth more at the fair price
+    function test_trailManipulationHelpsVault() public {
+        PactolusLaunchVault v = _openTrailing(true);
+        uint160 fair = _price();
+        (uint256 a0, uint256 a1) = v.getTotalAmounts();
+        uint256 vaultBefore = _valueHype(a0, a1, fair);
+        uint256 start = _valueHype(trader.balance, gold.balanceOf(trader), fair);
+        _buyGold(40_000 ether);
+        v.trail();
+        _sellGold(gold.balanceOf(trader) / 2);
+        (uint256 b0, uint256 b1) = v.getTotalAmounts();
+        uint256 vaultAfter = _valueHype(b0, b1, fair);
+        uint256 end = _valueHype(trader.balance, gold.balanceOf(trader), fair);
+        console2.log("vault value change at fair price (HYPE):", int256(vaultAfter) - int256(vaultBefore));
+        assertLt(end, start, "attacker loses");
+        assertGe(vaultAfter, vaultBefore, "vault is not hurt");
+    }
+
     /// a GOLD sell wall: single-sided deposit moves nothing; buyers convert it into HYPE; the team exits with both
     function test_sellWallSellsOnlyIntoBuyers() public {
         PactolusLaunchVault v = _open(1, 2_400, address(0)); // GOLD below the tick = sold as GOLD's price rises
@@ -217,7 +304,7 @@ contract PactolusV5ForkTest is Test {
         vm.prank(owner);
         factory.setDefaultCap(0);
         vm.prank(team);
-        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(key, 1, 2_400, 0, address(0))));
+        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(key, 1, 2_400, 0, address(0), false)));
         assertEq(v.launcher(), team);
         vm.startPrank(team);
         gold.approve(address(v), type(uint256).max);
@@ -264,7 +351,7 @@ contract PactolusV5ForkTest is Test {
     }
 
     function _dummyInit() internal view returns (PactolusLaunchVault.Init memory) {
-        return PactolusLaunchVault.Init(PM, SV, key, 1, -1200, 0, owner, TREASURY, team, team, 0, 0, 0, "x", "x");
+        return PactolusLaunchVault.Init(PM, SV, key, 1, -1200, 0, false, owner, TREASURY, team, team, 0, 0, 0, "x", "x");
     }
 
     /// hooks: a hook with remove-liquidity permissions is refused by its address bits; Montra allowlisted after the timelock; a real TOKEN_A/HYPE
@@ -276,7 +363,7 @@ contract PactolusV5ForkTest is Test {
 
         vm.prank(team);
         vm.expectRevert(PactolusFactoryV5.HookNotAllowed.selector);
-        factory.createLaunchVault(poolA, 1, 2_000, 0, address(0));
+        factory.createLaunchVault(poolA, 1, 2_000, 0, address(0), false);
 
         vm.startPrank(owner);
         vm.expectRevert(PactolusFactoryV5.HookNotAllowed.selector);
@@ -290,7 +377,7 @@ contract PactolusV5ForkTest is Test {
         assertTrue(factory.hookUsable(MONTRA_HOOK));
 
         vm.prank(team);
-        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(poolA, 1, 2_000, 0, address(0))));
+        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(poolA, 1, 2_000, 0, address(0), false)));
         deal(TOKEN_A, team, 1_000_000 ether);
         vm.startPrank(team);
         IERC20z(TOKEN_A).approve(address(v), type(uint256).max);
@@ -310,7 +397,7 @@ contract PactolusV5ForkTest is Test {
         factory.removeHook(MONTRA_HOOK);
         vm.prank(team);
         vm.expectRevert(PactolusFactoryV5.HookNotAllowed.selector);
-        factory.createLaunchVault(poolA, 1, 2_000, 0, address(0));
+        factory.createLaunchVault(poolA, 1, 2_000, 0, address(0), false);
     }
 
     /// single-sided on a live pool whose hook has swap permissions only: allowlist, deposit with no swap,
@@ -324,7 +411,7 @@ contract PactolusV5ForkTest is Test {
         factory.applyHook();
         vm.stopPrank();
         vm.prank(team);
-        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(poolC, 1, 1_200, 0, address(0))));
+        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(poolC, 1, 1_200, 0, address(0), false)));
         deal(TOKEN_C, team, 100_000_000 ether); // 1 HYPE ~ 166k TOKEN_C: 50M TOKEN_C ~ 300 HYPE
         vm.startPrank(team);
         IERC20z(TOKEN_C).approve(address(v), type(uint256).max);
@@ -361,7 +448,7 @@ contract PactolusV5ForkTest is Test {
         factory.applyHook();
         vm.stopPrank();
         vm.prank(team);
-        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(poolA, 1, 2_000, 0, address(0))));
+        PactolusLaunchVault v = PactolusLaunchVault(payable(factory.createLaunchVault(poolA, 1, 2_000, 0, address(0), false)));
         deal(TOKEN_A, team, 1_000_000 ether);
         vm.startPrank(team);
         IERC20z(TOKEN_A).approve(address(v), type(uint256).max);

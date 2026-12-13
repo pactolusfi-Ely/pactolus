@@ -119,7 +119,8 @@
     limitLower: "0x51e87af7", limitUpper: "0x0f35bcac", limitLiquidity: "0xde961d93", creator: "0x02d05d3f",
     official: "0x0b676d88", createVault: "0xe60a778b", creatorShareBps: "0xb1a25c94",
     // V5 single-sided (launch) vaults + factory
-    side: "0x8475c028", launcher: "0x16eebd1e", hookUsable: "0x0ef1c1a9", createLaunchVault: "0x251c8db6",
+    side: "0x8475c028", launcher: "0x16eebd1e", hookUsable: "0x0ef1c1a9", createLaunchVault: "0x65e40ecc",
+    trailing: "0x35d5bb60",
   };
 
   // ---- EIP-6963 wallets

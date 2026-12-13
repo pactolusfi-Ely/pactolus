@@ -35,6 +35,11 @@ const STABLE_BPS = 50;              // live price must be within 0.5% of the med
 const IDLE_BPS = Number(process.env.IDLE_BPS ?? 200);
 const REDEPLOY_COOLDOWN_MS = Number(process.env.REDEPLOY_COOLDOWN_MS ?? 30 * 60_000);
 const FACTORIES = FACTORY.split(",").map((a) => a.trim()).filter(Boolean);
+// single-sided (launch) vault factories: the keeper only calls trail() on trailing vaults when it is due
+const LAUNCH_FACTORIES = (process.env.LAUNCH_FACTORY || "").split(",").map((a) => a.trim()).filter(Boolean);
+const TRAIL_COOLDOWN_MS = Number(process.env.TRAIL_COOLDOWN_MS ?? 5 * 60_000);
+const launchAbi = parseAbi(["function trailDue() view returns (bool)", "function trail()"]);
+const lastTrail = new Map();
 
 const elysium = defineChain({
   id: 99901, name: "Elysium", nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
@@ -265,6 +270,7 @@ async function loop() {
     for (const v of vaults) {
       try { await handle(v); } catch (e) { log(`${v}: ${e.shortMessage ?? e.message}`); }
     }
+    await trailLaunchVaults();
     writeStatus();
   } catch (e) {
     log("loop:", e.shortMessage ?? e.message);
@@ -272,5 +278,29 @@ async function loop() {
   setTimeout(loop, TICK_MS);
 }
 
-log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${DRY ? " (dry run)" : ""}`);
+/** single-sided vaults with trailing on: move the range up with a rising price (anyone may call trail()) */
+async function trailLaunchVaults() {
+  for (const f of LAUNCH_FACTORIES) {
+    let list = [];
+    try { list = await pub.readContract({ address: f, abi: factoryAbi, functionName: "allVaults" }); }
+    catch (e) { const m = e.shortMessage ?? e.message; if (factoryErr.get(f) !== m) { factoryErr.set(f, m); log(`launch factory ${f}: ${m}`); } continue; }
+    if (!list.length) continue;
+    const due = await pub.multicall({ contracts: list.map((address) => ({ address, abi: launchAbi, functionName: "trailDue" })), allowFailure: true });
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      if (due[i].status !== "success" || !due[i].result) continue;
+      if (Date.now() - (lastTrail.get(v) || 0) < TRAIL_COOLDOWN_MS) continue;
+      lastTrail.set(v, Date.now());
+      try {
+        if (DRY) { log(`[dry] ${v} trail`); continue; }
+        const { request } = await pub.simulateContract({ account, address: v, abi: launchAbi, functionName: "trail" });
+        const hash = await wallet.writeContract(request);
+        const rc = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+        log(`${v} trail: ${rc.status} ${hash}`);
+      } catch (e) { log(`${v} trail: ${e.shortMessage ?? e.message}`); }
+    }
+  }
+}
+
+log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${LAUNCH_FACTORIES.length ? ` · launch ${LAUNCH_FACTORIES.join(", ")}` : ""}${DRY ? " (dry run)" : ""}`);
 loop();
