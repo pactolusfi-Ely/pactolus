@@ -14,7 +14,8 @@ window.PACTOLUS = {
   factory: "0x404cDED4099020B772Be60C1353daBf40a3eFB38",            // v4: open factory, base + reserve range
   factoryVersion: 4,                                                // 4 = open factory: anyone may create a vault
   legacyFactories: [],
-  factoryV5: "0xEdF607DA38f9b857E0faC32324A29606E3149F2b",          // single-sided (launch) vaults
+  factoryV5: "0x81eB20914796f83deFAf3970402a89AeF88e8413",          // single-sided (launch) vaults
+  launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,
   swapFeeRecipient: "0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639",
@@ -29,4 +30,5 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("v")) P.factoryVersion = Number(q.get("v"));
   if (q.has("legacy")) P.legacyFactories = q.get("legacy").split(",").filter(Boolean);
   if (q.get("v5")) P.factoryV5 = q.get("v5");
+  if (q.get("modes")) P.launchModes = q.get("modes") === "1";
 }

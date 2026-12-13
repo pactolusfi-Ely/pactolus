@@ -121,6 +121,9 @@
     // V5 single-sided (launch) vaults + factory
     side: "0x8475c028", launcher: "0x16eebd1e", hookUsable: "0x0ef1c1a9", createLaunchVault: "0x65e40ecc",
     trailing: "0x35d5bb60",
+    // V5.2 single-sided modes
+    createLaunchVault52: "0xcdfe8624", mode: "0x295a5212", closed: "0x597e1fb5",
+    buyLower: "0x3d29715f", buyUpper: "0x0649873f", buyLiquidity: "0x8de03655",
   };
 
   // ---- EIP-6963 wallets

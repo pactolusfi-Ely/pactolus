@@ -38,7 +38,8 @@ const FACTORIES = FACTORY.split(",").map((a) => a.trim()).filter(Boolean);
 // single-sided (launch) vault factories: the keeper only calls trail() on trailing vaults when it is due
 const LAUNCH_FACTORIES = (process.env.LAUNCH_FACTORY || "").split(",").map((a) => a.trim()).filter(Boolean);
 const TRAIL_COOLDOWN_MS = Number(process.env.TRAIL_COOLDOWN_MS ?? 5 * 60_000);
-const launchAbi = parseAbi(["function trailDue() view returns (bool)", "function trail()"]);
+const launchAbi = parseAbi(["function trailDue() view returns (bool)", "function trail()",
+  "function closeDue() view returns (bool)", "function close()"]);   // closeDue/close: V5.2 LOCK vaults only
 const lastTrail = new Map();
 
 const elysium = defineChain({
@@ -285,19 +286,23 @@ async function trailLaunchVaults() {
     try { list = await pub.readContract({ address: f, abi: factoryAbi, functionName: "allVaults" }); }
     catch (e) { const m = e.shortMessage ?? e.message; if (factoryErr.get(f) !== m) { factoryErr.set(f, m); log(`launch factory ${f}: ${m}`); } continue; }
     if (!list.length) continue;
-    const due = await pub.multicall({ contracts: list.map((address) => ({ address, abi: launchAbi, functionName: "trailDue" })), allowFailure: true });
+    // trailDue on every launch vault; closeDue only exists on V5.2 vaults (a failed read just means "no")
+    const due = await pub.multicall({ contracts: list.flatMap((address) => [
+      { address, abi: launchAbi, functionName: "trailDue" }, { address, abi: launchAbi, functionName: "closeDue" }]), allowFailure: true });
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
-      if (due[i].status !== "success" || !due[i].result) continue;
+      const fn = due[2 * i].status === "success" && due[2 * i].result ? "trail"
+        : due[2 * i + 1].status === "success" && due[2 * i + 1].result ? "close" : null;
+      if (!fn) continue;
       if (Date.now() - (lastTrail.get(v) || 0) < TRAIL_COOLDOWN_MS) continue;
       lastTrail.set(v, Date.now());
       try {
-        if (DRY) { log(`[dry] ${v} trail`); continue; }
-        const { request } = await pub.simulateContract({ account, address: v, abi: launchAbi, functionName: "trail" });
+        if (DRY) { log(`[dry] ${v} ${fn}`); continue; }
+        const { request } = await pub.simulateContract({ account, address: v, abi: launchAbi, functionName: fn });
         const hash = await wallet.writeContract(request);
         const rc = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
-        log(`${v} trail: ${rc.status} ${hash}`);
-      } catch (e) { log(`${v} trail: ${e.shortMessage ?? e.message}`); }
+        log(`${v} ${fn}: ${rc.status} ${hash}`);
+      } catch (e) { log(`${v} ${fn}: ${e.shortMessage ?? e.message}`); }
     }
   }
 }

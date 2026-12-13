@@ -660,3 +660,6 @@ a.pick:hover dt { color: var(--lapis); }
 
 .field.check { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; color: var(--ink-2); cursor: pointer; }
 .field.check input { margin-top: 5px; accent-color: var(--gold-deep); }
+
+#lmode button { flex-direction: column; align-items: flex-start; gap: 2px; }
+#lmode button span { white-space: normal; font-size: 14px; text-transform: none; letter-spacing: 0; font-family: var(--serif); color: var(--muted); }

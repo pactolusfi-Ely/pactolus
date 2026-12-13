@@ -126,7 +126,9 @@
     // v4 only (v1-v3 vaults revert these, which reads as null)
     "limitLower", "limitUpper", "limitLiquidity", "creator",
     // V5 single-sided vaults only
-    "side", "launcher", "trailing"];
+    "side", "launcher", "trailing",
+    // V5.2 single-sided only
+    "mode", "closed", "buyLower", "buyUpper", "buyLiquidity"];
 
   let vaultTries = 0;
   async function loadVaults() {
@@ -170,6 +172,9 @@
           official: !!(r[i * n + n - 1] && dec.bool(r[i * n + n - 1])),
           launch: !!(x.side && x.launcher), side: x.side ? Number(dec.uint(x.side)) : null,
           launcher: x.launcher ? dec.addr(x.launcher) : null, trailing: !!(x.trailing && dec.bool(x.trailing)),
+          mode: x.mode ? Number(dec.uint(x.mode)) : (x.trailing && dec.bool(x.trailing) ? 2 : 0), closed: !!(x.closed && dec.bool(x.closed)),
+          buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
+          buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
       });
@@ -238,8 +243,11 @@
       const at = (t) => { const x = Math.max(0, Math.min(100, (t - left) / span * 100)); return flip ? 100 - x : x; };
       const [lo, hi, now] = launchPrices(v), { held, other } = launchTokens(v);
       const a = Math.min(at(v.lower), at(v.upper)), w = Math.abs(at(v.upper) - at(v.lower));
+      const hasBuy = v.buyL > 0n && v.buyUpper > v.buyLower;
+      const ba = hasBuy ? Math.min(at(v.buyLower), at(v.buyUpper)) : 0, bw = hasBuy ? Math.abs(at(v.buyUpper) - at(v.buyLower)) : 0;
       return `<div class="range" title="Range ${num(lo)} – ${num(hi)} ${esc(other.sym)} per ${esc(held.sym)}">
-        <div class="band" style="left:${a}%;width:${w}%"></div>
+        <div class="band${hasBuy ? " over" : ""}" style="left:${a}%;width:${w}%"></div>
+        ${hasBuy ? `<div class="band limit" style="left:${ba}%;width:${bw}%" title="Proceeds at work just below the price: buys back on dips"></div>` : ""}
         <div class="now" style="left:${at(v.tick)}%" data-l="${num(now)}"></div></div>`;
     }
     const hasLimit = v.v4 && v.limitL > 0n && v.limitUpper > v.limitLower;
@@ -294,12 +302,14 @@
     const what = buyWall
       ? `Buys ${esc(other.sym)} as it dips, from ${num(1 / lo)} down to ${num(1 / hi)} ${esc(held.sym)}`
       : `Sells ${esc(held.sym)} only into buyers, from ${num(lo)} up to ${num(hi)} ${esc(other.sym)}`
-        + (v.trailing ? `; the range moves up with the price and never back down` : "");
-    const state = pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"]
+        + (v.mode === 1 ? (v.closed ? `. Sold out and locked in: the proceeds stay put` : `; once sold out, the proceeds are locked in`)
+          : v.mode === 2 ? `; the range moves up with the price and never back down`
+          : v.mode === 3 ? `; it moves up with the price and puts the proceeds to work just below it, like a pool` : "");
+    const state = pending ? ["soon", "Awaiting approval"] : v.closed ? ["in", "Locked in"] : v.paused ? ["out", "Paused"]
       : inRange ? ["in", "Trading"] : reached ? ["in", "Fully converted"] : ["soon", "Waiting for price"];
     return `<article class="vault">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-        <span class="badges"><span class="badge official">Single-sided</span>${v.trailing ? `<span class="badge in">Rises with price</span>` : ""}
+        <span class="badges"><span class="badge official">Single-sided</span>${MODE_BADGE[v.mode] ? `<span class="badge in">${MODE_BADGE[v.mode]}</span>` : ""}
         <span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>
         <span class="badge ${state[0]}">${state[1]}</span></span></div>
       <p class="sub">${what}. Now ${num(now)} ${esc(other.sym)}.${v.hooks !== NATIVE ? " Pool with a reviewed hook." : ""}
@@ -713,6 +723,13 @@
   }
 
   const LAUNCH_SPANS = [[0.25, "+25%"], [1, "+100%"], [3, "+300%"], [9, "+900%"]];
+  const MODE_BADGE = { 1: "Locks in", 2: "Rises with price", 3: "Grows into a pool" };
+  const MODES = [
+    [3, "Grow into a pool", "Moves up with the price and puts what it sells to work just below it: a two-sided pool that climbs with your token."],
+    [2, "Rise with the price", "Moves up with the price and keeps what it sells aside. Never moves down."],
+    [1, "Sell, then lock in", "Stays put. Once fully sold, the proceeds are taken out so a price coming back can't trade them back."],
+    [0, "Stay put", "A fixed range. If the price comes back through it, it trades back."],
+  ];
   async function openLaunchCreate() {
     if (!W.address) return window.UI.openWallets(openLaunchCreate);
     let pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && p.tickSpacing > 0).sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, 200);
@@ -730,7 +747,8 @@
       <label class="field"><span>Pool <small class="muted">(Uniswap v4: hookless or a reviewed hook)</small></span><input id="lq" placeholder="Search a token…" autocomplete="off"></label>
       <div class="pool-pick" id="lpick"></div>
       <div class="field"><span>Token you provide</span><div class="zoom paywith" role="group" id="ltok"></div></div>
-      <label class="field check"><input type="checkbox" id="ltrail" checked> <span>Rise with the price: when buyers push the price up, the unsold part moves up too, so it keeps selling higher. It never moves down.</span></label>
+      ${C.launchModes ? `<div class="field"><span>After deposit</span><div class="pool-pick" id="lmode">${MODES.map(([m, t, d], i) => `<button type="button" data-mode="${m}" class="${i === 0 ? "on" : ""}"><b>${t}</b><span>${d}</span></button>`).join("")}</div></div>`
+        : `<label class="field check"><input type="checkbox" id="ltrail" checked> <span>Rise with the price: when buyers push the price up, the unsold part moves up too, so it keeps selling higher. It never moves down.</span></label>`}
       <div class="field"><span>Range</span><div class="zoom paywith" role="group" id="lspan">${LAUNCH_SPANS.map(([, l], i) => `<button type="button" data-span="${i}">${l}</button>`).join("")}</div></div>
       <p class="note" id="linfo"></p>
       <p class="err" id="lcst"></p>
@@ -758,6 +776,10 @@
         ? `Your <b>${esc(held.sym)}</b> buys <b>${esc(oth.sym)}</b> only if it falls, from about ${num(1 / now)} down to ${num(1 / top)} ${esc(held.sym)}. Nothing is bought now.`
         : `Your <b>${esc(held.sym)}</b> is sold only when buyers push its price from about ${num(now)} up to ${num(top)} ${esc(oth.sym)}. Nothing is sold now.`;
     };
+    $("#lmode")?.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mode]"); if (!b) return;
+      $("#lmode").querySelectorAll("[data-mode]").forEach((x) => x.classList.toggle("on", x === b));
+    });
     $("#lq").addEventListener("input", (e) => { S.q = e.target.value; draw(); });
     $("#lspan").addEventListener("click", (e) => { const b = e.target.closest("[data-span]"); if (b) { S.span = +b.dataset.span; draw(); } });
     draw();
@@ -765,8 +787,9 @@
       const go = $("#lcgo"), st = $("#lcst"), p = S.pool;
       if (!p) return;
       const hooks = p.hooks || NATIVE, w = widthFor(LAUNCH_SPANS[S.span][0]);
-      const data = SEL.createLaunchVault + enc.addr(p.t0.addr) + enc.addr(p.t1.addr) + enc.uint(p.fee) + enc.uint(p.tickSpacing) + enc.addr(hooks)
-        + enc.uint(S.k) + enc.uint(w) + enc.uint(0) + enc.addr(NATIVE) + enc.bool($("#ltrail").checked);
+      const last = C.launchModes ? enc.uint(+($("#lmode .on")?.dataset.mode ?? 3)) : enc.bool($("#ltrail").checked);
+      const data = (C.launchModes ? SEL.createLaunchVault52 : SEL.createLaunchVault) + enc.addr(p.t0.addr) + enc.addr(p.t1.addr) + enc.uint(p.fee) + enc.uint(p.tickSpacing) + enc.addr(hooks)
+        + enc.uint(S.k) + enc.uint(w) + enc.uint(0) + enc.addr(NATIVE) + last;
       try {
         go.disabled = true; st.textContent = "Checking…";
         try { await window.ETH.rpc("eth_call", [{ from: W.address, to: C.factoryV5, data }, "latest"]); }
