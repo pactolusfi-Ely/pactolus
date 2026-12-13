@@ -17,6 +17,7 @@
     if (/StaleReference|stale/i.test(m)) return "The vault's reference price is refreshing. Try again in a minute.";
     if (/PriceDeviation/i.test(m)) return "Pool price is moving fast right now. Try again shortly.";
     if (/CapExceeded/i.test(m)) return "This deposit would exceed the vault's cap.";
+    if (/ImbalanceTooLarge|0xd688a1df/i.test(m)) return "That's more than about 20% of the vault in one token. Deposit less, or in two steps.";
     if (/revert/i.test(m)) return "The transaction was refused on-chain, most likely because the price moved. Reopen this and try again.";
     return m.length > 180 ? m.slice(0, 180) + "…" : m;
   }
@@ -129,8 +130,7 @@
         <span class="sb-wide"><i>HYPE</i><b>$${(d.hypeUsd || 0).toFixed(2)}</b></span></div>`;
     } catch {}
   }
-  statbar();
-  setInterval(statbar, 60_000);
+  if (!window.PACTOLUS.embed) { statbar(); setInterval(statbar, 60_000); }
   document.addEventListener("pactolus:stats", () => { [20, 70, 200].forEach((s) => setTimeout(statbar, s * 1000)); });
 
   window.UI = { show, close, friendly, txLink, openWallets, withWallet, short };

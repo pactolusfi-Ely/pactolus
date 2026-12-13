@@ -660,6 +660,18 @@ a.pick:hover dt { color: var(--lapis); }
 
 .field.check { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; color: var(--ink-2); cursor: pointer; }
 .field.check input { margin-top: 5px; accent-color: var(--gold-deep); }
+.field.check span { display: block; font-family: inherit; font-size: 16px; letter-spacing: 0; text-transform: none; color: var(--ink-2); }
 
 #lmode button { flex-direction: column; align-items: flex-start; gap: 2px; }
 #lmode button span { white-space: normal; font-size: 14px; text-transform: none; letter-spacing: 0; font-family: var(--serif); color: var(--muted); }
+
+/* white-label embed (/embed): compact, no site chrome */
+body.embed { background: var(--paper, #f1e6cc); }
+.embed-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.embed-brand b { display: block; font-family: var(--caps); font-size: 20px; letter-spacing: .08em; }
+.embed-brand span { font-size: 14px; color: var(--muted); }
+.embed-main { padding: 16px 18px 28px; max-width: 1100px; margin: 0 auto; }
+.embed-lede { margin: 0 0 14px; color: var(--ink-2); font-size: 18px; }
+.embed #createBox { margin: 0 0 18px; }
+.embed-foot { margin-top: 22px; font-size: 14px; color: var(--muted); }
+.embed .btn.gold { background: var(--gold-deep); border-color: var(--gold-deep); color: #fff; }

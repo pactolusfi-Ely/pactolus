@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Liquidity · Pactolus</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Single-sided and auto-managed liquidity vaults on Elysium, powered by Pactolus.">
+  <link rel="icon" href="assets/favicon-32.png?v=2" type="image/png" sizes="32x32">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261213v22">
+</head>
+<body class="embed">
+  <!-- White-label page for launchpads. Everything is set from the URL:
+       /embed?partner=0x…&name=YourLaunchpad&token=0x…&accent=%23c9932f
+       partner: gets its share of the creator fees on vaults opened here (PactolusSplit)
+       token:   show only this token's vaults and pre-select it when opening a vault
+       accent:  the partner's colour for buttons and highlights -->
+  <header class="embed-top">
+    <div class="embed-brand"><b id="embedName">Liquidity</b><span>powered by <a href="https://pactolus.fun" target="_blank" rel="noopener">Pactolus</a></span></div>
+    <button class="btn wallet" id="walletBtn" type="button">Connect wallet</button>
+  </header>
+
+  <main class="embed-main">
+    <p class="embed-lede" id="embedLede">Add liquidity with one token. Nothing is swapped or sold when you deposit; your vault earns trading fees and you can withdraw any time.</p>
+    <div id="createBox"></div>
+    <div id="vaultList" class="vault-grid"><p class="muted">Loading vaults…</p></div>
+    <p class="embed-foot">Pactolus vaults on Uniswap v4, Elysium. Unaudited; deposits from others open after review. <a href="https://pactolus.fun/docs" target="_blank" rel="noopener">How it works</a></p>
+  </main>
+
+  <dialog id="dlg">
+    <form method="dialog" class="dlg">
+      <button class="x" value="close" aria-label="Close">×</button>
+      <div id="dlgBody"></div>
+    </form>
+  </dialog>
+
+  <script src="js/config.js?v=20261213v22"></script>
+  <script src="js/eth.js?v=20261213v22"></script>
+  <script src="js/lp.js?v=20261213v22"></script>
+  <script src="js/poolmath.js?v=20261213v22"></script>
+  <script src="js/wallet.js?v=20261213v22"></script>
+  <script src="js/app.js?v=20261213v22"></script>
+</body>
+</html>

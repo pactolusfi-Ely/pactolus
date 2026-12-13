@@ -547,7 +547,7 @@ def _hours(st, p, hype_usd):
 
 
 # ---------------------------------------------------------------- Pactolus TVL (vaults + tagged direct positions)
-FACTORIES = ["0x404cded4099020b772be60c1353dabf40a3efb38", "0x81eb20914796f83defaf3970402a89aef88e8413"]   # newest first; retired factories stay so their vaults count until emptied
+FACTORIES = ["0xffd65a99da2e2bf198fcdf19e01f0a433c66588c", "0x404cded4099020b772be60c1353dabf40a3efb38", "0x81eb20914796f83defaf3970402a89aef88e8413"]   # newest first; retired factories stay so their vaults count until emptied
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
 T_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"

@@ -124,6 +124,8 @@
     // V5.2 single-sided modes
     createLaunchVault52: "0xcdfe8624", mode: "0x295a5212", closed: "0x597e1fb5",
     buyLower: "0x3d29715f", buyUpper: "0x0649873f", buyLiquidity: "0x8de03655",
+    // V6 two-sided (any-ratio deposits) + white-label
+    pricer: "0xa6138ed9", createVaultFor: "0xb9a99cfc", partnerOf: "0xe32c25b8",
   };
 
   // ---- EIP-6963 wallets

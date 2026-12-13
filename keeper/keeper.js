@@ -188,7 +188,13 @@ async function handle(vault) {
       const f = Math.sqrt(1 + 0.9 * v.maxRefStepBps / 10_000), g = Math.sqrt(1 - 0.9 * v.maxRefStepBps / 10_000);
       target = Math.min(ref * f, Math.max(ref * g, target));
     }
-    await send(vault, "postReferencePrice", [BigInt(Math.round(target * 2 ** 96))],
+    // float -> Q96 can round a hair past the pool; the vault refuses that, so clamp exactly between ref and pool
+    let tX96 = BigInt(Math.round(target * 2 ** 96));
+    if (v.refSqrtPriceX96 !== 0n) {
+      const P = v.sqrtPrice[0], Rf = v.refSqrtPriceX96, lo = P < Rf ? P : Rf, hi = P < Rf ? Rf : P;
+      tX96 = tX96 < lo ? lo : tX96 > hi ? hi : tX96;
+    }
+    await send(vault, "postReferencePrice", [tX96],
       `reference -> ${refOff === Infinity ? "set" : `step (${refOff.toFixed(0)} bps off, anchor lag ${anchorLag.toFixed(0)} bps)`} at tick ${tick}`);
     return; // act on the fresh reference next tick
   }
