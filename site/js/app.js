@@ -124,24 +124,29 @@
   const VAULT_FIELDS = ["currency0", "currency1", "fee", "tickSpacing", "hooks", "lower", "upper", "getTotalAmounts",
     "totalSupply", "sqrtPrice", "maxTotalSupply", "paused", "name", "symbol", "performanceFeeBps", "refUpdatedAt", "maxRefAge",
     // v4 only (v1-v3 vaults revert these, which reads as null)
-    "limitLower", "limitUpper", "limitLiquidity", "creator"];
+    "limitLower", "limitUpper", "limitLiquidity", "creator",
+    // V5 single-sided vaults only
+    "side", "launcher"];
 
   let vaultTries = 0;
   async function loadVaults() {
     if (!C.factory) { VAULTS = []; renderVaults(); return; }
     try {
       // current factory + retired ones (their vaults stay listed, withdraw-only)
-      const facs = [C.factory, ...(C.legacyFactories || [])];
+      const v5 = C.factoryV5 ? [C.factoryV5] : [];
+      const facs = [C.factory, ...v5, ...(C.legacyFactories || [])];
       const lists = await batchCall(facs.map((to) => ({ to, data: SEL.allVaults })));
       // the factory has vaults; an empty answer means the public RPC dropped the call, not "no vaults"
       if (!lists[0] || lists[0] === "0x") throw new Error("busy");
-      const legacy = new Set(lists.slice(1).flatMap((l) => (l ? dec.addrArray(l) : [])).map((a) => a.toLowerCase()));
-      const addrs = [...dec.addrArray(lists[0]), ...legacy];
+      const legacy = new Set(lists.slice(1 + v5.length).flatMap((l) => (l ? dec.addrArray(l) : [])).map((a) => a.toLowerCase()));
+      const v5addrs = v5.length && lists[1] ? dec.addrArray(lists[1]) : [];
+      const addrs = [...dec.addrArray(lists[0]), ...v5addrs, ...legacy];
+      const facOf = (a) => (v5addrs.includes(a) ? C.factoryV5 : C.factory);
       const calls = [];
       for (const a of addrs) {
         for (const f of VAULT_FIELDS) calls.push({ to: a, data: SEL[f] });
         calls.push({ to: a, data: SEL.balanceOf + enc.addr(W.address || NATIVE) });
-        calls.push({ to: C.factory, data: SEL.official + enc.addr(a) });   // v4 factory; null on older ones
+        calls.push({ to: facOf(a), data: SEL.official + enc.addr(a) });   // its own factory; null on older ones
       }
       const r = await batchCall(calls);
       const n = VAULT_FIELDS.length + 2;
@@ -163,12 +168,14 @@
           limitLower: x.limitLower ? Number(dec.int(x.limitLower)) : 0, limitUpper: x.limitUpper ? Number(dec.int(x.limitUpper)) : 0,
           limitL: x.limitLiquidity ? dec.uint(x.limitLiquidity) : 0n, creator: x.creator ? dec.addr(x.creator) : null,
           official: !!(r[i * n + n - 1] && dec.bool(r[i * n + n - 1])),
+          launch: !!(x.side && x.launcher), side: x.side ? Number(dec.uint(x.side)) : null,
+          launcher: x.launcher ? dec.addr(x.launcher) : null,
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
       });
       if (VAULTS.some((v) => !v.ok)) throw new Error("busy");
       // official vaults first, then community vaults by size (empty ones last); retired at the end
-      const rank = (v) => (v.retired ? 2 : v.v4 && !v.official ? 1 : 0);
+      const rank = (v) => (v.retired ? 3 : v.launch ? 2 : v.v4 && !v.official ? 1 : 0);
       VAULTS.sort((a, b) => rank(a) - rank(b) || (b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));
       await tokens(VAULTS.flatMap((v) => [v.c0, v.c1]));
       try {   // since-launch result vs holding, computed by the indexer every ~3 min
@@ -226,6 +233,15 @@
   }
 
   function rangeBar(v) {
+    if (v.launch) {   // single-sided: drawn in the held token's price, rising to the right
+      const span = (v.upper - v.lower) * 2, left = v.lower - span / 4, flip = v.side === 1;
+      const at = (t) => { const x = Math.max(0, Math.min(100, (t - left) / span * 100)); return flip ? 100 - x : x; };
+      const [lo, hi, now] = launchPrices(v), { held, other } = launchTokens(v);
+      const a = Math.min(at(v.lower), at(v.upper)), w = Math.abs(at(v.upper) - at(v.lower));
+      return `<div class="range" title="Range ${num(lo)} – ${num(hi)} ${esc(other.sym)} per ${esc(held.sym)}">
+        <div class="band" style="left:${a}%;width:${w}%"></div>
+        <div class="now" style="left:${at(v.tick)}%" data-l="${num(now)}"></div></div>`;
+    }
     const hasLimit = v.v4 && v.limitL > 0n && v.limitUpper > v.limitLower;
     const lo = hasLimit ? Math.min(v.lower, v.limitLower) : v.lower, hi = hasLimit ? Math.max(v.upper, v.limitUpper) : v.upper;
     const span = (hi - lo) * 2;
@@ -248,6 +264,113 @@
     return `<div class="perf" title="Value of one vault share now vs simply holding the tokens the vault started with, both at today's prices. Includes earned fees, price moves (impermanent loss) and the performance fee.">
       <span><i>Since launch · ${age}</i><b class="${cls}">${sign}${Math.abs(r).toFixed(Math.abs(r) < 1 ? 2 : 1)}%</b><small>vs just holding</small></span>
       <span><i>Fees earned</i><b>${usd(p.feesUsd)}</b><small>for depositors</small></span></div>`;
+  }
+
+  // ------------------------------------------------------------------ V5 single-sided vaults
+  const QUOTES = new Set(["HYPE", "WHYPE", "USDC", "USDT", "USDT0", "USDE"]);
+  const isQuote = (sym) => QUOTES.has(String(sym).toUpperCase());
+  /** what the vault holds (sells) and what it receives (buys) */
+  const launchTokens = (v) => {
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
+    return v.side === 0 ? { held: t0, other: t1, hi: 0 } : { held: t1, other: t0, hi: 1 };
+  };
+  /** the range as prices of the held token, in the other token (low → high) */
+  function launchPrices(v) {
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
+    const p = (t) => tickPrice(t, t0.dec, t1.dec);              // currency1 per currency0
+    return v.side === 0 ? [p(v.lower), p(v.upper), p(v.tick)] : [1 / p(v.upper), 1 / p(v.lower), 1 / p(v.tick)];
+  }
+  function launchCard(v, i) {
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
+    const { held, other } = launchTokens(v);
+    const [lo, hi, now] = launchPrices(v);
+    const mineLauncher = W.address && v.launcher && W.address === v.launcher.toLowerCase();
+    const pending = !v.retired && v.cap === 0n && !mineLauncher;
+    const inRange = v.tick >= v.lower && v.tick < v.upper;
+    const reached = v.side === 0 ? v.tick >= v.upper : v.tick < v.lower;
+    const tvl = vaultValue(v);
+    const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
+    const buyWall = isQuote(held.sym) && !isQuote(other.sym);
+    const what = buyWall
+      ? `Buys ${esc(other.sym)} as it dips, from ${num(1 / lo)} down to ${num(1 / hi)} ${esc(held.sym)}`
+      : `Sells ${esc(held.sym)} only into buyers, from ${num(lo)} up to ${num(hi)} ${esc(other.sym)}`;
+    const state = pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"]
+      : inRange ? ["in", "Trading"] : reached ? ["in", "Fully converted"] : ["soon", "Waiting for price"];
+    return `<article class="vault">
+      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
+        <span class="badges"><span class="badge official">Single-sided</span>
+        <span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>
+        <span class="badge ${state[0]}">${state[1]}</span></span></div>
+      <p class="sub">${what}. Now ${num(now)} ${esc(other.sym)}.${v.hooks !== NATIVE ? " Pool with a reviewed hook." : ""}
+        ${v.official ? "" : `<br>Opened by <a href="${C.explorer}/address/${v.launcher}" target="_blank" rel="noopener">${window.UI.short(v.launcher)}</a> · not reviewed by Pactolus.`}</p>
+      ${rangeBar(v)}
+      <dl class="kv">
+        <div><dt>Deposits</dt><dd>${usd(tvl)}</dd></div>
+        <div><dt>Swap</dt><dd>None on deposit</dd></div>
+        <div><dt>${esc(t0.sym)}</dt><dd>${num(toUnits(v.total0, t0.dec))}</dd></div>
+        <div><dt>${esc(t1.sym)}</dt><dd>${num(toUnits(v.total1, t1.dec))}</dd></div>
+      </dl>
+      <div class="mine">${W.address ? (v.mine > 0n
+        ? `Your share: <b>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%</b> ≈ ${usd(tvl != null ? tvl * share : null)}`
+        : mineLauncher ? "You opened this vault: you can fund it now." : "You have no shares in this vault yet.") : "Connect a wallet to see your share."}
+        ${pending ? `<br><span class="muted">Others can deposit once Pactolus has reviewed it.</span>` : ""}</div>
+      <div class="acts">
+        <button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
+      </div>
+    </article>`;
+  }
+
+  /** deposit into a single-sided vault: the held token alone while nothing traded, both in ratio after */
+  async function openLaunchDeposit(v) {
+    if (!W.address) return window.UI.openWallets(() => openLaunchDeposit(v));
+    const T = [tokenCache[v.c0], tokenCache[v.c1]], C2 = [v.c0, v.c1];
+    const k = v.side;                                                   // the held token's index
+    const bal = await Promise.all([balanceOf(v.c0, W.address), balanceOf(v.c1, W.address)]);
+    const GAS = 5n * 10n ** 16n;
+    const spend = (i) => C2[i] === NATIVE ? (bal[i] > GAS ? bal[i] - GAS : 0n) : bal[i];
+    const single = v.supply === 0n || (k === 0 ? v.total1 === 0n : v.total0 === 0n);
+    const ratio = v.total0 > 0n ? Number(v.total1) / Number(v.total0) : 0;  // raw token1 per raw token0
+    show(`<h3>Deposit · ${esc(T[0].sym)} / ${esc(T[1].sym)}</h3>
+      <p class="sub">${single ? `Single-sided: only ${esc(T[k].sym)} goes in. Nothing is swapped and the price does not move.`
+        : `Trades already converted part of this vault, so a deposit takes both tokens in its current ratio. Nothing is swapped.`}</p>
+      ${[0, 1].filter((i) => !single || i === k).map((i) => `<label class="field"><span>${esc(T[i].sym)} <button type="button" data-lmax="${i}">Balance ${num(toUnits(bal[i], T[i].dec))}</button></span>
+        <input id="la${i}" inputmode="decimal" placeholder="0.0"></label>`).join("")}
+      <ol class="flow-steps" id="lsteps"></ol>
+      <p class="err" id="lst"></p>
+      <button class="btn gold full" type="button" id="lgo">Deposit</button>
+      <p class="note muted">Withdraw any time for your share of both tokens and the fees.</p>`);
+    const d = [10 ** T[0].dec, 10 ** T[1].dec], st = $("#lst");
+    const other = (i, x) => (i === 0 ? x * d[0] * ratio / d[1] : x * d[1] / ratio / d[0]);
+    if (!single) for (const i of [0, 1]) $("#la" + i).addEventListener("input", () => {
+      const x = parseFloat($("#la" + i).value); $("#la" + (1 - i)).value = isFinite(x) && ratio > 0 ? +other(i, x).toPrecision(8) : "";
+    });
+    $("#dlgBody").querySelectorAll("[data-lmax]").forEach((b) => b.addEventListener("click", () => {
+      let i = +b.dataset.lmax;
+      if (!single && isFinite(other(i, toUnits(spend(i), T[i].dec))) && other(i, toUnits(spend(i), T[i].dec)) > toUnits(spend(1 - i), T[1 - i].dec)) i = 1 - i;
+      $("#la" + i).value = Math.floor(toUnits(spend(i), T[i].dec) * 1e6 * 0.997) / 1e6;
+      $("#la" + i).dispatchEvent(new Event("input"));
+    }));
+    $("#lsteps").innerHTML = [0, 1].filter((i) => C2[i] !== NATIVE && (!single || i === k)).map((i) => `<li><b>Approve ${esc(T[i].sym)} for the vault (if needed)</b></li>`).join("") + "<li><b>Deposit</b></li>";
+    $("#lgo").addEventListener("click", async () => {
+      const go = $("#lgo");
+      try {
+        const m = [0, 1].map((i) => ($("#la" + i) ? fromUnits($("#la" + i).value || "0", T[i].dec) : 0n));
+        if (m[0] === 0n && m[1] === 0n) throw new Error("Enter an amount.");
+        if (m[0] > bal[0] || m[1] > bal[1]) throw new Error("Amount is above your balance.");
+        go.disabled = true;
+        for (const i of [0, 1]) if (C2[i] !== NATIVE && m[i] > 0n) await ensureAllowance(C2[i], v.addr, m[i], (t) => (st.textContent = t));
+        st.textContent = "Confirm the deposit in your wallet…";
+        await sendTx({ to: v.addr, value: v.c0 === NATIVE ? m[0] : 0n, data: SEL.deposit + enc.uint(m[0]) + enc.uint(m[1]) + enc.uint(0n) + enc.addr(W.address) });
+        st.innerHTML = `<span class="ok">Deposited. Nothing was swapped; your ${esc(T[k].sym)} waits in the range.</span>`;
+        loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
+      } catch (e) {
+        const sel = (String(e.data || e.message).match(/0x[0-9a-f]{8}/i) || [])[0]?.toLowerCase();
+        st.textContent = sel === "0xa9e46fb8" ? "The price has moved into this range, so it now needs both tokens. Reopen the dialog."
+          : sel === "0xa4875a49" ? "This vault is not open for deposits yet." : friendly(e);
+        go.disabled = false;
+      }
+    });
   }
 
   /** home page: one line per live vault, linking to the Vaults page */
@@ -281,6 +404,7 @@
     if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
     el.innerHTML = VAULTS.map((v, i) => {
       if (v.retired && !(v.mine > 0n)) return "";
+      if (v.launch) return launchCard(v, i);
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper;
       const pending = v.v4 && !v.retired && v.cap === 0n;   // community vault not approved yet (deposit cap 0)
@@ -361,6 +485,7 @@
    *  — Uniswap's own Universal Router buys the part of the other token the vault needs (0.15% Pactolus fee on
    *  that swap, see config), approvals happen as needed, then both go into the vault at its ratio. */
   async function openDeposit(v) {
+    if (v.launch) return openLaunchDeposit(v);
     if (!W.address) return window.UI.openWallets(() => openDeposit(v));
     const LP = window.LP, CFG = window.PACTOLUS;
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], T = [t0, t1], C2 = [v.c0, v.c1];
@@ -577,10 +702,84 @@
     if (!box || !(C.factoryVersion >= 4) || !POOLS) { if (box) box.innerHTML = ""; return; }
     if (box.dataset.ready) return;
     box.dataset.ready = "1";
-    box.innerHTML = `<article class="create-card"><div><h3>Open a vault for any pair</h3>
+    box.innerHTML = (C.factoryV5 ? `<article class="create-card"><div><h3>Add single-sided liquidity</h3>
+      <p class="sub">Provide just one token, with no swap and no sell pressure on deposit. Launching a token? Put it above the price and it is sold only into buyers. Holding HYPE or USDC? Put it below and it buys the dips. You can fund it right away.</p></div>
+      <button class="btn gold" type="button" id="openLaunch">Add single-sided</button></article>` : "") + `<article class="create-card"><div><h3>Open a vault for any pair</h3>
       <p class="sub">Pick a Uniswap v4 pool without a hook and a range width. The vault gets the same keeper and safety limits as ours; you receive a share of its performance fee as the creator. It shows as a community vault until we review it.</p></div>
       <button class="btn gold" type="button" id="openCreate">Open a vault</button></article>`;
     $("#openCreate").addEventListener("click", openCreate);
+    $("#openLaunch")?.addEventListener("click", openLaunchCreate);
+  }
+
+  const LAUNCH_SPANS = [[0.25, "+25%"], [1, "+100%"], [3, "+300%"], [9, "+900%"]];
+  async function openLaunchCreate() {
+    if (!W.address) return window.UI.openWallets(openLaunchCreate);
+    let pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && p.tickSpacing > 0).sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, 200);
+    // hookless pools, or hooks Pactolus has reviewed (allowlisted in the factory)
+    const hooks = [...new Set(pools.map((p) => p.hooks || NATIVE).filter((h) => h !== NATIVE))];
+    const ok = new Set([NATIVE]);
+    try {
+      const r = await batchCall(hooks.map((h) => ({ to: C.factoryV5, data: SEL.hookUsable + enc.addr(h) })));
+      hooks.forEach((h, i) => { if (r[i] && dec.bool(r[i])) ok.add(h); });
+    } catch {}
+    pools = pools.filter((p) => ok.has(p.hooks || NATIVE));
+    const S = { q: "", pool: null, k: 1, span: 1 };
+    const label = (p) => `${p.t0.sym} / ${p.t1.sym} · ${feeLabel(p.fee)}${(p.hooks || NATIVE) !== NATIVE ? " · hook" : ""}`;
+    show(`<h3>Add single-sided liquidity</h3>
+      <label class="field"><span>Pool <small class="muted">(Uniswap v4: hookless or a reviewed hook)</small></span><input id="lq" placeholder="Search a token…" autocomplete="off"></label>
+      <div class="pool-pick" id="lpick"></div>
+      <div class="field"><span>Token you provide</span><div class="zoom paywith" role="group" id="ltok"></div></div>
+      <div class="field"><span>Range</span><div class="zoom paywith" role="group" id="lspan">${LAUNCH_SPANS.map(([, l], i) => `<button type="button" data-span="${i}">${l}</button>`).join("")}</div></div>
+      <p class="note" id="linfo"></p>
+      <p class="err" id="lcst"></p>
+      <button class="btn gold full" type="button" id="lcgo">Create, then deposit</button>
+      <p class="note">Costs gas only. You can fund it right away; others can join once Pactolus has reviewed it.</p>`);
+    const ts = () => S.pool.tickSpacing;
+    const widthFor = (p) => Math.max(ts(), Math.ceil(Math.log(1 + p) / Math.log(1.0001) / ts()) * ts());
+    const draw = () => {
+      const q = S.q.trim().toLowerCase();
+      const list = pools.filter((p) => !q || `${p.t0.sym} ${p.t1.sym} ${p.t0.addr} ${p.t1.addr}`.toLowerCase().includes(q)).slice(0, 8);
+      if (!list.includes(S.pool)) { S.pool = list[0] || null; if (S.pool) S.k = isQuote(S.pool.t1.sym) && !isQuote(S.pool.t0.sym) ? 0 : 1; }
+      $("#lpick").innerHTML = list.map((p) => `<button type="button" data-id="${p.id}" class="${p === S.pool ? "on" : ""}"><b>${esc(label(p))}</b><span>${usd(p.vol24h)} vol</span></button>`).join("")
+        || `<p class="muted">No matching pool.</p>`;
+      $("#lpick").querySelectorAll("[data-id]").forEach((b) => b.addEventListener("click", () => {
+        S.pool = pools.find((p) => p.id === b.dataset.id); S.k = isQuote(S.pool.t1.sym) && !isQuote(S.pool.t0.sym) ? 0 : 1; draw();
+      }));
+      const p = S.pool;
+      $("#ltok").innerHTML = p ? [p.t0, p.t1].map((t, i) => `<button type="button" data-k="${i}" class="${i === S.k ? "on" : ""}">${esc(t.sym)}</button>`).join("") : "";
+      $("#ltok").querySelectorAll("[data-k]").forEach((b) => b.addEventListener("click", () => { S.k = +b.dataset.k; draw(); }));
+      $("#lspan").querySelectorAll("[data-span]").forEach((b) => b.classList.toggle("on", +b.dataset.span === S.span));
+      if (!p) { $("#linfo").textContent = ""; return; }
+      const held = S.k === 0 ? p.t0 : p.t1, oth = S.k === 0 ? p.t1 : p.t0;
+      const now = S.k === 0 ? p.price : 1 / p.price, top = now * (1 + LAUNCH_SPANS[S.span][0]);
+      $("#linfo").innerHTML = isQuote(held.sym) && !isQuote(oth.sym)
+        ? `Your <b>${esc(held.sym)}</b> buys <b>${esc(oth.sym)}</b> only if it falls, from about ${num(1 / now)} down to ${num(1 / top)} ${esc(held.sym)}. Nothing is bought now.`
+        : `Your <b>${esc(held.sym)}</b> is sold only when buyers push its price from about ${num(now)} up to ${num(top)} ${esc(oth.sym)}. Nothing is sold now.`;
+    };
+    $("#lq").addEventListener("input", (e) => { S.q = e.target.value; draw(); });
+    $("#lspan").addEventListener("click", (e) => { const b = e.target.closest("[data-span]"); if (b) { S.span = +b.dataset.span; draw(); } });
+    draw();
+    $("#lcgo").addEventListener("click", async () => {
+      const go = $("#lcgo"), st = $("#lcst"), p = S.pool;
+      if (!p) return;
+      const hooks = p.hooks || NATIVE, w = widthFor(LAUNCH_SPANS[S.span][0]);
+      const data = SEL.createLaunchVault + enc.addr(p.t0.addr) + enc.addr(p.t1.addr) + enc.uint(p.fee) + enc.uint(p.tickSpacing) + enc.addr(hooks)
+        + enc.uint(S.k) + enc.uint(w) + enc.uint(0) + enc.addr(NATIVE);
+      try {
+        go.disabled = true; st.textContent = "Checking…";
+        try { await window.ETH.rpc("eth_call", [{ from: W.address, to: C.factoryV5, data }, "latest"]); }
+        catch (e) {
+          const sel = (String(e.data || e.message).match(/0x[0-9a-f]{8}/i) || [])[0]?.toLowerCase();
+          throw new Error({ "0x6e11e93f": "This pool's hook isn't reviewed by Pactolus.", "0x486aa307": "This pool doesn't exist yet.", "0x07cc321c": "That range doesn't fit this pool." }[sel] || friendly(e));
+        }
+        st.textContent = "Confirm in your wallet…";
+        await sendTx({ to: C.factoryV5, data });
+        st.innerHTML = `<span class="ok">Vault created. Opening the deposit…</span>`;
+        await loadVaults();
+        const mine = VAULTS.filter((v) => v.launch && v.launcher && v.launcher.toLowerCase() === W.address && v.c0 === p.t0.addr && v.c1 === p.t1.addr && v.side === S.k);
+        if (mine.length) openLaunchDeposit(mine[mine.length - 1]);
+      } catch (e) { st.textContent = e.message && !/revert|RPC/i.test(e.message) ? e.message : friendly(e); go.disabled = false; }
+    });
   }
 
   async function openCreate() {
