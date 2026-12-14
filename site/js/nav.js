@@ -11,10 +11,16 @@
   if (side) {
     const scrim = document.querySelector(".drawer-scrim");
     const small = matchMedia("(max-width: 960px)");
+    // the drawer sits just below the header, so the hamburger stays visible as its close button. Phone browsers move
+    // the header after opening (address bar showing/hiding, the stats bar scrolling back in): follow it while open.
+    const place = () => document.documentElement.style.setProperty("--drawer-top", `${Math.max(0, Math.round(top.getBoundingClientRect().bottom))}px`);
+    let raf = 0;
+    const follow = () => { place(); raf = document.body.classList.contains("drawer-open") ? requestAnimationFrame(follow) : 0; };
     const setD = (open) => {
-      // open just below the header (and the stats bar above it), so the hamburger stays visible as the close button
-      if (open) document.documentElement.style.setProperty("--drawer-top", `${Math.max(0, top.getBoundingClientRect().bottom)}px`);
+      if (open) { place(); side.scrollTop = 0; }
+      document.documentElement.classList.toggle("drawer-lock", open);   // stops the page scrolling under the drawer
       document.body.classList.toggle("drawer-open", open);
+      if (open && !raf) raf = requestAnimationFrame(follow);
       if (scrim) scrim.hidden = !open;
       btn.setAttribute("aria-expanded", String(open));
       btn.setAttribute("aria-label", open ? "Close menu" : "Open menu");

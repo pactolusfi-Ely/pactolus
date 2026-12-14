@@ -820,7 +820,6 @@ body.embed { background: var(--paper, #f1e6cc); }
   .is-app.drawer-open .menu-btn span:nth-child(1) { top: 19px; transform: rotate(45deg); }
   .is-app.drawer-open .menu-btn span:nth-child(2) { opacity: 0; }
   .is-app.drawer-open .menu-btn span:nth-child(3) { top: 19px; transform: rotate(-45deg); }
-  .is-app.drawer-open { overflow: hidden; }
   .is-app .app-side .side-h { display: block; }
   .is-app .side-cat { white-space: normal; padding: 13px 22px; font-size: 15px; border-bottom: 0; border-left: 3px solid transparent; }
   .is-app .side-cat.on { border-left-color: var(--gold); }
@@ -874,3 +873,13 @@ body.embed { background: var(--paper, #f1e6cc); }
 /* connected wallet on site pages: shown as a menu item, opens account / disconnect */
 .top nav a.nav-acct { font-family: var(--mono); font-size: 12px; letter-spacing: 0; text-transform: none; display: inline-flex; align-items: center; gap: 6px; }
 .acct-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--olive); box-shadow: 0 0 5px rgba(93, 107, 47, .6); }
+
+/* drawer on phones: lock the page behind it, compact rows so the whole menu fits one screen */
+html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the root only: overflow on body would break the sticky header */
+@media (max-width: 960px) {
+  .is-app .app-side { overscroll-behavior: contain; padding: 8px 0 24px; }
+  .is-app .side-cat { padding: 10px 22px; font-size: 14.5px; }
+  .is-app .app-side .side-h { margin: 14px 22px 4px; }
+  .is-app .app-side .side-h:first-of-type { margin-top: 6px; }
+  .is-app .side-site { margin-top: 10px; padding-top: 2px; }
+}
