@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261214v26">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261214v27">
 </head>
 <body class="is-app">
   <header class="top">
@@ -34,6 +34,7 @@
 
   <div class="app" data-view="all">
     <aside class="app-side" id="appSide" aria-label="Vault categories">
+      <div class="side-top"><span>Menu</span><button type="button" class="side-close" aria-label="Close menu">×</button></div>
       <p class="side-h">Vaults</p>
       <a href="#pactolus" class="side-cat" data-cat="pactolus"><span class="side-ic">◆</span>Pactolus vaults<em></em></a>
       <a href="#community" class="side-cat" data-cat="community"><span class="side-ic">◇</span>Community vaults<em></em></a>
@@ -44,7 +45,15 @@
       <p class="side-h">Help</p>
       <a href="#guide" class="side-cat" data-cat="guide"><span class="side-ic">?</span>How it works</a>
       <a href="/docs" class="side-cat"><span class="side-ic">↗</span>Docs</a>
+      <div class="side-site">
+        <p class="side-h">Pactolus</p>
+        <a href="/" class="side-cat"><span class="side-ic">⌂</span>Home</a>
+        <a href="/pools" class="side-cat"><span class="side-ic">≈</span>Pools</a>
+        <a href="/positions" class="side-cat"><span class="side-ic">□</span>Positions</a>
+        <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener" class="side-cat"><span class="side-ic">𝕏</span>X @pactolus_fi</a>
+      </div>
     </aside>
+    <div class="drawer-scrim" hidden></div>
     <main class="app-main">
       <div id="vaultList" class="vgroups"><p class="muted">Reading the treasury…</p></div>
       <section id="viewGuide" class="how app-guide">
@@ -82,12 +91,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261214v26"></script>
-  <script src="js/config.js?v=20261214v26"></script>
-  <script src="js/eth.js?v=20261214v26"></script>
-  <script src="js/lp.js?v=20261214v26"></script>
-  <script src="js/poolmath.js?v=20261214v26"></script>
-  <script src="js/wallet.js?v=20261214v26"></script>
-  <script src="js/app.js?v=20261214v26"></script>
+  <script src="js/nav.js?v=20261214v27"></script>
+  <script src="js/config.js?v=20261214v27"></script>
+  <script src="js/eth.js?v=20261214v27"></script>
+  <script src="js/lp.js?v=20261214v27"></script>
+  <script src="js/poolmath.js?v=20261214v27"></script>
+  <script src="js/wallet.js?v=20261214v27"></script>
+  <script src="js/app.js?v=20261214v27"></script>
 </body>
 </html>

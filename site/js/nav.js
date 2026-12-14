@@ -6,6 +6,28 @@
   const nav = top?.querySelector("nav");
   if (!btn || !nav) return;
 
+  // App page on a phone: the hamburger opens the category drawer (the slim bar on desktop) instead of the site nav
+  const side = document.querySelector(".is-app #appSide");
+  if (side) {
+    const scrim = document.querySelector(".drawer-scrim");
+    const small = matchMedia("(max-width: 960px)");
+    const setD = (open) => {
+      // open just below the header (and the stats bar above it), so the hamburger stays visible as the close button
+      if (open) document.documentElement.style.setProperty("--drawer-top", `${Math.max(0, top.getBoundingClientRect().bottom)}px`);
+      document.body.classList.toggle("drawer-open", open);
+      if (scrim) scrim.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      btn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+    };
+    btn.setAttribute("aria-controls", "appSide");
+    btn.addEventListener("click", (e) => { if (!small.matches) return; e.stopImmediatePropagation(); setD(!document.body.classList.contains("drawer-open")); }, true);
+    side.addEventListener("click", (e) => { if (e.target.closest("a")) setD(false); });
+    scrim?.addEventListener("click", () => setD(false));
+    side.querySelector(".side-close")?.addEventListener("click", () => { setD(false); btn.focus(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("drawer-open")) { setD(false); btn.focus(); } });
+    small.addEventListener("change", (m) => { if (!m.matches) setD(false); });
+  }
+
   const set = (open) => {
     top.classList.toggle("menu-open", open);
     btn.setAttribute("aria-expanded", String(open));
