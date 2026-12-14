@@ -313,24 +313,19 @@
           : v.mode === 3 ? `; it moves up with the price and puts the proceeds to work just below it, like a pool` : "");
     const state = pending ? ["soon", "Awaiting approval"] : v.closed ? ["in", "Locked in"] : v.paused ? ["out", "Paused"]
       : inRange ? ["in", "Trading"] : reached ? ["in", "Fully converted"] : ["soon", "Waiting for price"];
-    return `<article class="vault">
-      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-        <span class="badges"><span class="badge official">Single-sided</span>${MODE_BADGE[v.mode] ? `<span class="badge in">${MODE_BADGE[v.mode]}</span>` : ""}
-        <span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>
-        <span class="badge ${state[0]}">${state[1]}</span></span></div>
-      <p class="sub">${what}. Now ${num(now)} ${esc(other.sym)}.${v.hooks !== NATIVE ? " Pool with a reviewed hook." : ""}
-        ${v.official ? "" : `<br>Opened by <a href="${C.explorer}/address/${v.launcher}" target="_blank" rel="noopener">${window.UI.short(v.launcher)}</a> · not reviewed by Pactolus.`}</p>
+    return `<article class="vault${v.supply === 0n ? " is-new" : ""}">
+      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)}${v.hooks !== NATIVE ? " · reviewed hook" : ""}</span></div>
+      <span class="badges"><span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>${MODE_BADGE[v.mode] ? `<span class="badge anymix">${MODE_BADGE[v.mode]}</span>` : ""}<span class="badge ${state[0]}"><i class="dot"></i>${state[1]}</span></span>
+      <p class="depwith"><span>Deposit with</span><b>${esc(held.sym)}</b> only. No swap.</p>
+      <div class="vstats">
+        <div><dt>Deposits</dt><dd>${v.supply === 0n ? "New" : usd(tvl)}</dd><small>${v.supply === 0n ? "be the first" : `${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}`}</small></div>
+        <div><dt>Now</dt><dd>${num(now)}</dd><small>${esc(other.sym)} per ${esc(held.sym)}</small></div>
+        <div><dt>You</dt><dd>${W.address && v.mine > 0n ? usd(tvl != null ? tvl * share : null) : "—"}</dd><small>${W.address ? (v.mine > 0n ? `${(share * 100).toFixed(share < 0.01 ? 4 : 2)}% of vault` : mineLauncher ? "you opened it" : "no shares yet") : "connect wallet"}</small></div>
+      </div>
       ${rangeBar(v)}
-      <dl class="kv">
-        <div><dt>Deposits</dt><dd>${usd(tvl)}</dd></div>
-        <div><dt>Swap</dt><dd>None on deposit</dd></div>
-        <div><dt>${esc(t0.sym)}</dt><dd>${num(toUnits(v.total0, t0.dec))}</dd></div>
-        <div><dt>${esc(t1.sym)}</dt><dd>${num(toUnits(v.total1, t1.dec))}</dd></div>
-      </dl>
-      <div class="mine">${W.address ? (v.mine > 0n
-        ? `Your share: <b>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%</b> ≈ ${usd(tvl != null ? tvl * share : null)}`
-        : mineLauncher ? "You opened this vault: you can fund it now." : "You have no shares in this vault yet.") : "Connect a wallet to see your share."}
-        ${pending ? `<br><span class="muted">Others can deposit once Pactolus has reviewed it.</span>` : ""}</div>
+      <p class="range-cap">${what}.</p>
+      ${v.official ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.launcher}" target="_blank" rel="noopener">${window.UI.short(v.launcher)}</a>. Not reviewed by Pactolus.</p>`}
+      ${pending ? `<p class="warn-line">Others can deposit once Pactolus has reviewed it.</p>` : ""}
       <div class="acts">
         <button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>
         <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
@@ -390,6 +385,54 @@
     });
   }
 
+  const aprTxt = (a) => (a == null ? "—" : a > 10 ? ">999%" : pct(a));
+  /** what a depositor can bring, in plain words: the first thing that tells two vaults on the same pair apart */
+  function depositWith(v, t0, t1) {
+    if (v.retired) return "";
+    if (v.anyRatio) return v.supply > 0n
+      ? `<b>${esc(t0.sym)}</b>, <b>${esc(t1.sym)}</b> or both, in any mix. No swap.`
+      : `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b> for the first deposit, then any mix with no swap.`;
+    return `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b>, or one of them and the site swaps half for you.`;
+  }
+  function pairCard(v, i) {
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
+    const inRange = v.tick >= v.lower && v.tick < v.upper;
+    const pending = v.v4 && !v.retired && v.cap === 0n;   // community vault not approved yet (deposit cap 0)
+    const tvl = vaultValue(v), apr = estApr(v);
+    const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
+    const capLeft = v.cap > v.supply ? Number(v.cap - v.supply) / Number(v.cap || 1n) : 0;
+    const perShare = v.supply > 0n && tvl != null ? tvl / Number(v.supply) : null;
+    const capUsd = perShare != null ? Number(v.cap) * perShare : null;
+    const empty = v.supply === 0n;
+    const widthPct = ((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0);
+    const px = (t) => num(tickPrice(t, t0.dec, t1.dec));
+    const status = v.retired ? ["soon", "Retired"] : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"]
+      : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
+    return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
+      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%</span></div>
+      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
+      ${v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
+        : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
+      <div class="vstats">
+        <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? "be the first" : capUsd != null ? `of ~${usd(capUsd)} cap` : ""}</small></div>
+        <div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(apr)}</dd><small>after fees, if in range</small></div>
+        <div><dt>You</dt><dd>${W.address ? (v.mine > 0n ? usd(tvl != null ? tvl * share : null) : "—") : "—"}</dd><small>${W.address ? (v.mine > 0n ? `${(share * 100).toFixed(share < 0.01 ? 4 : 2)}% of vault` : "no shares yet") : "connect wallet"}</small></div>
+      </div>
+      ${rangeBar(v)}
+      <p class="range-cap">Range ${px(v.lower)} – ${px(v.upper)} ${esc(t1.sym)} per ${esc(t0.sym)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
+      ${perfLine(v)}
+      ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: check the pool before you deposit.</p>`}
+      ${pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
+      ${v.retired ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
+        <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
+        <p class="calc-out" id="calc${i}"></p></details>`}
+      <div class="acts">
+        ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>`}
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
+      </div>
+    </article>`;
+  }
+
   /** home page: one line per live vault, linking to the Vaults page */
   function renderVaultMini() {
     const el = $("#vaultMini");
@@ -419,52 +462,21 @@
       return;
     }
     if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
-    el.innerHTML = VAULTS.map((v, i) => {
-      if (!embedShows(v)) return "";
-      if (v.retired && !(v.mine > 0n)) return "";
-      if (v.launch) return launchCard(v, i);
-      const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
-      const inRange = v.tick >= v.lower && v.tick < v.upper;
-      const pending = v.v4 && !v.retired && v.cap === 0n;   // community vault not approved yet (deposit cap 0)
-      const tvl = vaultValue(v);
-      const pool = poolFor(v);
-      const apr = estApr(v);
-      const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
-      const capLeft = v.cap > v.supply ? Number(v.cap - v.supply) / Number(v.cap || 1n) : 0;
-      // cap is in shares; in dollars it moves with the share price (vault value per share)
-      const perShare = v.supply > 0n && tvl != null ? tvl / Number(v.supply) : null;
-      const capUsd = perShare != null ? Number(v.cap) * perShare : null, roomUsd = perShare != null ? Number(v.cap - (v.cap > v.supply ? v.supply : v.cap)) * perShare : null;
-      return `<article class="vault">
-        <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-          <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}
-          <span class="badge ${v.retired || pending ? "soon" : v.paused ? "out" : inRange ? "in" : "out"}">${v.retired ? "Retired" : pending ? "Awaiting approval" : v.paused ? "Paused" : inRange ? "In range" : "Re-centring"}</span></span></div>
-        <p class="sub">${v.retired ? "Older vault version · withdraw only. Withdraw here and deposit into the current vault above."
-          : `Uniswap v4 · ${feeLabel(v.fee)} pool · ±${((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0)}% range`
-            + (v.v4 && !v.official ? `<br>Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a> · not reviewed by Pactolus. Check the pool before you deposit.` : "")}</p>
-        ${rangeBar(v)}
-        ${v.v4 && v.limitL > 0n && !v.retired ? `<p class="range-key"><i class="k-base"></i>Main range <i class="k-limit"></i>Reserve range (leftover token, no swap)</p>` : ""}
-        <dl class="kv">
-          <div><dt>Deposits</dt><dd>${usd(tvl)}${capUsd != null ? `<small class="cap-of"> of ~${usd(capUsd)} cap</small>` : ""}</dd></div>
-          <div><dt>Est. APR</dt><dd>${pct(apr)}</dd></div>
-          <div><dt>${esc(t0.sym)}</dt><dd>${num(toUnits(v.total0, t0.dec))}</dd></div>
-          <div><dt>${esc(t1.sym)}</dt><dd>${num(toUnits(v.total1, t1.dec))}</dd></div>
-        </dl>
-        ${perfLine(v)}
-        ${v.retired ? "" : `<div class="calc">
-          <label>Estimate for <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
-          <p class="calc-out" id="calc${i}"></p>
-        </div>`}
-        <div class="mine">${W.address ? (v.mine > 0n
-          ? `Your share: <b>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%</b> ≈ ${usd(tvl != null ? tvl * share : null)}`
-          : "You have no shares in this vault yet.") : "Connect a wallet to see your share."}
-          ${pending ? `<br><span class="muted">Deposits open once Pactolus has reviewed this vault.</span>`
-            : capLeft < 0.05 ? `<br><span class="muted">Deposit cap nearly reached.</span>` : ""}</div>
-        <div class="acts">
-          ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>`}
-          <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
-        </div>
-      </article>`;
-    }).join("");
+    // grouped: what kind of vault it is decides where it sits, so similar vaults are never confused
+    const GROUPS = [
+      ["official", "Pactolus vaults", "Run and reviewed by Pactolus. Two tokens, one auto-managed range; fees are folded back in."],
+      ["community", "Community vaults", "Opened by other users. Same keeper and safety limits as ours, but the pool and tokens are not reviewed by us."],
+      ["launch", "Single-sided vaults", "One token only: a sell wall above the price or a buy wall below it. Nothing is swapped on deposit."],
+      ["old", "Older versions", "Withdraw only. Take your funds out here and deposit into a current vault."],
+    ];
+    const groupOf = (v) => (v.retired ? "old" : v.launch ? "launch" : v.v4 && !v.official ? "community" : "official");
+    const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)));
+    el.innerHTML = GROUPS.map(([g, title, blurb]) => {
+      const list = shown.filter(([v]) => groupOf(v) === g);
+      if (!list.length) return "";
+      return `<div class="vgroup"><div class="vgroup-head"><h2>${title} <small>${list.length}</small></h2><p>${blurb}</p></div>
+        <div class="vault-grid">${list.map(([v, i]) => (v.launch ? launchCard(v, i) : pairCard(v, i))).join("")}</div></div>`;
+    }).join("") || `<p class="muted">No vaults to show here yet.</p>`;
     el.querySelectorAll("[data-dep]").forEach((b) => b.addEventListener("click", () => openDeposit(VAULTS[b.dataset.dep])));
     // earnings calculator on each card
     const calc = (inp) => {

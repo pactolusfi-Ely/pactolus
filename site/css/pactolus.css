@@ -676,3 +676,37 @@ body.embed { background: var(--paper, #f1e6cc); }
 .embed-foot { margin-top: 22px; font-size: 14px; color: var(--muted); }
 .embed .btn.gold { background: var(--gold-deep); border-color: var(--gold-deep); color: #fff; }
 .badge.anymix { color: var(--olive); background: rgba(120, 140, 70, .12); }
+
+/* ---- vaults page v2: grouped sections, clear cards */
+.vgroups { display: grid; gap: 34px; }
+.vgroup-head { display: flex; align-items: baseline; gap: 6px 18px; flex-wrap: wrap; margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.vgroup-head h2 { margin: 0; font-size: 24px; letter-spacing: .04em; }
+.vgroup-head h2 small { font-family: var(--mono); font-size: 13px; color: var(--muted); letter-spacing: 0; margin-left: 4px; vertical-align: middle; }
+.vgroup-head p { margin: 0; color: var(--muted); font-size: 15.5px; }
+.vault .fee-tag { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.vault > .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.badge .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 6px 1px 0; vertical-align: middle; }
+.vault .depwith { margin: 0 0 14px; padding: 8px 12px; font-size: 15.5px; color: var(--ink-2); background: rgba(255, 250, 236, .65); border-left: 3px solid var(--gold); }
+.vault .depwith span { display: block; font-family: var(--caps); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.vault .depwith b { color: var(--ink); }
+.vstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0 0 4px; }
+.vstats div { min-width: 0; }
+.vstats dt { font-family: var(--caps); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.vstats dd { margin: 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vstats small { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.3; }
+.vault .range-cap { color: var(--muted); margin: -8px 0 12px; }
+.vault .range-cap i.k-limit { display: inline-block; width: 14px; height: 9px; border: 1px dashed var(--lapis); background: rgba(43, 78, 130, .16); vertical-align: middle; }
+.vault .warn-line { font-size: 14px; color: var(--terracotta); margin: 0 0 10px; }
+.vault .perf { margin-bottom: 12px; }
+.vault details.calc { border-top: 1px dashed var(--line); padding: 8px 0 4px; margin-bottom: 12px; }
+.vault details.calc summary { cursor: pointer; font-size: 14px; color: var(--ink-2); list-style: none; }
+.vault details.calc summary::-webkit-details-marker { display: none; }
+.vault details.calc summary::before { content: "+ "; color: var(--gold-deep); font-weight: 700; }
+.vault details.calc[open] summary::before { content: "− "; }
+.vault details.calc label { margin-top: 8px; }
+.vault.is-new { border-style: dashed; }
+.vfacts { list-style: none; padding: 0; margin: 18px 0 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 980px; }
+.vfacts li { border-top: 2px solid var(--gold); padding: 8px 2px 0; }
+.vfacts b { display: block; font-family: var(--caps); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
+.vfacts span { font-size: 15px; color: var(--ink-2); line-height: 1.4; }
+@media (max-width: 720px) { .vfacts { grid-template-columns: 1fr; } .vstats dd { font-size: 19px; } }
