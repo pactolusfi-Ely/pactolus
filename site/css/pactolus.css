@@ -885,7 +885,7 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
 }
 
 /* ================================================================ phone app (dApp-style) */
-.app-tabs, .vd-bar { display: none; }
+.vd-bar { display: none; }
 @media (max-width: 760px) {
   /* chrome: no stats strip, compact header, short connect button */
   .is-app .statbar { display: none; }
@@ -894,13 +894,6 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
   .is-app .brand i { display: none; }
   .is-app .brand img { width: 32px; height: 32px; }
 
-  /* sticky category tabs, swipeable, like Uniswap / Aave pill tabs */
-  .app-tabs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; position: sticky; top: var(--hdr-h, 56px); z-index: 5;
-    margin: -16px -16px 16px; padding: 12px 16px; background: var(--paper); border-bottom: 1px solid var(--line); }
-  .app-tabs::-webkit-scrollbar { display: none; }
-  .app-tabs a { flex: none; padding: 8px 16px; border-radius: 99px; border: 1px solid var(--line); font-family: var(--mono); font-size: 13px;
-    color: var(--ink-2); text-decoration: none; background: rgba(255, 250, 236, .6); min-height: 36px; display: flex; align-items: center; }
-  .app-tabs a.on { background: var(--ink); color: #f5cf73; border-color: var(--ink); }
   .is-app .app-main { padding: 16px 16px 96px; }
 
   /* page head: short title, one-line blurb, compact create button */
@@ -957,13 +950,6 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
 
 /* ================================================================ phone app: mythic Greek, technical */
 @media (max-width: 760px) {
-  /* tabs: an engraved index strip, Greek numerals, gold rule under the active one */
-  .app-tabs { gap: 0; padding: 0 8px 14px; border-bottom: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left bottom 2px / 22px 11px, linear-gradient(var(--line), var(--line)) left bottom 15px / 100% 1px no-repeat, var(--paper); }
-  .app-tabs a { border: 0; border-radius: 0; background: none; padding: 14px 12px 12px; min-height: 48px; gap: 6px;
-    font-family: var(--caps); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); border-bottom: 2px solid transparent; }
-  .app-tabs a i { font-style: normal; font-family: var(--serif); font-size: 15px; color: var(--gold); letter-spacing: 0; }
-  .app-tabs a.on { background: none; color: var(--ink); border-bottom-color: var(--gold); }
-  .app-tabs a.on i { color: var(--gold-deep); }
 
   /* page head: technical eyebrow back, engraved title, square gold button */
   .is-app .app-main { padding-top: 28px; }
@@ -1004,3 +990,43 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
   .dlg::before { width: auto; height: 11px; border-radius: 0; margin: -14px 0 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .6; }
   .dlg h3 { font-family: var(--caps); letter-spacing: .06em; }
 }
+
+/* ================================================================ phone drawer: Greek plate, the ☰ is the main navigation */
+@media (max-width: 960px) {
+  /* the ☰ button stands out: a gold-framed square */
+  .is-app .menu-btn { background: var(--ink); border: 1px solid var(--gold); box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 3px rgba(217, 169, 63, .45); }
+  .is-app .menu-btn span { background: var(--gold-2); }
+
+  .is-app .app-side { background: linear-gradient(180deg, #f7efdc, var(--paper-2)); color: var(--ink); width: min(320px, 86vw);
+    border-right: 1px solid var(--ink-2); padding: 0 0 24px; }
+  .is-app .app-side::before { content: ""; display: block; height: 11px; margin: 14px 16px 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .7; }
+  .is-app .app-side::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(90, 65, 40, .16); pointer-events: none; }
+  .is-app.drawer-open .app-side { box-shadow: 12px 0 32px -12px rgba(43, 29, 16, .45); }
+
+  .is-app .app-side .side-h { margin: 16px 24px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: .18em; color: var(--gold-deep); text-transform: uppercase; }
+  .is-app .app-side .side-h::before { content: "// "; color: var(--muted); }
+  .is-app .side-cat { position: relative; color: var(--ink); font-family: var(--caps); font-size: 14px; letter-spacing: .1em; text-transform: uppercase;
+    padding: 12px 24px; min-height: 48px; display: flex; align-items: center; gap: 12px; border-left: 3px solid transparent; }
+  .is-app .side-cat:active { background: rgba(181, 134, 43, .1); }
+  .is-app .side-cat.on { background: linear-gradient(90deg, rgba(181, 134, 43, .2), rgba(181, 134, 43, 0)); border-left-color: var(--gold); color: var(--ink); }
+  .is-app .side-ic { width: 28px; height: 28px; flex: none; display: grid; place-items: center; font-family: var(--serif); font-size: 15px; font-style: normal;
+    color: var(--gold-deep); border: 1px solid rgba(140, 98, 25, .5); letter-spacing: 0; }
+  .is-app .side-cat.on .side-ic { background: var(--ink); color: var(--gold-2); border-color: var(--gold); }
+  /* vault categories carry Greek numerals, like the plates */
+  .is-app .side-cat[data-cat] .side-ic { font-size: 0; }
+  .is-app .side-cat[data-cat] .side-ic::before { font-size: 17px; font-family: var(--serif); font-weight: 600; }
+  .is-app .side-cat[data-cat="pactolus"] .side-ic::before { content: "Α"; }
+  .is-app .side-cat[data-cat="community"] .side-ic::before { content: "Β"; }
+  .is-app .side-cat[data-cat="single"] .side-ic::before { content: "Γ"; }
+  .is-app .side-cat[data-cat="old"] .side-ic::before { content: "Δ"; }
+  .is-app .side-cat[data-cat="mine"] .side-ic::before { content: "Ε"; }
+  .is-app .side-cat[data-cat="guide"] .side-ic::before { content: "?"; font-size: 15px; }
+  .is-app .side-cat em { font-family: var(--mono); font-style: normal; font-size: 11px; letter-spacing: .04em; color: var(--muted);
+    border: 1px solid var(--line); padding: 2px 8px; min-width: 28px; text-align: center; }
+  .is-app .side-cat.on em { color: var(--gold-deep); border-color: var(--gold); }
+  .is-app .side-site { border-top: 0; margin-top: 16px; }
+  .is-app .side-site::before { content: ""; display: block; height: 11px; margin: 0 16px 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .45; }
+  .is-app .side-site .side-cat { font-size: 13px; color: var(--ink-2); }
+  .is-app .drawer-scrim { background: rgba(43, 29, 16, .5); }
+}
+@media (max-width: 960px) { .is-app .side-cat em:empty { display: none; } }

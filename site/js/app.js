@@ -518,7 +518,6 @@
     const lists = { pactolus: by("official"), community: by("community"), single: by("launch"), old: by("old"), mine: shown.filter(([v]) => v.mine > 0n) };
     const hit = view.startsWith("v/") ? shown.find(([v]) => v.addr.toLowerCase() === view.slice(2).toLowerCase()) : null;
     const backTo = hit ? { official: "pactolus", community: "community", launch: "single", old: "old" }[groupOf(hit[0])] : null;
-    document.querySelectorAll(".app-tabs [data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === view || a.dataset.tab === backTo));
     $("#appSide").querySelectorAll("[data-cat]").forEach((a) => {
       const k = a.dataset.cat, n = lists[k];
       a.classList.toggle("on", k === view || k === backTo);
