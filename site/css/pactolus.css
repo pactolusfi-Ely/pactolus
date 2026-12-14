@@ -849,3 +849,25 @@ body.embed { background: var(--paper, #f1e6cc); }
   .is-app .top .top-acts > .btn { margin-left: auto; }
   .is-app .app-tag { margin: 0; }
 }
+
+/* ---- fixes (v29) */
+/* the hidden attribute always wins (panel heads and the positions summary set display themselves) */
+[hidden] { display: none !important; }
+/* range bars: the price label stays inside the bar when the price sits at an edge */
+.range .now.edge-l::after { left: 0; transform: none; }
+.range .now.edge-r::after { left: auto; right: 0; transform: none; }
+/* app category counts: plain mono digits, right-aligned in the drawer too */
+.side-cat em { font-family: var(--mono); }
+@media (max-width: 960px) { .is-app .side-cat em { margin-left: auto; } }
+/* pool page: the Add liquidity button spans its panel */
+.provide .full { width: 100%; text-align: center; }
+/* stacked create cards (embed) keep a gap */
+.create-card + .create-card { margin-top: 12px; }
+/* home lists: status text fits its column; on phones the fee stays, so two rows of one pair differ */
+.mini-row { grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1fr) auto minmax(24px, auto); }
+.mini-row .go-arrow { white-space: nowrap; }
+@media (max-width: 520px) {
+  .mini-row { grid-template-columns: minmax(0, 1fr) auto auto minmax(24px, auto); }
+  .mini-row span:nth-of-type(1) { display: inline; font-size: 14px; }
+  .token-strip { margin-left: 16px; margin-right: 16px; }
+}

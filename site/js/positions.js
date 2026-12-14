@@ -59,7 +59,7 @@
       <p class="sub">Uniswap v4 · ${feeLabel(p.key.fee)} · NFT #${p.id}${hooked ? " · hooked pool" : ""}${showPool ? ` · <a href="${PM.poolUrl(p.pid)}">pool</a>` : ""}</p>
       <div class="range" title="Your range ${pr(p.tickLower)} – ${pr(p.tickUpper)} ${esc(t1.sym)} per ${esc(t0.sym)}">
         <div class="band" style="left:${at(p.tickLower)}%;width:${at(p.tickUpper) - at(p.tickLower)}%"></div>
-        <div class="now" style="left:${at(p.s0.tick)}%" data-l="${num(nowPx)}"></div></div>
+        <div class="now${PM.edge(at(p.s0.tick))}" style="left:${at(p.s0.tick)}%" data-l="${num(nowPx)}"></div></div>
       ${!p.inRange && p.L > 0n ? `<p class="note warn-note">Price is outside your range, so this position earns nothing right now. Remove it and add again around today's price to earn again.</p>` : ""}
       <dl class="kv">
         <div><dt>Value</dt><dd>${usd(p.value)}</dd></div>
@@ -163,12 +163,16 @@
   }
 
   async function readVaults(me) {
-    const facs = [window.PACTOLUS.factory, ...(window.PACTOLUS.legacyFactories || [])].filter(Boolean);
-    if (!facs.length) return [];
-    const lists = await E.batchCall(facs.map((to) => ({ to, data: VSEL.allVaults })));
-    if (!lists[0]) throw new Error("The Elysium network is busy right now. Try again in a moment.");
-    const legacy = new Set(lists.slice(1).flatMap((l) => (l ? E.dec.addrArray(l) : [])).map((a) => a.toLowerCase()));
-    const vaults = [...E.dec.addrArray(lists[0]), ...legacy];
+    // same set as the app: the current factory, the still-active earlier ones and the single-sided one; then retired ones
+    const C = window.PACTOLUS;
+    const active = [C.factory, ...(C.moreFactories || []), C.factoryV5].filter(Boolean), old = (C.legacyFactories || []).filter(Boolean);
+    if (!active.length) return [];
+    const lists = await E.batchCall([...active, ...old].map((to) => ({ to, data: VSEL.allVaults })));
+    if (!lists[0] || lists[0] === "0x" || lists.slice(0, active.length).some((l) => !l)) throw new Error("The Elysium network is busy right now. Try again in a moment.");
+    const arr = (l) => (l && l !== "0x" ? E.dec.addrArray(l) : []);
+    const legacy = new Set(lists.slice(active.length).flatMap(arr).map((a) => a.toLowerCase()));
+    const single = new Set(C.factoryV5 ? arr(lists[active.indexOf(C.factoryV5)]).map((a) => a.toLowerCase()) : []);
+    const vaults = [...new Set([...lists.slice(0, active.length).flatMap(arr), ...legacy])];
     const f = ["c0", "c1", "fee", "lower", "upper", "sqrtPrice", "totals", "supply", "paused", "pending", "perf"];
     const r = await calls(vaults.flatMap((v) => [...f.map((k) => [v, VSEL[k]]), [v, VSEL.bal + me.slice(2).padStart(64, "0")]]));
     const n = f.length + 1, out = [];
@@ -179,7 +183,7 @@
       out.push({ addr: v, mine, supply, c0: E.dec.addr(x.c0), c1: E.dec.addr(x.c1), fee: Number(E.dec.uint(x.fee)),
         lower: Number(E.dec.int(x.lower)), upper: Number(E.dec.int(x.upper)), tick: Number(E.dec.int(x.sqrtPrice, 1)),
         a0: supply ? E.dec.uint(x.totals, 0) * mine / supply : 0n, a1: supply ? E.dec.uint(x.totals, 1) * mine / supply : 0n,
-        retired: legacy.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
+        retired: legacy.has(v.toLowerCase()), single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
         perf: x.perf ? Number(E.dec.uint(x.perf)) : 1000 });
     });
     await ensureTokens(out.flatMap((v) => [v.c0, v.c1]));
@@ -202,15 +206,17 @@
     const span = v.upper - v.lower, left = v.lower - span / 2, at = (t) => Math.max(0, Math.min(100, (t - left) / (span * 2) * 100));
     return `<div class="range" title="Vault range ${num(pr(v.lower))} – ${num(pr(v.upper))} ${esc(t1.sym)} per ${esc(t0.sym)}">
         <div class="band" style="left:${at(v.lower)}%;width:${at(v.upper) - at(v.lower)}%"></div>
-        <div class="now" style="left:${at(v.tick)}%" data-l="${num(pr(v.tick))}"></div></div>
+        <div class="now${PM.edge(at(v.tick))}" style="left:${at(v.tick)}%" data-l="${num(pr(v.tick))}"></div></div>
       <p class="note muted range-cap">Range ${num(pr(v.lower))} – ${num(pr(v.upper))} ${esc(t1.sym)} per ${esc(t0.sym)} · now ${num(pr(v.tick))}</p>`;
   }
 
   function vaultCard(v) {
     const { t0, t1 } = v, share = Number(v.mine) / Number(v.supply || 1n);
     return `<article class="vault pos">
-      <div class="pair"><h3>${esc(t0.sym)}/${esc(t1.sym)}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : "Re-centring"}</span></div>
-      <p class="sub">${v.retired ? "v1 vault, replaced by the safer v3 vault. Withdraw on the Vaults page and deposit into v3." : `Pactolus vault · Uniswap v4 ${feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
+      <div class="pair"><h3>${esc(t0.sym)}/${esc(t1.sym)}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
+      <p class="sub">${v.retired ? "Older vault version, withdraw only. Take your funds out in the app and deposit into a current vault."
+        : v.single ? `Pactolus single-sided vault · Uniswap v4 ${feeLabel(v.fee)}`
+        : `Pactolus vault · Uniswap v4 ${feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
       ${vaultRange(v)}
       <dl class="kv">
         <div><dt>Value</dt><dd>${usd(v.value)}</dd></div>
@@ -220,7 +226,7 @@
       </dl>
       ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${amt(human(v.fees.f0, t0.dec))} ${esc(t0.sym)} + ${amt(human(v.fees.f1, t1.dec))} ${esc(t1.sym)}.
         They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : ""}
-      <div class="acts"><a class="btn" href="/app">Deposit more</a><a class="btn gold" href="/app">Withdraw</a></div>
+      <div class="acts">${v.retired ? "" : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
     </article>`;
   }
 

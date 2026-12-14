@@ -23,7 +23,9 @@
   const amt = (x) => !x ? "0" : x >= 1000 ? x.toLocaleString("en-US", { maximumFractionDigits: 2 }) : x >= 1 ? x.toLocaleString("en-US", { maximumFractionDigits: 4 }) : plain(x);
   const signed = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "%";
   const feeLabel = (f) => (f & 0x800000) ? "dynamic fee" : (f / 10000).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%";
-  const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "just now" : m + " min ago"; };
+  const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "just now" : m < 120 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
+  /** class for a range bar's price marker near an edge, so its label stays inside the bar */
+  const edge = (x) => (x < 12 ? " edge-l" : x > 88 ? " edge-r" : "");
 
   // ---------------------------------------------------------------- one pool
   function prep(p, hypeUsd) {
@@ -108,5 +110,5 @@
   }
   const poolUrl = (id) => "/pool?id=" + id.slice(0, 18);
 
-  window.PM = { LN, THIN, sqrtAt, esc, usd, pct, num, amt, plain, signed, feeLabel, ago, prep, between, feesInRange, plan, loadDepth, poolUrl };
+  window.PM = { LN, THIN, sqrtAt, esc, usd, pct, num, amt, plain, signed, feeLabel, ago, edge, prep, between, feesInRange, plan, loadDepth, poolUrl };
 })();

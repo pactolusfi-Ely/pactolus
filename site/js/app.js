@@ -40,8 +40,7 @@
     set('[data-k="vol"]', usd(uni.vol24h));
     set('[data-k="fees"]', usd(all.fees));
     set('[data-k="hype"]', POOLS.hypeUsd ? "$" + POOLS.hypeUsd.toFixed(2) : "—");
-    const mins = Math.round((Date.now() / 1000 - POOLS.updated) / 60);
-    set("#updated", `${POOLS.pools.length} pools · updated ${mins < 1 ? "just now" : mins + " min ago"}`);
+    set("#updated", `${POOLS.pools.length} pools · updated ${window.PM.ago(POOLS.updated)}`);
     try { DEPTH = await window.PM.loadDepth(); } catch { DEPTH = null; }
     renderPools();
     renderTopPools();
@@ -199,7 +198,7 @@
       if (vaultTries++ < 6) { setTimeout(loadVaults, 1500 * vaultTries); if (!VAULTS.length) return; }
       else if (!VAULTS.length) {
         const msg = `<p class="muted">The Elysium RPC is busy, so the vaults can't be read right now. <a href="">Reload</a> in a moment.</p>`;
-        if ($("#vaultList")) $("#vaultList").innerHTML = msg;
+        if ($("#vaultList") && !($("#appSide") && viewNow() === "guide")) $("#vaultList").innerHTML = msg;
         if ($("#vaultMini")) $("#vaultMini").innerHTML = msg;
         return;
       }
@@ -254,7 +253,7 @@
       return `<div class="range" title="Range ${num(lo)} – ${num(hi)} ${esc(other.sym)} per ${esc(held.sym)}">
         <div class="band${hasBuy ? " over" : ""}" style="left:${a}%;width:${w}%"></div>
         ${hasBuy ? `<div class="band limit" style="left:${ba}%;width:${bw}%" title="Proceeds at work just below the price: buys back on dips"></div>` : ""}
-        <div class="now" style="left:${at(v.tick)}%" data-l="${num(now)}"></div></div>`;
+        <div class="now${window.PM.edge(at(v.tick))}" style="left:${at(v.tick)}%" data-l="${num(now)}"></div></div>`;
     }
     const hasLimit = v.v4 && v.limitL > 0n && v.limitUpper > v.limitLower;
     const lo = hasLimit ? Math.min(v.lower, v.limitLower) : v.lower, hi = hasLimit ? Math.max(v.upper, v.limitUpper) : v.upper;
@@ -266,7 +265,7 @@
     return `<div class="range" title="Range ${num(tickPrice(v.lower, t0.dec, t1.dec))} – ${num(tickPrice(v.upper, t0.dec, t1.dec))} ${esc(t1.sym)} per ${esc(t0.sym)}">
       <div class="band${hasLimit ? " over" : ""}" style="left:${at(v.lower)}%;width:${at(v.upper) - at(v.lower)}%"></div>
       ${hasLimit ? `<div class="band limit" style="left:${at(v.limitLower)}%;width:${at(v.limitUpper) - at(v.limitLower)}%" title="Reserve range ${num(tickPrice(v.limitLower, t0.dec, t1.dec))} – ${num(tickPrice(v.limitUpper, t0.dec, t1.dec))}: the leftover token waits here, next to the price, and earns fees when trades cross it"></div>` : ""}
-      <div class="now" style="left:${at(v.tick)}%" data-l="${num(px)}"></div></div>`;
+      <div class="now${window.PM.edge(at(v.tick))}" style="left:${at(v.tick)}%" data-l="${num(px)}"></div></div>`;
   }
 
   /** since launch: one share now vs just holding the launch token mix (both at today's prices) */
@@ -314,7 +313,7 @@
     const state = pending ? ["soon", "Awaiting approval"] : v.closed ? ["in", "Locked in"] : v.paused ? ["out", "Paused"]
       : inRange ? ["in", "Trading"] : reached ? ["in", "Fully converted"] : ["soon", "Waiting for price"];
     return `<article class="vault${v.supply === 0n ? " is-new" : ""}">
-      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)}${v.hooks !== NATIVE ? " · reviewed hook" : ""}</span></div>
+      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)}${v.hooks !== NATIVE ? " · reviewed hook" : ""}${detailLink(v)}</span></div>
       <span class="badges"><span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>${MODE_BADGE[v.mode] ? `<span class="badge anymix">${MODE_BADGE[v.mode]}</span>` : ""}<span class="badge ${state[0]}"><i class="dot"></i>${state[1]}</span></span>
       <p class="depwith"><span>Deposit with</span><b>${esc(held.sym)}</b> only. No swap.</p>
       <div class="vstats">
@@ -386,6 +385,9 @@
   }
 
   const aprTxt = (a) => (a == null ? "—" : a > 10 ? ">999%" : pct(a));
+  /** in the app's lists each card links to the vault's own view (#v/<address>); not on that view itself or in the embed */
+  let LINK_DETAILS = false;
+  const detailLink = (v) => (LINK_DETAILS ? ` · <a href="#v/${v.addr}">details</a>` : "");
   /** what a depositor can bring, in plain words: the first thing that tells two vaults on the same pair apart */
   function depositWith(v, t0, t1) {
     if (v.retired) return "";
@@ -409,7 +411,7 @@
     const status = v.retired ? ["soon", "Retired"] : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"]
       : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
-      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%</span></div>
+      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
       <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
         : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
@@ -441,9 +443,10 @@
     if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
     el.innerHTML = VAULTS.filter((v) => !v.retired).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
-      const inRange = v.tick >= v.lower && v.tick < v.upper;
-      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
-        <span>${usd(vaultValue(v))} deposited</span><span class="apr-hi">${pct(estApr(v))}</span><span class="go-arrow">${v.paused ? "paused" : inRange ? "→" : "re-centring"}</span></a>`;
+      const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
+      // same words as the cards in the app; the type tells two vaults on one pair apart
+      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}</span>
+        <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span><span class="apr-hi">${v.launch ? "" : aprTxt(estApr(v))}</span><span class="go-arrow">${v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
     }).join("");
   }
 
@@ -474,7 +477,7 @@
   };
   const viewNow = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("v/") || VIEWS[h] ? h : "pactolus"; };
 
-  function renderApp(shown) {
+  function renderApp(shown, loading) {
     const view = viewNow(), app = $(".app"), el = $("#vaultList");
     app.dataset.view = view.startsWith("v/") ? "vault" : view;
     const by = (g) => shown.filter(([v]) => groupOf(v) === g);
@@ -485,7 +488,7 @@
       const k = a.dataset.cat, n = lists[k];
       a.classList.toggle("on", k === view || k === backTo);
       const em = a.querySelector("em");
-      if (em) em.textContent = k === "mine" && !W.address ? "" : n ? n.length : "";
+      if (em) em.textContent = loading || (k === "mine" && !W.address) ? "" : n ? n.length : "";
       if (k === "old") a.hidden = !n.length;
     });
 
@@ -498,6 +501,7 @@
     };
     const grid = (list, empty) => (list.length ? `<div class="vault-grid">${list.map(cardOf).join("")}</div>` : `<div class="app-empty">${empty}</div>`);
     let html;
+    LINK_DETAILS = !view.startsWith("v/");
     if (view.startsWith("v/")) html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
     else if (view === "pactolus") html = head(view) + grid(lists.pactolus, "No Pactolus vaults yet.");
     else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet. Open the first one with the button above.");
@@ -549,7 +553,11 @@
           <div><dt>Est. APR ±5%</dt><dd>${pct(p.apr)}</dd></div></dl></a>`).join("")}</article>`;
       return;
     }
-    if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
+    if (!VAULTS.length) {
+      // the guide needs no chain data: show it right away, also while the vaults load or the RPC is busy
+      if ($("#appSide")) { if (viewNow() === "guide") return renderApp([], true); $(".app").dataset.view = "loading"; }
+      el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return;
+    }
     const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)));
     if ($("#appSide")) { renderApp(shown); return; }
     el.innerHTML = GROUPS.map(([g, title, blurb]) => {
@@ -811,8 +819,10 @@
     pc.addEventListener("input", calc);
     $("#all").addEventListener("click", () => { pc.value = "100"; calc(); });
     calc();
+    let done = false;
     $("#go").addEventListener("click", async () => {
       const go = $("#go");
+      if (done) return window.UI.close();
       try {
         const { shares, o0, o1 } = calc();
         if (shares === 0n) throw new Error("Nothing to withdraw.");
@@ -820,6 +830,7 @@
         st.textContent = "Confirm the withdrawal in your wallet…";
         await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(W.address) });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
+        done = true; go.textContent = "Done"; pc.disabled = true;
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
       } catch (e) {
         st.textContent = friendly(e);
@@ -1010,7 +1021,7 @@
   const embedShows = (v) => !E || (!v.retired && (!E.token || v.c0 === E.token || v.c1 === E.token));
   document.addEventListener("pactolus:account", () => ($("#vaultList") || $("#vaultMini")) && loadVaults());
 
-  window.addEventListener("hashchange", () => { if ($("#appSide") && VAULTS.length) { renderVaults(); window.scrollTo({ top: 0 }); } });
+  window.addEventListener("hashchange", () => { if ($("#appSide")) { renderVaults(); window.scrollTo({ top: 0 }); } });
   const wantsVaults = $("#vaultList") || $("#vaultMini");
   loadPools().then(() => wantsVaults && loadVaults());
   if (wantsVaults) setInterval(loadVaults, 30_000);
