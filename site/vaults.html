@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261214v24">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261214v25">
 </head>
 <body>
   <header class="top">
@@ -33,46 +33,34 @@
     </div>
   </header>
 
-  <section id="vaults" class="section pool-head">
-    <header class="sec-head no-plate">
-      <div>
-        <p class="eyebrow">The treasury</p>
-        <h1>Vaults</h1>
-        <p>Deposit once and the vault keeps your liquidity earning. It holds a Uniswap v4 range around the price, moves it when the price drifts, and folds the fees back in. You hold shares.</p>
-        <ul class="vfacts">
-          <li><b>Pick a vault</b><span>Two-sided vaults earn from both tokens; single-sided ones hold one token.</span></li>
-          <li><b>Deposit</b><span>Each card says what you can bring. "Any mix" vaults take one token with no swap.</span></li>
-          <li><b>Nothing to claim</b><span>Fees go back in, so each share grows. Withdraw any time, even when paused.</span></li>
-        </ul>
-      </div>
-    </header>
-    <div id="vaultList" class="vgroups"><p class="muted">Reading the treasury…</p></div>
-    <div id="createBox"></div>
-  </section>
-
-  <div class="meander" aria-hidden="true"></div>
-
-  <section class="section how">
-    <figure class="plate"><img src="assets/plates/themis.jpg" alt="Themis weighs gold against a ship above a golden river"></figure>
-    <div>
-      <h2>How a vault works</h2>
-      <ol class="steps">
-        <li><b>Deposit</b> and receive vault shares. "Any mix" vaults take one token or both, with no swap. Other vaults take both tokens in their current ratio, or one token while the site swaps half for you. HYPE goes in natively.</li>
-        <li><b>Earn</b> swap fees from Uniswap v4 traders while price sits inside the vault's range. Fees are collected and added back into the vault automatically, so there is <b>nothing to claim</b>: each of your shares simply becomes worth more, and you receive the fees when you withdraw.</li>
-        <li><b>Re-centre.</b> When price nears an edge, the vault withdraws, swaps just enough to restore the ratio, and re-deposits around its anchor price, which follows the market by at most 5% a day. Anything that doesn't fit goes into a reserve range right next to the price, so it keeps earning instead of sitting idle. That keeps it earning, but it also locks in any loss from the move (impermanent loss).</li>
-        <li><b>Withdraw</b> any time, even if the vault is paused: you get your share of both tokens plus fees.</li>
-      </ol>
-      <h3>Before you deposit</h3>
-      <ul class="risks">
-        <li><b>Unaudited and capped.</b> The contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap.</li>
-        <li><b>Price moves can cost more than fees earn,</b> especially in a strong trend.</li>
-        <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="/docs#reference">How it is bounded</a></li>
-        <li><b>No deposit or withdrawal fees.</b> <a href="/docs#fees">How fees work</a></li>
-        <li><b>Community vaults</b> are opened by other users. Pactolus runs them with the same keeper and safety limits but has not reviewed their pools or tokens. They open for deposits once we set a cap.</li>
-      </ul>
-      <p>Prefer to choose your own range? <a href="/pools">Add liquidity directly</a> through Uniswap. · <a href="/docs">Full documentation →</a></p>
-    </div>
-  </section>
+  <div class="app" data-view="all">
+    <aside class="app-side" id="appSide" aria-label="Vault menu"><p class="side-load">Loading…</p></aside>
+    <main class="app-main">
+      <div id="vaultList" class="vgroups"><p class="muted">Reading the treasury…</p></div>
+      <div id="createBox"></div>
+      <section id="viewGuide" class="how app-guide">
+        <figure class="plate"><img src="assets/plates/themis.jpg" alt="Themis weighs gold against a ship above a golden river"></figure>
+        <div>
+          <h2>How a vault works</h2>
+          <ol class="steps">
+            <li><b>Deposit</b> and receive vault shares. "Any mix" vaults take one token or both, with no swap. Other vaults take both tokens in their current ratio, or one token while the site swaps half for you. HYPE goes in natively.</li>
+            <li><b>Earn</b> swap fees from Uniswap v4 traders while price sits inside the vault's range. Fees are collected and added back into the vault automatically, so there is <b>nothing to claim</b>: each of your shares simply becomes worth more, and you receive the fees when you withdraw.</li>
+            <li><b>Re-centre.</b> When price nears an edge, the vault withdraws, swaps just enough to restore the ratio, and re-deposits around its anchor price, which follows the market by at most 5% a day. Anything that doesn't fit goes into a reserve range right next to the price, so it keeps earning instead of sitting idle. That keeps it earning, but it also locks in any loss from the move (impermanent loss).</li>
+            <li><b>Withdraw</b> any time, even if the vault is paused: you get your share of both tokens plus fees.</li>
+          </ol>
+          <h3>Before you deposit</h3>
+          <ul class="risks">
+            <li><b>Unaudited and capped.</b> The contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap.</li>
+            <li><b>Price moves can cost more than fees earn,</b> especially in a strong trend.</li>
+            <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="/docs#reference">How it is bounded</a></li>
+            <li><b>No deposit or withdrawal fees.</b> <a href="/docs#fees">How fees work</a></li>
+            <li><b>Community vaults</b> are opened by other users. Pactolus runs them with the same keeper and safety limits but has not reviewed their pools or tokens. They open for deposits once we set a cap.</li>
+          </ul>
+          <p>Prefer to choose your own range? <a href="/pools">Add liquidity directly</a> through Uniswap. · <a href="/docs">Full documentation →</a></p>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <footer class="foot">
     <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="/pools">Pools</a> · <a href="/positions">Positions</a> · <a href="/docs">Docs</a> · <a href="/docs#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
@@ -85,12 +73,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261214v24"></script>
-  <script src="js/config.js?v=20261214v24"></script>
-  <script src="js/eth.js?v=20261214v24"></script>
-  <script src="js/lp.js?v=20261214v24"></script>
-  <script src="js/poolmath.js?v=20261214v24"></script>
-  <script src="js/wallet.js?v=20261214v24"></script>
-  <script src="js/app.js?v=20261214v24"></script>
+  <script src="js/nav.js?v=20261214v25"></script>
+  <script src="js/config.js?v=20261214v25"></script>
+  <script src="js/eth.js?v=20261214v25"></script>
+  <script src="js/lp.js?v=20261214v25"></script>
+  <script src="js/poolmath.js?v=20261214v25"></script>
+  <script src="js/wallet.js?v=20261214v25"></script>
+  <script src="js/app.js?v=20261214v25"></script>
 </body>
 </html>

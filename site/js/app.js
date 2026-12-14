@@ -442,9 +442,113 @@
     el.innerHTML = VAULTS.filter((v) => !v.retired).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper;
-      return `<a class="mini-row" href="/vaults"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
+      return `<a class="mini-row" href="/vaults#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
         <span>${usd(vaultValue(v))} deposited</span><span class="apr-hi">${pct(estApr(v))}</span><span class="go-arrow">${v.paused ? "paused" : inRange ? "→" : "re-centring"}</span></a>`;
     }).join("");
+  }
+
+  // what kind of vault it is decides where it sits, so similar vaults are never confused
+  const GROUPS = [
+    ["official", "Pactolus vaults", "Run and reviewed by Pactolus. Two tokens, one auto-managed range; fees are folded back in."],
+    ["community", "Community vaults", "Opened by other users. Same keeper and safety limits as ours, but the pool and tokens are not reviewed by us."],
+    ["launch", "Single-sided vaults", "One token only: a sell wall above the price or a buy wall below it. Nothing is swapped on deposit."],
+    ["old", "Older versions", "Withdraw only. Take your funds out here and deposit into a current vault."],
+  ];
+  const groupOf = (v) => (v.retired ? "old" : v.launch ? "launch" : v.v4 && !v.official ? "community" : "official");
+  const cardOf = ([v, i]) => (v.launch ? launchCard(v, i) : pairCard(v, i));
+  const groupBlock = (title, blurb, list) => `<div class="vgroup"><div class="vgroup-head"><h2>${title} <small>${list.length}</small></h2><p>${blurb}</p></div>
+    <div class="vault-grid">${list.map(cardOf).join("")}</div></div>`;
+
+  // ------------------------------------------------------------------ /vaults as an app: menu left, view right
+  const VIEWS = {
+    all: ["Overview", "Vaults", "Deposit once and the vault keeps your liquidity earning. Pick what fits what you hold."],
+    pactolus: ["Two-sided", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in."],
+    community: ["Two-sided", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit."],
+    single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit."],
+    old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault."],
+    mine: ["Yours", "My vaults", "Every vault you hold shares in."],
+    launch: ["Create", "Add single-sided liquidity", "Put one token on one side of the price: your token above it (sold only into buyers), or HYPE/USDC below it (buys the dips). You choose the range and how it behaves, and you can fund it straight away."],
+    open: ["Create", "Open a vault for any pair", "Pick a Uniswap v4 pool without a hook and a range width. The vault runs with our keeper and safety limits; you get a share of its performance fee as the creator. Others can deposit once we've reviewed it."],
+    guide: ["Learn", "How it works", ""],
+  };
+  const viewNow = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("v/") || VIEWS[h] ? h : "all"; };
+  const short$ = (x) => (x == null ? "—" : x >= 1e6 ? "$" + (x / 1e6).toFixed(1) + "M" : x >= 1e4 ? "$" + (x / 1e3).toFixed(0) + "k" : x >= 1e3 ? "$" + (x / 1e3).toFixed(1) + "k" : "$" + x.toFixed(0));
+
+  function renderApp(shown) {
+    const view = viewNow(), app = $(".app"), el = $("#vaultList");
+    app.dataset.view = view.startsWith("v/") ? "vault" : view;
+    const by = (g) => shown.filter(([v]) => groupOf(v) === g);
+    const mine = shown.filter(([v]) => v.mine > 0n);
+    const pairOf = (v) => `${esc(tokenCache[v.c0].sym)}/${esc(tokenCache[v.c1].sym)}`;
+    const tagOf = (v) => (v.launch ? (MODE_BADGE[v.mode] || "fixed range").toLowerCase() : v.anyRatio ? "any mix" : feeLabel(v.fee));
+    const dotOf = (v) => { const inR = v.tick >= v.lower && v.tick < v.upper;
+      return v.retired || (v.cap === 0n && v.v4) ? "soon" : v.paused ? "out" : v.launch ? "in" : inR ? "in" : "out"; };
+    const item = ([v]) => `<a href="#v/${v.addr}" class="side-v${view.toLowerCase() === "v/" + v.addr.toLowerCase() ? " on" : ""}"><i class="sdot ${dotOf(v)}"></i>
+      <span>${pairOf(v)}<small>${tagOf(v)}</small></span><b>${v.supply === 0n ? "new" : short$(vaultValue(v))}</b></a>`;
+    const cat = (key, title, list, subs = true) => `<a href="#${key}" class="side-cat${view === key ? " on" : ""}">${title}${list ? `<em>${list.length}</em>` : ""}</a>${subs && list ? list.map(item).join("") : ""}`;
+    $("#appSide").innerHTML = `<p class="side-h">Explore</p>
+      ${cat("all", "Overview", null)}
+      ${cat("pactolus", "Pactolus vaults", by("official"))}
+      ${cat("community", "Community vaults", by("community"))}
+      ${cat("single", "Single-sided", by("launch"))}
+      ${by("old").length ? cat("old", "Older versions", by("old")) : ""}
+      <p class="side-h">Yours</p>
+      ${cat("mine", "My vaults", W.address ? mine : null, false)}
+      <p class="side-h">Create</p>
+      ${cat("launch", "+ Add single-sided", null)}
+      ${cat("open", "+ Open a vault", null)}
+      <p class="side-h">Learn</p>
+      ${cat("guide", "How it works", null)}
+      <a href="/docs" class="side-cat">Docs <em>↗</em></a>`;
+
+    const head = (k) => { const [eb, t, p] = VIEWS[k]; return `<div class="app-head"><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p>${p}</p>` : ""}</div>`; };
+    const grid = (list, empty) => (list.length ? `<div class="vault-grid">${list.map(cardOf).join("")}</div>` : `<div class="app-empty">${empty}</div>`);
+    let html;
+    if (view.startsWith("v/")) {
+      const hit = shown.find(([v]) => v.addr.toLowerCase() === view.slice(2).toLowerCase());
+      html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#all">Back to the overview</a></div>` : vaultDetail(hit, groupOf(hit[0]));
+    } else if (view === "all") {
+      const live = shown.filter(([v]) => !v.retired), tvl = live.reduce((a, [v]) => a + (vaultValue(v) || 0), 0);
+      const myUsd = mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * (v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0), 0);
+      html = head("all") + `<div class="app-tiles">
+          <div><dt>In vaults</dt><dd>${usd(tvl)}</dd></div><div><dt>Live vaults</dt><dd>${live.length}</dd></div>
+          <div><dt>Yours</dt><dd>${W.address ? usd(myUsd) : "—"}</dd></div></div>
+        <h2 class="app-sub">What do you want to do?</h2>
+        <div class="paths">
+          <a href="#pactolus" class="path"><b>Earn on HYPE, USDC or KNTQ</b><span>Deposit into a Pactolus vault. With "Any mix" you can bring just one token.</span><i>Pactolus vaults →</i></a>
+          <a href="#single" class="path"><b>Hold one token only</b><span>Sell your token into buyers above the price, or buy dips below it. No swap.</span><i>Single-sided →</i></a>
+          <a href="#launch" class="path"><b>Launching a token?</b><span>Put your token in a single-sided vault: liquidity without bringing HYPE.</span><i>Add single-sided →</i></a>
+          <a href="#open" class="path"><b>Your own pair</b><span>Open a vault for any hookless pool and earn part of its fee.</span><i>Open a vault →</i></a>
+        </div>` + GROUPS.filter(([g]) => g !== "old").map(([g, t, b]) => (by(g).length ? groupBlock(t, b, by(g)) : "")).join("");
+    } else if (view === "pactolus") html = head(view) + grid(by("official"), "No Pactolus vaults yet.");
+    else if (view === "community") html = head(view) + grid(by("community"), `No community vaults yet. <a href="#open">Open the first one</a>.`);
+    else if (view === "single") html = head(view) + grid(by("launch"), `No single-sided vaults yet. <a href="#launch">Add the first one</a>: one token, no swap.`);
+    else if (view === "old") html = head(view) + grid(by("old"), "Nothing to withdraw from older versions.");
+    else if (view === "mine") html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults.</div>` : grid(mine, `You don't hold shares in any vault yet. <a href="#all">Find one</a>.`));
+    else html = head(view);
+    el.innerHTML = html;
+    bindCards(el);
+    el.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => $("#" + b.dataset.goto)?.click()));
+  }
+
+  /** one vault on its own: the card plus everything worth checking before depositing */
+  function vaultDetail([v, i], g) {
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], pool = poolFor(v);
+    const back = { official: "pactolus", community: "community", launch: "single", old: "old" }[g];
+    const row = (k, val) => `<tr><th>${k}</th><td>${val}</td></tr>`;
+    const link = (a) => `<a href="${C.explorer}/address/${a}" target="_blank" rel="noopener"><code>${window.UI.short(a)}</code></a>`;
+    return `<p class="crumb"><a href="#${back}">← ${VIEWS[back][1]}</a></p>
+      <div class="vdetail">${cardOf([v, i])}
+        <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
+          ${row("Type", v.launch ? `Single-sided (${esc((MODE_BADGE[v.mode] || "fixed range").toLowerCase())})` : v.anyRatio ? "Two-sided · any mix" : "Two-sided")}
+          ${row("Pool", `${esc(t0.sym)} / ${esc(t1.sym)} · Uniswap v4 · ${feeLabel(v.fee)}${pool ? ` · <a href="${window.PM.poolUrl(pool.id)}">pool page</a>` : ""}`)}
+          ${row("Vault contract", link(v.addr))}
+          ${row("Reviewed", v.official ? "Yes, run by Pactolus" : "No, opened by " + link(v.launch ? v.launcher : v.creator))}
+          ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal`)}
+          ${row("Withdraw", "Any time, even when paused")}
+        </table>
+        <p class="muted small">Unaudited and capped. <a href="#guide">How it works and the risks</a></p></div>
+      </div>`;
   }
 
   function renderVaults() {
@@ -462,21 +566,17 @@
       return;
     }
     if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
-    // grouped: what kind of vault it is decides where it sits, so similar vaults are never confused
-    const GROUPS = [
-      ["official", "Pactolus vaults", "Run and reviewed by Pactolus. Two tokens, one auto-managed range; fees are folded back in."],
-      ["community", "Community vaults", "Opened by other users. Same keeper and safety limits as ours, but the pool and tokens are not reviewed by us."],
-      ["launch", "Single-sided vaults", "One token only: a sell wall above the price or a buy wall below it. Nothing is swapped on deposit."],
-      ["old", "Older versions", "Withdraw only. Take your funds out here and deposit into a current vault."],
-    ];
-    const groupOf = (v) => (v.retired ? "old" : v.launch ? "launch" : v.v4 && !v.official ? "community" : "official");
     const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)));
+    if ($("#appSide")) { renderApp(shown); return; }
     el.innerHTML = GROUPS.map(([g, title, blurb]) => {
       const list = shown.filter(([v]) => groupOf(v) === g);
       if (!list.length) return "";
-      return `<div class="vgroup"><div class="vgroup-head"><h2>${title} <small>${list.length}</small></h2><p>${blurb}</p></div>
-        <div class="vault-grid">${list.map(([v, i]) => (v.launch ? launchCard(v, i) : pairCard(v, i))).join("")}</div></div>`;
+      return groupBlock(title, blurb, list);
     }).join("") || `<p class="muted">No vaults to show here yet.</p>`;
+    bindCards(el);
+  }
+
+  function bindCards(el) {
     el.querySelectorAll("[data-dep]").forEach((b) => b.addEventListener("click", () => openDeposit(VAULTS[b.dataset.dep])));
     // earnings calculator on each card
     const calc = (inp) => {
@@ -755,9 +855,9 @@
     if (!box || !(C.factoryVersion >= 4) || !POOLS) { if (box) box.innerHTML = ""; return; }
     if (box.dataset.ready) return;
     box.dataset.ready = "1";
-    box.innerHTML = (C.factoryV5 ? `<article class="create-card"><div><h3>Add single-sided liquidity</h3>
+    box.innerHTML = (C.factoryV5 ? `<article class="create-card" id="cLaunch"><div><h3>Add single-sided liquidity</h3>
       <p class="sub">Provide just one token, with no swap and no sell pressure on deposit. Launching a token? Put it above the price and it is sold only into buyers. Holding HYPE or USDC? Put it below and it buys the dips. You can fund it right away.</p></div>
-      <button class="btn gold" type="button" id="openLaunch">Add single-sided</button></article>` : "") + `<article class="create-card"><div><h3>Open a vault for any pair</h3>
+      <button class="btn gold" type="button" id="openLaunch">Add single-sided</button></article>` : "") + `<article class="create-card" id="cPair"><div><h3>Open a vault for any pair</h3>
       <p class="sub">Pick a Uniswap v4 pool without a hook and a range width. The vault gets the same keeper and safety limits as ours; you receive a share of its performance fee as the creator. It shows as a community vault until we review it.</p></div>
       <button class="btn gold" type="button" id="openCreate">Open a vault</button></article>`;
     $("#openCreate").addEventListener("click", openCreate);
@@ -926,6 +1026,7 @@
   const embedShows = (v) => !E || (!v.retired && (!E.token || v.c0 === E.token || v.c1 === E.token));
   document.addEventListener("pactolus:account", () => ($("#vaultList") || $("#vaultMini")) && loadVaults());
 
+  window.addEventListener("hashchange", () => { if ($("#appSide") && VAULTS.length) { renderVaults(); window.scrollTo({ top: 0 }); } });
   const wantsVaults = $("#vaultList") || $("#vaultMini");
   loadPools().then(() => wantsVaults && loadVaults());
   if (wantsVaults) setInterval(loadVaults, 30_000);
