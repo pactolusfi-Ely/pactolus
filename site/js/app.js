@@ -485,7 +485,8 @@
   // phones get compact rows (tap → the vault's page) instead of full cards, like most dApps
   const PHONE = matchMedia("(max-width: 760px)");
   PHONE.addEventListener("change", () => { if ($("#appSide") && VAULTS.length) renderVaults(); });
-  function rowCard([v, i]) {
+  const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX"];
+  function rowCard([v, i], n = 0) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], tvl = vaultValue(v), empty = v.supply === 0n;
     const pending = !v.retired && v.cap === 0n && !(v.launch && W.address && v.launcher && W.address === v.launcher.toLowerCase());
     const inRange = v.tick >= v.lower && v.tick < v.upper;
@@ -495,14 +496,14 @@
     const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
     const ini = (t) => esc(String(t.sym).slice(0, 1));
     return `<article class="vrow">
+      <div class="vrow-top"><span>Nº ${ROMAN[n] || n + 1}</span><span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span></div>
       <a class="vrow-main" href="#v/${v.addr}" aria-label="${esc(t0.sym)} / ${esc(t1.sym)} vault">
         <span class="pairdots" aria-hidden="true"><i>${ini(t0)}</i><i>${ini(t1)}</i></span>
         <span class="vrow-name"><b>${esc(t0.sym)} / ${esc(t1.sym)}</b><small>${feeLabel(v.fee)} · ${kind}</small></span>
         <span class="vrow-apr">${v.launch ? `<b>${empty ? "New" : usd(tvl)}</b><small>deposits</small>` : `<b>${aprTxt(estApr(v))}</b><small>est. APR</small>`}</span>
       </a>
       <div class="vrow-foot">
-        <span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span>
-        ${v.launch ? "" : `<span>${empty ? "New vault" : usd(tvl) + " in"}</span>`}
+        <span class="vrow-tvl"><small>TVL</small>${empty ? "—" : usd(tvl)}</span>
         ${v.mine > 0n ? `<span class="vrow-mine">You ${usd(tvl != null ? tvl * share : null)}</span>` : ""}
         ${v.retired ? `<button class="btn" data-wd="${i}">Withdraw</button>`
           : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Soon" : "Deposit"}</button>`}
