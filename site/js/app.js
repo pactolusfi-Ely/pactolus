@@ -408,7 +408,7 @@
     const empty = v.supply === 0n;
     const widthPct = ((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0);
     const px = (t) => num(tickPrice(t, t0.dec, t1.dec));
-    const status = v.retired ? ["soon", "Retired"] : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"]
+    const status = v.retired ? ["soon", "Retired"] : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
       : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
@@ -468,13 +468,18 @@
     pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in. \"Any mix\" vaults take just one token, with no swap.",
       ["pair", "+ Open a two-sided vault", "For a pair that isn't here yet"]],
     community: ["Two tokens · opened by users", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit.",
-      ["pair", "+ Open a vault for any pair", "Earn 25% of its performance fee as the creator"]],
+      ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
     old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault.", null],
     mine: ["You", "My vaults", "Every vault you hold shares in.", null],
     guide: ["Help", "How it works", "", null],
   };
+  // the creator's cut comes from the factory, so the header never disagrees with the contract
+  if ($("#appSide") && C.factory) batchCall([{ to: C.factory, data: SEL.creatorShareBps }]).then(([r]) => {
+    const bps = r && r !== "0x" ? Number(dec.uint(r)) : 0;
+    if (bps > 0) { VIEWS.community[3][2] = `Earn ${+(bps / 100).toFixed(2)}% of its performance fee as the creator`; if (VAULTS.length) renderVaults(); }
+  }).catch(() => {});
   const viewNow = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("v/") || VIEWS[h] ? h : "pactolus"; };
 
   function renderApp(shown, loading) {

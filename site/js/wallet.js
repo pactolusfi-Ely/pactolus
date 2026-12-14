@@ -106,6 +106,19 @@
 
   const btn = $("walletBtn");
   btn?.addEventListener("click", () => (E.W.address ? openAccount() : openWallets()));
+  // site pages have "Open app" instead of a wallet button: a connected wallet shows as a menu item (account / disconnect)
+  const nav = document.querySelector(".top nav");
+  document.addEventListener("pactolus:account", () => {
+    if (btn || !nav) return;
+    let a = nav.querySelector(".nav-acct");
+    if (!E.W.address) { a?.remove(); return; }
+    if (!a) {
+      a = document.createElement("a"); a.href = "#"; a.className = "nav-acct"; a.title = "Your wallet: account and disconnect";
+      a.addEventListener("click", (e) => { e.preventDefault(); openAccount(); });
+      nav.append(a);
+    }
+    a.innerHTML = `<i class="acct-dot"></i>${short(E.W.address)}`;
+  });
   document.addEventListener("pactolus:account", () => {
     if (!btn) return;
     btn.textContent = E.W.address ? short(E.W.address) : "Connect wallet";

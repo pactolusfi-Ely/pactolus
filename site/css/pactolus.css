@@ -871,3 +871,6 @@ body.embed { background: var(--paper, #f1e6cc); }
   .mini-row span:nth-of-type(1) { display: inline; font-size: 14px; }
   .token-strip { margin-left: 16px; margin-right: 16px; }
 }
+/* connected wallet on site pages: shown as a menu item, opens account / disconnect */
+.top nav a.nav-acct { font-family: var(--mono); font-size: 12px; letter-spacing: 0; text-transform: none; display: inline-flex; align-items: center; gap: 6px; }
+.acct-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--olive); box-shadow: 0 0 5px rgba(93, 107, 47, .6); }
