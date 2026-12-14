@@ -124,7 +124,7 @@
       if (!bar) { bar = document.createElement("div"); bar.className = "statbar"; document.body.prepend(bar); }
       bar.innerHTML = `<div class="statbar-in">
         <span class="sb-main"><i>Pactolus TVL</i><b>${usd(d.tvl)}</b></span>
-        <a href="/vaults"><i>In vaults</i><b>${usd(d.vaults.tvl)}</b></a>
+        <a href="/app"><i>In vaults</i><b>${usd(d.vaults.tvl)}</b></a>
         <a href="/positions"><i>Direct positions</i><b>${usd(d.direct.tvl)}</b><small>${d.direct.positions}</small></a>
         <a href="/pools" class="sb-wide"><i>Elysium v4 volume 24h</i><b>${usd(d.uniswapV4.vol24h)}</b></a>
         <span class="sb-wide"><i>HYPE</i><b>$${(d.hypeUsd || 0).toFixed(2)}</b></span></div>`;

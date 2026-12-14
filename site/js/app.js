@@ -442,7 +442,7 @@
     el.innerHTML = VAULTS.filter((v) => !v.retired).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper;
-      return `<a class="mini-row" href="/vaults#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
+      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}</span>
         <span>${usd(vaultValue(v))} deposited</span><span class="apr-hi">${pct(estApr(v))}</span><span class="go-arrow">${v.paused ? "paused" : inRange ? "→" : "re-centring"}</span></a>`;
     }).join("");
   }
@@ -459,76 +459,60 @@
   const groupBlock = (title, blurb, list) => `<div class="vgroup"><div class="vgroup-head"><h2>${title} <small>${list.length}</small></h2><p>${blurb}</p></div>
     <div class="vault-grid">${list.map(cardOf).join("")}</div></div>`;
 
-  // ------------------------------------------------------------------ /vaults as an app: menu left, view right
+  // ------------------------------------------------------------------ the app (/app): category bar left, its vaults right
+  // each category: [eyebrow, title, what it is, create action on top of the page]
   const VIEWS = {
-    all: ["Overview", "Vaults", "Deposit once and the vault keeps your liquidity earning. Pick what fits what you hold."],
-    pactolus: ["Two-sided", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in."],
-    community: ["Two-sided", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit."],
-    single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit."],
-    old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault."],
-    mine: ["Yours", "My vaults", "Every vault you hold shares in."],
-    launch: ["Create", "Add single-sided liquidity", "Put one token on one side of the price: your token above it (sold only into buyers), or HYPE/USDC below it (buys the dips). You choose the range and how it behaves, and you can fund it straight away."],
-    open: ["Create", "Open a vault for any pair", "Pick a Uniswap v4 pool without a hook and a range width. The vault runs with our keeper and safety limits; you get a share of its performance fee as the creator. Others can deposit once we've reviewed it."],
-    guide: ["Learn", "How it works", ""],
+    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in. \"Any mix\" vaults take just one token, with no swap.",
+      ["pair", "+ Open a two-sided vault", "For a pair that isn't here yet"]],
+    community: ["Two tokens · opened by users", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit.",
+      ["pair", "+ Open a vault for any pair", "Earn 25% of its performance fee as the creator"]],
+    single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
+      ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
+    old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault.", null],
+    mine: ["You", "My vaults", "Every vault you hold shares in.", null],
+    guide: ["Help", "How it works", "", null],
   };
-  const viewNow = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("v/") || VIEWS[h] ? h : "all"; };
-  const short$ = (x) => (x == null ? "—" : x >= 1e6 ? "$" + (x / 1e6).toFixed(1) + "M" : x >= 1e4 ? "$" + (x / 1e3).toFixed(0) + "k" : x >= 1e3 ? "$" + (x / 1e3).toFixed(1) + "k" : "$" + x.toFixed(0));
+  const viewNow = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("v/") || VIEWS[h] ? h : "pactolus"; };
 
   function renderApp(shown) {
     const view = viewNow(), app = $(".app"), el = $("#vaultList");
     app.dataset.view = view.startsWith("v/") ? "vault" : view;
     const by = (g) => shown.filter(([v]) => groupOf(v) === g);
-    const mine = shown.filter(([v]) => v.mine > 0n);
-    const pairOf = (v) => `${esc(tokenCache[v.c0].sym)}/${esc(tokenCache[v.c1].sym)}`;
-    const tagOf = (v) => (v.launch ? (MODE_BADGE[v.mode] || "fixed range").toLowerCase() : v.anyRatio ? "any mix" : feeLabel(v.fee));
-    const dotOf = (v) => { const inR = v.tick >= v.lower && v.tick < v.upper;
-      return v.retired || (v.cap === 0n && v.v4) ? "soon" : v.paused ? "out" : v.launch ? "in" : inR ? "in" : "out"; };
-    const item = ([v]) => `<a href="#v/${v.addr}" class="side-v${view.toLowerCase() === "v/" + v.addr.toLowerCase() ? " on" : ""}"><i class="sdot ${dotOf(v)}"></i>
-      <span>${pairOf(v)}<small>${tagOf(v)}</small></span><b>${v.supply === 0n ? "new" : short$(vaultValue(v))}</b></a>`;
-    const cat = (key, title, list, subs = true) => `<a href="#${key}" class="side-cat${view === key ? " on" : ""}">${title}${list ? `<em>${list.length}</em>` : ""}</a>${subs && list ? list.map(item).join("") : ""}`;
-    $("#appSide").innerHTML = `<p class="side-h">Explore</p>
-      ${cat("all", "Overview", null)}
-      ${cat("pactolus", "Pactolus vaults", by("official"))}
-      ${cat("community", "Community vaults", by("community"))}
-      ${cat("single", "Single-sided", by("launch"))}
-      ${by("old").length ? cat("old", "Older versions", by("old")) : ""}
-      <p class="side-h">Yours</p>
-      ${cat("mine", "My vaults", W.address ? mine : null, false)}
-      <p class="side-h">Create</p>
-      ${cat("launch", "+ Add single-sided", null)}
-      ${cat("open", "+ Open a vault", null)}
-      <p class="side-h">Learn</p>
-      ${cat("guide", "How it works", null)}
-      <a href="/docs" class="side-cat">Docs <em>↗</em></a>`;
+    const lists = { pactolus: by("official"), community: by("community"), single: by("launch"), old: by("old"), mine: shown.filter(([v]) => v.mine > 0n) };
+    const hit = view.startsWith("v/") ? shown.find(([v]) => v.addr.toLowerCase() === view.slice(2).toLowerCase()) : null;
+    const backTo = hit ? { official: "pactolus", community: "community", launch: "single", old: "old" }[groupOf(hit[0])] : null;
+    $("#appSide").querySelectorAll("[data-cat]").forEach((a) => {
+      const k = a.dataset.cat, n = lists[k];
+      a.classList.toggle("on", k === view || k === backTo);
+      const em = a.querySelector("em");
+      if (em) em.textContent = k === "mine" && !W.address ? "" : n ? n.length : "";
+      if (k === "old") a.hidden = !n.length;
+    });
 
-    const head = (k) => { const [eb, t, p] = VIEWS[k]; return `<div class="app-head"><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p>${p}</p>` : ""}</div>`; };
+    const head = (k) => {
+      const [eb, t, p, mk] = VIEWS[k];
+      const make = (c) => `<button type="button" class="btn gold" data-create="${c[0]}">${c[1]}</button><small>${c[2]}</small>`;
+      const acts = mk ? `<div class="app-create">${make(mk)}</div>`
+        : k === "mine" ? `<div class="app-create">${make(VIEWS.community[3])}${make(VIEWS.single[3])}</div>` : "";
+      return `<div class="app-head"><div><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p>${p}</p>` : ""}</div>${acts}</div>`;
+    };
     const grid = (list, empty) => (list.length ? `<div class="vault-grid">${list.map(cardOf).join("")}</div>` : `<div class="app-empty">${empty}</div>`);
     let html;
-    if (view.startsWith("v/")) {
-      const hit = shown.find(([v]) => v.addr.toLowerCase() === view.slice(2).toLowerCase());
-      html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#all">Back to the overview</a></div>` : vaultDetail(hit, groupOf(hit[0]));
-    } else if (view === "all") {
-      const live = shown.filter(([v]) => !v.retired), tvl = live.reduce((a, [v]) => a + (vaultValue(v) || 0), 0);
-      const myUsd = mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * (v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0), 0);
-      html = head("all") + `<div class="app-tiles">
-          <div><dt>In vaults</dt><dd>${usd(tvl)}</dd></div><div><dt>Live vaults</dt><dd>${live.length}</dd></div>
-          <div><dt>Yours</dt><dd>${W.address ? usd(myUsd) : "—"}</dd></div></div>
-        <h2 class="app-sub">What do you want to do?</h2>
-        <div class="paths">
-          <a href="#pactolus" class="path"><b>Earn on HYPE, USDC or KNTQ</b><span>Deposit into a Pactolus vault. With "Any mix" you can bring just one token.</span><i>Pactolus vaults →</i></a>
-          <a href="#single" class="path"><b>Hold one token only</b><span>Sell your token into buyers above the price, or buy dips below it. No swap.</span><i>Single-sided →</i></a>
-          <a href="#launch" class="path"><b>Launching a token?</b><span>Put your token in a single-sided vault: liquidity without bringing HYPE.</span><i>Add single-sided →</i></a>
-          <a href="#open" class="path"><b>Your own pair</b><span>Open a vault for any hookless pool and earn part of its fee.</span><i>Open a vault →</i></a>
-        </div>` + GROUPS.filter(([g]) => g !== "old").map(([g, t, b]) => (by(g).length ? groupBlock(t, b, by(g)) : "")).join("");
-    } else if (view === "pactolus") html = head(view) + grid(by("official"), "No Pactolus vaults yet.");
-    else if (view === "community") html = head(view) + grid(by("community"), `No community vaults yet. <a href="#open">Open the first one</a>.`);
-    else if (view === "single") html = head(view) + grid(by("launch"), `No single-sided vaults yet. <a href="#launch">Add the first one</a>: one token, no swap.`);
-    else if (view === "old") html = head(view) + grid(by("old"), "Nothing to withdraw from older versions.");
-    else if (view === "mine") html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults.</div>` : grid(mine, `You don't hold shares in any vault yet. <a href="#all">Find one</a>.`));
-    else html = head(view);
+    if (view.startsWith("v/")) html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
+    else if (view === "pactolus") html = head(view) + grid(lists.pactolus, "No Pactolus vaults yet.");
+    else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet. Open the first one with the button above.");
+    else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet. Create the first one with the button above: one token, no swap.");
+    else if (view === "old") html = head(view) + grid(lists.old, "Nothing to withdraw from older versions.");
+    else if (view === "mine") {
+      const myUsd = lists.mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * (v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0), 0);
+      html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
+        : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${lists.mine.length}</dd></div></div>` : "")
+          + grid(lists.mine, `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
+    } else html = head(view);
     el.innerHTML = html;
     bindCards(el);
-    el.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => $("#" + b.dataset.goto)?.click()));
+    el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
+    $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
 
   /** one vault on its own: the card plus everything worth checking before depositing */
