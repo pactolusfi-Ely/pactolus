@@ -883,3 +883,74 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
   .is-app .app-side .side-h:first-of-type { margin-top: 6px; }
   .is-app .side-site { margin-top: 10px; padding-top: 2px; }
 }
+
+/* ================================================================ phone app (dApp-style) */
+.app-tabs, .vd-bar { display: none; }
+@media (max-width: 760px) {
+  /* chrome: no stats strip, compact header, short connect button */
+  .is-app .statbar { display: none; }
+  .is-app .top { padding-top: 8px; padding-bottom: 8px; }
+  .is-app .top .btn.wallet { padding: 8px 12px; font-size: 12px; letter-spacing: .08em; min-height: 40px; }
+  .is-app .brand i { display: none; }
+  .is-app .brand img { width: 32px; height: 32px; }
+
+  /* sticky category tabs, swipeable, like Uniswap / Aave pill tabs */
+  .app-tabs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; position: sticky; top: var(--hdr-h, 56px); z-index: 5;
+    margin: -16px -16px 16px; padding: 12px 16px; background: var(--paper); border-bottom: 1px solid var(--line); }
+  .app-tabs::-webkit-scrollbar { display: none; }
+  .app-tabs a { flex: none; padding: 8px 16px; border-radius: 99px; border: 1px solid var(--line); font-family: var(--mono); font-size: 13px;
+    color: var(--ink-2); text-decoration: none; background: rgba(255, 250, 236, .6); min-height: 36px; display: flex; align-items: center; }
+  .app-tabs a.on { background: var(--ink); color: #f5cf73; border-color: var(--ink); }
+  .is-app .app-main { padding: 16px 16px 96px; }
+
+  /* page head: short title, one-line blurb, compact create button */
+  .is-app .app-head { display: block; margin-bottom: 16px; }
+  .is-app .app-head .eyebrow { display: none; }
+  .is-app .app-head h1 { font-size: 28px; margin: 0 0 4px; }
+  .is-app .app-desc { font-size: 15px; margin: 0 0 12px; color: var(--muted); }
+  .is-app .app-create { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+  .is-app .app-create .btn { width: 100%; min-height: 44px; border-radius: 12px; }
+  .is-app .app-create small { font-size: 13px; text-align: center; }
+
+  /* vault rows: one tap target per vault, numbers right-aligned */
+  .vrows { display: grid; gap: 12px; }
+  .vrow { background: rgba(255, 250, 236, .75); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 3px 6px 0 rgba(43, 29, 16, .06); overflow: hidden; }
+  .vrow-main { display: flex; align-items: center; gap: 12px; padding: 16px 16px 12px; color: inherit; text-decoration: none; }
+  .vrow-main:active { background: rgba(181, 134, 43, .08); }
+  .pairdots { display: flex; flex: none; }
+  .pairdots i { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font: 600 14px var(--mono); font-style: normal;
+    background: var(--ink); color: #f5cf73; border: 2px solid var(--paper); }
+  .pairdots i + i { margin-left: -10px; background: var(--gold); color: var(--ink); }
+  .vrow-name { flex: 1; min-width: 0; display: grid; }
+  .vrow-name b { font-family: var(--caps); font-size: 17px; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vrow-name small, .vrow-apr small { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .vrow-apr { text-align: right; display: grid; }
+  .vrow-apr b { font-family: var(--mono); font-size: 18px; color: var(--olive); }
+  .vrow-foot { display: flex; align-items: center; gap: 12px; padding: 8px 12px 12px 16px; border-top: 1px dashed var(--line);
+    font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+  .vrow-foot .btn { margin-left: auto; min-height: 40px; padding: 8px 20px; border-radius: 12px; font-size: 13px; }
+  .vrow-st { display: inline-flex; align-items: center; gap: 4px; text-transform: uppercase; letter-spacing: .06em; }
+  .vrow-st .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .vrow-st.in .dot { background: var(--olive); } .vrow-st.out .dot { background: var(--terracotta); } .vrow-st.soon .dot { background: var(--gold); }
+  .vrow-mine { color: var(--lapis); }
+
+  /* vault page: actions pinned to the bottom, thumb-reachable */
+  .vd-bar { display: flex; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--paper); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px -12px rgba(43, 29, 16, .3); }
+  .vd-bar .btn { flex: 1; min-height: 48px; border-radius: 12px; }
+  .vdetail .acts { display: none; }
+  .vdetail { gap: 16px; }
+  .vdetail > .vault, .vdetail .vfacts-box { margin: 0; }
+  .is-app #vaultList { row-gap: 16px; }
+  .is-app .crumb { margin: 0; font-family: var(--mono); font-size: 14px; }
+
+  /* dialogs become bottom sheets */
+  dialog, dialog:modal { position: fixed; inset: auto 0 0 0; margin: 0; max-width: 100vw; width: 100vw; max-height: 88vh; border-radius: 20px 20px 0 0; border: 0; overflow-y: auto; }
+  dialog[open] { animation: sheet-up .24s cubic-bezier(.22, 1, .36, 1); }
+  .dlg { padding: 24px 16px calc(20px + env(safe-area-inset-bottom)); }
+  .dlg::before { content: ""; display: block; width: 40px; height: 4px; border-radius: 4px; background: var(--line); margin: -12px auto 12px; }
+  .dlg .btn { min-height: 48px; border-radius: 12px; }
+  .field input { font-size: 18px; min-height: 48px; border-radius: 12px; }
+}
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }

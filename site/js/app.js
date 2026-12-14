@@ -482,6 +482,34 @@
   }).catch(() => {});
   const viewNow = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("v/") || VIEWS[h] ? h : "pactolus"; };
 
+  // phones get compact rows (tap → the vault's page) instead of full cards, like most dApps
+  const PHONE = matchMedia("(max-width: 760px)");
+  PHONE.addEventListener("change", () => { if ($("#appSide") && VAULTS.length) renderVaults(); });
+  function rowCard([v, i]) {
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], tvl = vaultValue(v), empty = v.supply === 0n;
+    const pending = !v.retired && v.cap === 0n && !(v.launch && W.address && v.launcher && W.address === v.launcher.toLowerCase());
+    const inRange = v.tick >= v.lower && v.tick < v.upper;
+    const st = v.retired ? ["soon", "Retired"] : pending ? ["soon", "In review"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
+      : v.launch ? ["in", "Live"] : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
+    const kind = v.launch ? (MODE_BADGE[v.mode] || "Single-sided") : v.anyRatio ? "Any mix" : "Two tokens";
+    const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
+    const ini = (t) => esc(String(t.sym).slice(0, 1));
+    return `<article class="vrow">
+      <a class="vrow-main" href="#v/${v.addr}" aria-label="${esc(t0.sym)} / ${esc(t1.sym)} vault">
+        <span class="pairdots" aria-hidden="true"><i>${ini(t0)}</i><i>${ini(t1)}</i></span>
+        <span class="vrow-name"><b>${esc(t0.sym)} / ${esc(t1.sym)}</b><small>${feeLabel(v.fee)} · ${kind}</small></span>
+        <span class="vrow-apr">${v.launch ? `<b>${empty ? "New" : usd(tvl)}</b><small>deposits</small>` : `<b>${aprTxt(estApr(v))}</b><small>est. APR</small>`}</span>
+      </a>
+      <div class="vrow-foot">
+        <span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span>
+        ${v.launch ? "" : `<span>${empty ? "New vault" : usd(tvl) + " in"}</span>`}
+        ${v.mine > 0n ? `<span class="vrow-mine">You ${usd(tvl != null ? tvl * share : null)}</span>` : ""}
+        ${v.retired ? `<button class="btn" data-wd="${i}">Withdraw</button>`
+          : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Soon" : "Deposit"}</button>`}
+      </div>
+    </article>`;
+  }
+
   function renderApp(shown, loading) {
     const view = viewNow(), app = $(".app"), el = $("#vaultList");
     app.dataset.view = view.startsWith("v/") ? "vault" : view;
@@ -489,6 +517,7 @@
     const lists = { pactolus: by("official"), community: by("community"), single: by("launch"), old: by("old"), mine: shown.filter(([v]) => v.mine > 0n) };
     const hit = view.startsWith("v/") ? shown.find(([v]) => v.addr.toLowerCase() === view.slice(2).toLowerCase()) : null;
     const backTo = hit ? { official: "pactolus", community: "community", launch: "single", old: "old" }[groupOf(hit[0])] : null;
+    document.querySelectorAll(".app-tabs [data-tab]").forEach((a) => a.classList.toggle("on", a.dataset.tab === view || a.dataset.tab === backTo));
     $("#appSide").querySelectorAll("[data-cat]").forEach((a) => {
       const k = a.dataset.cat, n = lists[k];
       a.classList.toggle("on", k === view || k === backTo);
@@ -502,9 +531,10 @@
       const make = (c) => `<button type="button" class="btn gold" data-create="${c[0]}">${c[1]}</button><small>${c[2]}</small>`;
       const acts = mk ? `<div class="app-create">${make(mk)}</div>`
         : k === "mine" ? `<div class="app-create">${make(VIEWS.community[3])}${make(VIEWS.single[3])}</div>` : "";
-      return `<div class="app-head"><div><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p>${p}</p>` : ""}</div>${acts}</div>`;
+      return `<div class="app-head"><div><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p class="app-desc">${p}</p>` : ""}</div>${acts}</div>`;
     };
-    const grid = (list, empty) => (list.length ? `<div class="vault-grid">${list.map(cardOf).join("")}</div>` : `<div class="app-empty">${empty}</div>`);
+    const grid = (list, empty) => (!list.length ? `<div class="app-empty">${empty}</div>`
+      : PHONE.matches ? `<div class="vrows">${list.map(rowCard).join("")}</div>` : `<div class="vault-grid">${list.map(cardOf).join("")}</div>`);
     let html;
     LINK_DETAILS = !view.startsWith("v/");
     if (view.startsWith("v/")) html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
@@ -531,6 +561,8 @@
     const row = (k, val) => `<tr><th>${k}</th><td>${val}</td></tr>`;
     const link = (a) => `<a href="${C.explorer}/address/${a}" target="_blank" rel="noopener"><code>${window.UI.short(a)}</code></a>`;
     return `<p class="crumb"><a href="#${back}">← ${VIEWS[back][1]}</a></p>
+      <div class="vd-bar">${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || (v.cap === 0n && !v.launch) ? "disabled" : ""}>Deposit</button>`}
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button></div>
       <div class="vdetail">${cardOf([v, i])}
         <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
           ${row("Type", v.launch ? `Single-sided (${esc((MODE_BADGE[v.mode] || "fixed range").toLowerCase())})` : v.anyRatio ? "Two-sided · any mix" : "Two-sided")}

@@ -48,3 +48,8 @@
   document.addEventListener("click", (e) => { if (!top.contains(e.target)) set(false); });
   matchMedia("(min-width: 901px)").addEventListener("change", (m) => { if (m.matches) set(false); });
 })();
+
+// height of the sticky header, so sticky elements below it (app tabs) sit right under it
+(() => { const t = document.querySelector(".top"); if (!t) return;
+  const set = () => document.documentElement.style.setProperty("--hdr-h", `${t.offsetHeight}px`);
+  set(); addEventListener("resize", set); new ResizeObserver(set).observe(t); })();
