@@ -810,11 +810,11 @@ body.embed { background: var(--paper, #f1e6cc); }
 .drawer-scrim[hidden] { display: none; }
 @media (max-width: 960px) {
   .is-app .app-side {
-    position: fixed; top: var(--drawer-top, 0px); right: 0; left: auto; bottom: 0; z-index: 9; width: min(84vw, 320px); height: auto;
-    display: block; overflow-y: auto; padding: 14px 0 40px; border: 0; border-left: 1px solid #3a2a17;
-    transform: translateX(100%); visibility: hidden; transition: transform .25s ease, visibility 0s .25s;
+    position: fixed; top: var(--drawer-top, 0px); left: 0; right: auto; bottom: 0; z-index: 9; width: min(84vw, 320px); height: auto;
+    display: block; overflow-y: auto; padding: 14px 0 40px; border: 0; border-right: 1px solid #3a2a17;
+    transform: translateX(-100%); visibility: hidden; transition: transform .25s ease, visibility 0s .25s;
   }
-  .is-app.drawer-open .app-side { transform: none; visibility: visible; transition: transform .25s ease; box-shadow: -20px 0 40px -10px rgba(0, 0, 0, .5); }
+  .is-app.drawer-open .app-side { transform: none; visibility: visible; transition: transform .25s ease; box-shadow: 20px 0 40px -10px rgba(0, 0, 0, .5); }
   .is-app .drawer-scrim { top: var(--drawer-top, 0px); z-index: 8; }
   .is-app .side-top { display: none !important; }
   .is-app.drawer-open .menu-btn span:nth-child(1) { top: 19px; transform: rotate(45deg); }
@@ -834,4 +834,18 @@ body.embed { background: var(--paper, #f1e6cc); }
   .is-app .side-top span { font-family: var(--caps); letter-spacing: .2em; font-size: 13px; color: #f5cf73; }
   .side-close { background: none; border: 1px solid #3a2a17; color: #e9dcbf; font-size: 24px; line-height: 1; width: 38px; height: 38px; border-radius: 2px; cursor: pointer; }
   .is-app .app-side { padding-top: 14px; }
+}
+
+/* ---- phones: hamburger on the left of the logo (every page); the wallet / Open app button stays right */
+@media (max-width: 900px) {
+  .top-acts { display: contents; }
+  .top .menu-btn { order: -1; flex: none; }
+  .top .top-acts > .btn { margin-left: auto; }
+}
+@media (max-width: 960px) {
+  .is-app .menu-btn { display: block; }
+  .is-app .top-acts { display: contents; }
+  .is-app .top .menu-btn { order: -1; flex: none; }
+  .is-app .top .top-acts > .btn { margin-left: auto; }
+  .is-app .app-tag { margin: 0; }
 }
