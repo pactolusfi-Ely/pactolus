@@ -991,42 +991,49 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
   .dlg h3 { font-family: var(--caps); letter-spacing: .06em; }
 }
 
-/* ================================================================ phone drawer: Greek plate, the ☰ is the main navigation */
+/* ================================================================ app sidebar / phone drawer: Greek plate */
+/* the ☰ button stands out: a gold-framed square */
+
+.is-app .app-side { background: linear-gradient(180deg, #f7efdc, var(--paper-2)); color: var(--ink);
+    border-right: 1px solid var(--ink-2); padding: 0 0 24px; }
+.is-app .app-side::before { content: ""; display: block; height: 11px; margin: 14px 16px 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .7; }
+.is-app .app-side::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(90, 65, 40, .16); pointer-events: none; }
+
+.is-app .app-side .side-h { margin: 16px 24px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: .18em; color: var(--gold-deep); text-transform: uppercase; }
+.is-app .app-side .side-h::before { content: "// "; color: var(--muted); }
+.is-app .side-cat { position: relative; color: var(--ink); font-family: var(--caps); font-size: 14px; letter-spacing: .1em; text-transform: uppercase;
+    padding: 12px 24px; min-height: 48px; display: flex; align-items: center; gap: 12px; border-left: 3px solid transparent; }
+.is-app .side-cat:active { background: rgba(181, 134, 43, .1); }
+.is-app .side-cat.on { background: linear-gradient(90deg, rgba(181, 134, 43, .2), rgba(181, 134, 43, 0)); border-left-color: var(--gold); color: var(--ink); }
+.is-app .side-ic { width: 28px; height: 28px; flex: none; display: grid; place-items: center; font-family: var(--serif); font-size: 15px; font-style: normal;
+    color: var(--gold-deep); border: 1px solid rgba(140, 98, 25, .5); letter-spacing: 0; }
+.is-app .side-cat.on .side-ic { background: var(--ink); color: var(--gold-2); border-color: var(--gold); }
+/* vault categories carry Greek numerals, like the plates */
+.is-app .side-cat[data-cat] .side-ic { font-size: 0; }
+.is-app .side-cat[data-cat] .side-ic::before { font-size: 17px; font-family: var(--serif); font-weight: 600; }
+.is-app .side-cat[data-cat="pactolus"] .side-ic::before { content: "Α"; }
+.is-app .side-cat[data-cat="community"] .side-ic::before { content: "Β"; }
+.is-app .side-cat[data-cat="single"] .side-ic::before { content: "Γ"; }
+.is-app .side-cat[data-cat="old"] .side-ic::before { content: "Δ"; }
+.is-app .side-cat[data-cat="mine"] .side-ic::before { content: "Ε"; }
+.is-app .side-cat[data-cat="guide"] .side-ic::before { content: "?"; font-size: 15px; }
+.is-app .side-cat em { font-family: var(--mono); font-style: normal; font-size: 11px; letter-spacing: .04em; color: var(--muted);
+    border: 1px solid var(--line); padding: 2px 8px; min-width: 28px; text-align: center; }
+.is-app .side-cat.on em { color: var(--gold-deep); border-color: var(--gold); }
+.is-app .side-site { border-top: 0; margin-top: 16px; }
+.is-app .side-site::before { content: ""; display: block; height: 11px; margin: 0 16px 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .45; }
+.is-app .side-site .side-cat { font-size: 13px; color: var(--ink-2); }
+@media (min-width: 961px) {
+  .is-app .app { grid-template-columns: 272px minmax(0, 1fr); }
+  .is-app .side-cat { min-height: 44px; padding: 8px 18px; font-size: 12.5px; letter-spacing: .07em; white-space: nowrap; gap: 10px; }
+  .is-app .side-cat:hover { background: rgba(181, 134, 43, .1); }
+  .is-app .app-side .side-h { margin: 16px 20px 4px; }
+}
 @media (max-width: 960px) {
-  /* the ☰ button stands out: a gold-framed square */
   .is-app .menu-btn { background: var(--ink); border: 1px solid var(--gold); box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 3px rgba(217, 169, 63, .45); }
   .is-app .menu-btn span { background: var(--gold-2); }
-
-  .is-app .app-side { background: linear-gradient(180deg, #f7efdc, var(--paper-2)); color: var(--ink); width: min(320px, 86vw);
-    border-right: 1px solid var(--ink-2); padding: 0 0 24px; }
-  .is-app .app-side::before { content: ""; display: block; height: 11px; margin: 14px 16px 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .7; }
-  .is-app .app-side::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(90, 65, 40, .16); pointer-events: none; }
   .is-app.drawer-open .app-side { box-shadow: 12px 0 32px -12px rgba(43, 29, 16, .45); }
-
-  .is-app .app-side .side-h { margin: 16px 24px 4px; font-family: var(--mono); font-size: 11px; letter-spacing: .18em; color: var(--gold-deep); text-transform: uppercase; }
-  .is-app .app-side .side-h::before { content: "// "; color: var(--muted); }
-  .is-app .side-cat { position: relative; color: var(--ink); font-family: var(--caps); font-size: 14px; letter-spacing: .1em; text-transform: uppercase;
-    padding: 12px 24px; min-height: 48px; display: flex; align-items: center; gap: 12px; border-left: 3px solid transparent; }
-  .is-app .side-cat:active { background: rgba(181, 134, 43, .1); }
-  .is-app .side-cat.on { background: linear-gradient(90deg, rgba(181, 134, 43, .2), rgba(181, 134, 43, 0)); border-left-color: var(--gold); color: var(--ink); }
-  .is-app .side-ic { width: 28px; height: 28px; flex: none; display: grid; place-items: center; font-family: var(--serif); font-size: 15px; font-style: normal;
-    color: var(--gold-deep); border: 1px solid rgba(140, 98, 25, .5); letter-spacing: 0; }
-  .is-app .side-cat.on .side-ic { background: var(--ink); color: var(--gold-2); border-color: var(--gold); }
-  /* vault categories carry Greek numerals, like the plates */
-  .is-app .side-cat[data-cat] .side-ic { font-size: 0; }
-  .is-app .side-cat[data-cat] .side-ic::before { font-size: 17px; font-family: var(--serif); font-weight: 600; }
-  .is-app .side-cat[data-cat="pactolus"] .side-ic::before { content: "Α"; }
-  .is-app .side-cat[data-cat="community"] .side-ic::before { content: "Β"; }
-  .is-app .side-cat[data-cat="single"] .side-ic::before { content: "Γ"; }
-  .is-app .side-cat[data-cat="old"] .side-ic::before { content: "Δ"; }
-  .is-app .side-cat[data-cat="mine"] .side-ic::before { content: "Ε"; }
-  .is-app .side-cat[data-cat="guide"] .side-ic::before { content: "?"; font-size: 15px; }
-  .is-app .side-cat em { font-family: var(--mono); font-style: normal; font-size: 11px; letter-spacing: .04em; color: var(--muted);
-    border: 1px solid var(--line); padding: 2px 8px; min-width: 28px; text-align: center; }
-  .is-app .side-cat.on em { color: var(--gold-deep); border-color: var(--gold); }
-  .is-app .side-site { border-top: 0; margin-top: 16px; }
-  .is-app .side-site::before { content: ""; display: block; height: 11px; margin: 0 16px 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='22' viewBox='0 0 44 22'%3E%3Cpath d='M0 20h4V6h14v10h-6v-4H8v8h14V2H0' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3Cpath d='M22 20h4V6h14v10h-6v-4h-4v8h14V2H22' fill='none' stroke='%23b5862b' stroke-width='1.6'/%3E%3C/svg%3E") repeat-x left center / 22px 11px; opacity: .45; }
-  .is-app .side-site .side-cat { font-size: 13px; color: var(--ink-2); }
   .is-app .drawer-scrim { background: rgba(43, 29, 16, .5); }
+  .is-app .app-side { width: min(320px, 86vw); }
 }
-@media (max-width: 960px) { .is-app .side-cat em:empty { display: none; } }
+.is-app .side-cat em:empty { display: none; }
