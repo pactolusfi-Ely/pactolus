@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261216v42">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261216v43">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -66,6 +66,12 @@
         <b>Status: live, unaudited.</b> The vault contracts are tested against a fork of Elysium mainnet but are <b>not audited</b>. They are live on Elysium with a small deposit cap per vault.
       </div>
 
+<svg class="defs" width="0" height="0" aria-hidden="true"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5a4128"/></marker>
+  <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8c6219"/></marker>
+  <marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f4a7a"/></marker>
+  <marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5d6b2f"/></marker>
+</defs></svg>
       <section id="overview">
         <h2>Overview</h2>
         <p>Providing liquidity on Uniswap v4 means picking a price range. A narrow range earns far more fees per dollar than a wide one, but only while price stays inside it. Once price leaves the range your position stops earning and sits entirely in one token. Keeping a narrow range earning means watching it and moving it by hand.</p>
@@ -77,6 +83,27 @@
           <li><b>Withdrawals are always open</b>, even if the vault is paused or the keeper is offline.</li>
         </ul>
         <p>Pactolus does not run its own exchange. Trades still happen in the ordinary Uniswap v4 pools that wallets and aggregators already route to, so the vault earns from volume that already exists on Elysium.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 260" role="img" aria-label="You deposit HYPE and USDC into the vault and get shares; the vault provides liquidity to the Uniswap pool; traders' fees come back; 90% stays with vault holders, 10% goes to PCTLS stakers">
+            <rect x="10" y="64" width="120" height="64" class="bx"/>
+            <text x="70" y="91" class="h">YOU</text><text x="70" y="112" class="tx">HYPE + USDC</text>
+            <rect x="225" y="52" width="190" height="88" class="bx g"/>
+            <text x="320" y="80" class="h">PACTOLUS VAULT</text><text x="320" y="101" class="tx">keeps the range on the price</text><text x="320" y="121" class="tx">gives you shares</text>
+            <rect x="510" y="64" width="120" height="64" class="bx b"/>
+            <text x="570" y="91" class="h">UNISWAP V4</text><text x="570" y="112" class="tx">traders pay fees</text>
+            <line x1="132" y1="84" x2="221" y2="84" class="ar" marker-end="url(#ah)"/><text x="176" y="76" class="tx sm">deposit</text>
+            <line x1="221" y1="110" x2="134" y2="110" class="ar d" marker-end="url(#ah)"/><text x="176" y="128" class="tx sm">withdraw</text>
+            <line x1="417" y1="84" x2="506" y2="84" class="ar b" marker-end="url(#ahb)"/><text x="462" y="76" class="tx sm">liquidity</text>
+            <line x1="506" y1="110" x2="419" y2="110" class="ar g" marker-end="url(#ahg)"/><text x="462" y="128" class="tx sm">swap fees</text>
+            <line x1="285" y1="142" x2="215" y2="192" class="ar o" marker-end="url(#aho)"/>
+            <line x1="355" y1="142" x2="440" y2="192" class="ar g" marker-end="url(#ahg)"/>
+            <rect x="80" y="196" width="230" height="56" class="bx o"/>
+            <text x="195" y="219" class="h">90% · VAULT HOLDERS</text><text x="195" y="240" class="tx">compounds, or paid out as income</text>
+            <rect x="340" y="196" width="230" height="56" class="bx g"/>
+            <text x="455" y="219" class="h">10% · PCTLS STAKERS</text><text x="455" y="240" class="tx">via the fee router and staking</text>
+          </svg>
+          <figcaption>The whole loop. Your deposit is never charged: the 10% is taken only from the swap fees the vault earns.</figcaption>
+        </figure>
       </section>
 
       <section id="vault">
@@ -145,6 +172,17 @@
           <li>the fees earned, after the performance fee.</li>
         </ul>
         <p>You get both tokens back. The split depends on where price sits in the range: near the lower edge you get mostly the first token, near the upper edge mostly the second.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 150" role="img" aria-label="If you own 10% of the shares you receive 10% of the HYPE and 10% of the USDC in the vault">
+            <text x="20" y="26" class="tx l">HYPE in the vault</text>
+            <rect x="150" y="12" width="400" height="22" class="bar g"/><rect x="150" y="12" width="40" height="22" class="bar mine"/>
+            <text x="20" y="70" class="tx l">USDC in the vault</text>
+            <rect x="150" y="56" width="400" height="22" class="bar b"/><rect x="150" y="56" width="40" height="22" class="bar mine"/>
+            <line x1="170" y1="86" x2="170" y2="110" class="ar" marker-end="url(#ah)"/>
+            <text x="150" y="132" class="tx l">Own 10% of the shares → get 10% of the HYPE and 10% of the USDC</text>
+          </svg>
+          <figcaption>Withdrawing never sells anything: you get your slice of both tokens. Type the HYPE or USDC you want and the dApp works out the slice.</figcaption>
+        </figure>
         <p>Withdrawals <b>never depend on the keeper or the reference price</b> and work while the vault is paused. You can set minimum amounts for each token, and the transaction reverts if you would receive less.</p>
         <p>In the dApp you type how much of either token you want out (or tap 25%, 50% or All); the other token follows in the vault's current mix.</p>
       </section>
@@ -156,6 +194,39 @@
           <tr><th>Income mode</th><td>Off by default: fees compound into your position. Turn it on and the fees your shares earn from then on are <b>paid out to you</b> in the vault's tokens instead: the keeper sends them about once a week, or press <i>Pay out now</i>. It only ever uses your own shares, so other holders are not affected. Turn it off any time.</td></tr>
           <tr><th>Stop-loss / take-profit</th><td>Set a lower price, an upper price or both, the token you want to end up in, the share of your position and a maximum slippage. Your shares are parked with the stop-loss contract (they stay in the vault and keep earning). When the keeper's slow reference price has stayed past your line for at least 5 minutes, the keeper withdraws them, swaps the other token into the one you chose at no worse than the reference minus your slippage, and sends everything to your wallet. Cancel any time to get your shares back.</td></tr>
         </table>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 230" role="img" aria-label="Price chart: a quick wick below the stop line does nothing; when the keeper's slow reference price stays below the line, the keeper waits five minutes and then exits your position into USDC">
+            <line x1="40" y1="190" x2="520" y2="190" class="ax"/>
+            <line x1="40" y1="140" x2="520" y2="140" class="stop"/>
+            <text x="44" y="133" class="tx l sm red">your stop-loss price</text>
+            <polyline points="40,80 80,86 120,78 160,95 200,100 213,168 226,100 260,105 300,115 340,125 370,136 390,150 420,155 450,160 490,166 520,163" class="pr spot"/>
+            <polyline points="40,82 200,96 232,102 300,113 340,124 380,140 420,152 470,160 520,162" class="pr ref"/>
+            <text x="213" y="184" class="tx sm">quick wick: nothing happens</text>
+            <rect x="380" y="40" width="50" height="150" class="wait"/>
+            <text x="405" y="34" class="tx sm">5 min</text>
+            <circle cx="430" cy="154" r="7" class="hit"/>
+            <line x1="438" y1="150" x2="530" y2="110" class="ar g" marker-end="url(#ahg)"/>
+            <rect x="532" y="76" width="100" height="70" class="bx g"/>
+            <text x="582" y="100" class="h">EXIT</text><text x="582" y="119" class="tx sm">all into USDC</text><text x="582" y="136" class="tx sm">to your wallet</text>
+            <line x1="60" y1="212" x2="84" y2="212" class="pr spot"/><text x="90" y="216" class="tx l sm">pool price</text>
+            <line x1="180" y1="212" x2="204" y2="212" class="pr ref"/><text x="210" y="216" class="tx l sm">keeper's reference price (decides)</text>
+          </svg>
+          <figcaption>A stop-loss follows the slow reference price, not single trades. Once the reference stays past your line, the keeper waits 5 minutes, then withdraws and swaps to the token you picked.</figcaption>
+        </figure>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 170" role="img" aria-label="Income mode off: fees go back into the vault and your position grows. Income mode on: fees are paid to your wallet and your position stays the same size">
+            <text x="20" y="30" class="h l">INCOME MODE OFF</text><text x="20" y="48" class="tx l sm">(the default)</text>
+            <rect x="200" y="14" width="110" height="40" class="bx g"/><text x="255" y="39" class="tx">fees earned</text>
+            <line x1="312" y1="34" x2="396" y2="34" class="ar o" marker-end="url(#aho)"/>
+            <rect x="400" y="14" width="220" height="40" class="bx o"/><text x="510" y="39" class="tx">back into the vault: position grows</text>
+            <text x="20" y="110" class="h l">INCOME MODE ON</text><text x="20" y="128" class="tx l sm">(your choice, any time)</text>
+            <rect x="200" y="94" width="110" height="40" class="bx g"/><text x="255" y="119" class="tx">fees earned</text>
+            <line x1="312" y1="114" x2="396" y2="114" class="ar g" marker-end="url(#ahg)"/>
+            <rect x="400" y="94" width="220" height="40" class="bx g"/><text x="510" y="119" class="tx">paid to your wallet weekly</text>
+            <text x="620" y="156" class="tx sm r">or tap "Pay out now"; your position stays the same size</text>
+          </svg>
+          <figcaption>Income mode only touches your own shares: other holders keep compounding.</figcaption>
+        </figure>
         <p class="note">Only the keeper can trigger an exit, and only on the slow reference price, so a single large trade cannot set it off. In a fast crash the exit may fill a little below your line; in a very thin pool, what cannot be swapped within your slippage is sent as it is.</p>
       </section>
 
@@ -213,6 +284,20 @@
           <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>5% per day</b>. The vault centres every new range on the anchor and only swaps near it.</li>
         </ul>
         <p>So even a keeper working with someone who moves the pool price cannot make the vault buy high and sell low in a hurry. In tests that replayed the attacks found in earlier reviews (repeated sandwiches, walking the reference up step by step), the vault lost nothing.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 210" role="img" aria-label="Chart: one big trade spikes the pool price, the reference price barely moves; during a real move the reference follows within minutes and the anchor follows slowly">
+            <line x1="40" y1="170" x2="620" y2="170" class="ax"/>
+            <polyline points="40,110 70,104 100,114 130,106 160,112 190,105 220,111 250,107 280,110 296,108 302,40 310,40 316,109 340,104 370,112 400,108 430,120 460,130 490,126 520,140 550,138 580,148 620,146" class="pr spot"/>
+            <polyline points="40,110 300,109 330,107 400,109 440,114 480,121 520,130 560,138 620,144" class="pr ref"/>
+            <polyline points="40,111 400,111 620,126" class="pr anc"/>
+            <text x="306" y="30" class="tx sm red">one big trade: ignored</text>
+            <text x="520" y="100" class="tx sm">a real move: followed</text>
+            <line x1="60" y1="192" x2="84" y2="192" class="pr spot"/><text x="90" y="196" class="tx l sm">pool price</text>
+            <line x1="190" y1="192" x2="214" y2="192" class="pr ref"/><text x="220" y="196" class="tx l sm">reference (minutes)</text>
+            <line x1="360" y1="192" x2="384" y2="192" class="pr anc"/><text x="390" y="196" class="tx l sm">anchor (max 5% a day)</text>
+          </svg>
+          <figcaption>Pushing the pool price for one block cannot move the vault: it only acts when the pool and the slow reference agree.</figcaption>
+        </figure>
         <p><b>The trade-off:</b> after a large, genuine move, the vault waits for the anchor to catch up before re-centring all the way. Meanwhile the main position may sit near or outside its range and earn less, while the reserve position keeps the leftover token working next to the price. Deposits pause for a few minutes after sharp moves. Withdrawals are never affected.</p>
       </section>
 
@@ -229,6 +314,18 @@
           <tr><th>Uniswap pool fee</th><td>Paid by traders to the pool (for example 0.3%). This is what the vault earns.</td></tr>
           <tr><th>Re-centring swap</th><td>When the keeper swaps to rebalance, the vault pays the pool fee on that swap like any trader would. This cost is shared by all holders.</td></tr>
         </table>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 130" role="img" aria-label="Of every 100 dollars of swap fees a vault earns, 90 stay with vault holders and 10 go to PCTLS stakers">
+            <text x="20" y="24" class="tx l">Every $100 of swap fees a vault earns:</text>
+            <rect x="20" y="36" width="538" height="36" class="bar o"/>
+            <rect x="560" y="36" width="60" height="36" class="bar g"/>
+            <text x="289" y="59" class="h light">$90 · VAULT HOLDERS</text>
+            <text x="590" y="59" class="h light">$10</text>
+            <text x="289" y="96" class="tx">stays in the vault for its holders (or paid out in income mode)</text>
+            <text x="620" y="96" class="tx r">→ PCTLS stakers</text>
+            <text x="20" y="122" class="tx l sm">No deposit fee · no withdrawal fee · no management fee · your deposit itself is never charged</text>
+          </svg>
+        </figure>
         <p>If the owner changes the performance fee, fees earned before the change are charged at the old rate.</p>
       </section>
 
@@ -345,6 +442,28 @@
           <li><b>Your share.</b> You earn in exact proportion to your share of all staked PCTLS, every second. 1% of the stake earns 1% of the rewards. No tiers, no lock: unstake any time.</li>
           <li><b>PCTLS holder rewards too.</b> Staked PCTLS keeps earning the HYPE that the token itself pays its holders; it is added to the stakers' stream.</li>
         </ol>
+        <figure class="diagram">
+          <svg viewBox="0 0 640 200" role="img" aria-label="Vault fees flow into the fee router, which turns them into HYPE and USDC and passes them to the staking contract, which streams them to stakers in proportion to their stake">
+            <rect x="10" y="22" width="125" height="36" class="bx g"/><text x="72" y="44" class="tx sm">HYPE / USDC vault</text>
+            <rect x="10" y="78" width="125" height="36" class="bx g"/><text x="72" y="100" class="tx sm">HYPE / KNTQ vault</text>
+            <rect x="10" y="134" width="125" height="36" class="bx dash"/><text x="72" y="156" class="tx sm">future vaults</text>
+            <line x1="137" y1="40" x2="186" y2="84" class="ar g" marker-end="url(#ahg)"/>
+            <line x1="137" y1="96" x2="186" y2="96" class="ar g" marker-end="url(#ahg)"/>
+            <line x1="137" y1="152" x2="186" y2="108" class="ar g d" marker-end="url(#ahg)"/>
+            <text x="160" y="190" class="tx sm">10% of fees</text>
+            <rect x="190" y="56" width="140" height="80" class="bx"/>
+            <text x="260" y="80" class="h">FEE ROUTER</text><text x="260" y="100" class="tx sm">sells KNTQ etc.</text><text x="260" y="117" class="tx sm">into HYPE + USDC</text>
+            <line x1="332" y1="96" x2="376" y2="96" class="ar g" marker-end="url(#ahg)"/>
+            <rect x="380" y="56" width="125" height="80" class="bx g"/>
+            <text x="442" y="80" class="h">STAKING</text><text x="442" y="100" class="tx sm">streams each payment</text><text x="442" y="117" class="tx sm">over 7 days</text>
+            <line x1="507" y1="96" x2="538" y2="96" class="ar g" marker-end="url(#ahg)"/>
+            <rect x="542" y="22" width="88" height="74" class="bar o"/><text x="586" y="63" class="tx light">Ann 50%</text>
+            <rect x="542" y="98" width="88" height="44" class="bar b"/><text x="586" y="124" class="tx light">Bo 30%</text>
+            <rect x="542" y="144" width="88" height="30" class="bar g"/><text x="586" y="164" class="tx light">You 20%</text>
+            <text x="630" y="192" class="tx sm r">your share of the stake = your share of the fees</text>
+          </svg>
+          <figcaption>Stake 20% of all staked PCTLS and you receive 20% of the HYPE and USDC, every second, with no lock.</figcaption>
+        </figure>
         <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> and the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code> have <b>no owner and no admin keys</b>: nobody can change the split, pause them or take the funds. Anyone can trigger every step, and the keeper does so automatically.</p>
         <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts were reviewed internally and are new: use amounts you can afford to lose.</p>
       </section>
@@ -384,10 +503,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261216v42"></script>
-  <script src="js/config.js?v=20261216v42"></script>
-  <script src="js/eth.js?v=20261216v42"></script>
-  <script src="js/poolmath.js?v=20261216v42"></script>
-  <script src="js/wallet.js?v=20261216v42"></script>
+  <script src="js/nav.js?v=20261216v43"></script>
+  <script src="js/config.js?v=20261216v43"></script>
+  <script src="js/eth.js?v=20261216v43"></script>
+  <script src="js/poolmath.js?v=20261216v43"></script>
+  <script src="js/wallet.js?v=20261216v43"></script>
 </body>
 </html>

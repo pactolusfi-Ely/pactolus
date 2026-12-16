@@ -1050,3 +1050,38 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
 @media (max-width: 760px) { .v7tools .v7row { flex-direction: column; gap: 8px; } }
 .is-app .side-cat[href="/positions"] .side-ic { font-size: 0; }
 .is-app .side-cat[href="/positions"] .side-ic::before { content: "Ζ"; font-size: 17px; font-family: var(--serif); font-weight: 600; }
+
+/* docs diagrams */
+.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.diagram .bx { fill: #fffaec; stroke: var(--ink-2); stroke-width: 1.2; }
+.diagram .bx.g { fill: rgba(217, 169, 63, .28); stroke: var(--gold-deep); }
+.diagram .bx.b { fill: rgba(47, 74, 122, .12); stroke: var(--lapis); }
+.diagram .bx.o { fill: rgba(93, 107, 47, .16); stroke: var(--olive); }
+.diagram .bx.dash { fill: none; stroke-dasharray: 4 4; }
+.diagram .bar.g { fill: var(--gold); }
+.diagram .bar.b { fill: var(--lapis); }
+.diagram .bar.o { fill: var(--olive); }
+.diagram .bar.mine { fill: none; stroke: var(--ink); stroke-width: 2.5; }
+.diagram .ar { stroke: var(--ink-2); stroke-width: 1.6; fill: none; }
+.diagram .ar.g { stroke: var(--gold-deep); }
+.diagram .ar.b { stroke: var(--lapis); }
+.diagram .ar.o { stroke: var(--olive); }
+.diagram .ar.d { stroke-dasharray: 5 4; }
+.diagram .h { font-family: var(--caps); font-size: 13px; font-weight: 700; letter-spacing: .06em; fill: var(--ink); text-anchor: middle; }
+.diagram .tx { font-family: var(--serif); font-size: 15px; font-weight: 600; fill: var(--ink-2); text-anchor: middle; }
+.diagram .tx.sm { font-size: 13px; }
+.diagram .l { text-anchor: start; }
+.diagram .r { text-anchor: end; }
+.diagram .light { fill: #fffaec; }
+.diagram .red { fill: var(--terracotta); }
+.diagram .pr { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.diagram .pr.spot { stroke: var(--muted); stroke-width: 1.4; }
+.diagram .pr.ref { stroke: var(--lapis); stroke-width: 2.5; }
+.diagram .pr.anc { stroke: var(--gold-deep); stroke-width: 2.5; stroke-dasharray: 7 4; }
+.diagram .stop { stroke: var(--terracotta); stroke-width: 1.6; stroke-dasharray: 6 4; }
+.diagram .wait { fill: rgba(162, 70, 44, .1); }
+.diagram .hit { fill: var(--terracotta); stroke: #fffaec; stroke-width: 2; }
+@media (max-width: 640px) {
+  .diagram { overflow-x: auto; }
+  .diagram svg { min-width: 560px; }
+}
