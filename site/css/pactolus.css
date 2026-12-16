@@ -1048,3 +1048,5 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
 .stakebox { margin: 16px 0; }
 .stakebox .v7acts { margin-top: 12px; }
 @media (max-width: 760px) { .v7tools .v7row { flex-direction: column; gap: 8px; } }
+.is-app .side-cat[href="/positions"] .side-ic { font-size: 0; }
+.is-app .side-cat[href="/positions"] .side-ic::before { content: "Ζ"; font-size: 17px; font-family: var(--serif); font-weight: 600; }

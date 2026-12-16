@@ -70,7 +70,7 @@
     const parked = orders.reduce((a, o) => a + o.shares, 0n);
     const pct = (s) => { const all = v.mine + parked; return all > 0n ? (Number(s * 10000n / all) / 100).toFixed(0) + "%" : "—"; };
     const priceNow = human(v.sqrtP, t0, t1);
-    box.innerHTML = `<h3>Your tools</h3>
+    box.innerHTML = `${box.closest("dialog, .dlg, #dlg") ? "" : "<h3>Your tools</h3>"}
       <div class="v7row"><div><b>Income mode</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
         <p class="muted small">${on ? "The fees your shares earn are paid out to you (the keeper sends them weekly, or take them now)." : "Fees compound into your position. Turn this on to have them paid out instead."}</p>
         ${on || e0 || e1 ? `<p class="small">Earned, not paid yet: <b>${fmt(units(e0, t0.dec))} ${esc(t0.sym)} + ${fmt(units(e1, t1.dec))} ${esc(t1.sym)}</b></p>` : ""}</div>
@@ -190,5 +190,12 @@
     $("#stClaim").addEventListener("click", run(async () => { st("Confirm in your wallet…"); await sendTx({ to: C.staking, data: S.claim }); }));
   }
 
-  window.V7 = { tools, mount, stake };
+  /** the same tools in a popup, from the vault card */
+  function open(v, t0, t1, reload) {
+    window.UI.show(`<h3>${esc(t0.sym)} / ${esc(t1.sym)} · stop-loss & income</h3>
+      <div class="v7tools" id="v7tools"><p class="muted small">Reading…</p></div>`);
+    mount(v, t0, t1, reload).catch(() => { $("#v7tools").innerHTML = `<p class="muted">The Elysium RPC is busy; try again in a moment.</p>`; });
+  }
+
+  window.V7 = { tools, mount, stake, open };
 })();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pactolus App · Vaults on Elysium</title>
+  <title>Pactolus dApp · Vaults on Elysium</title>
   <meta name="description" content="Pactolus vaults on Elysium: deposit once into a Uniswap v4 pool, and a keeper keeps the range centred and compounds the fees.">
   <link rel="icon" href="assets/mark-32.png?v=3" type="image/png" sizes="32x32">
   <link rel="icon" href="assets/mark-64.png?v=3" type="image/png" sizes="64x64">
@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261216v41">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261216v42">
 </head>
 <body class="is-app">
   <header class="top">
@@ -19,11 +19,10 @@
       <img src="assets/mark-128.png?v=3" alt="" width="38" height="38">
       <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
     </a>
-    <span class="app-tag">App</span>
+    <span class="app-tag">dApp</span>
     <nav id="nav">
       <a href="/">Home</a>
       <a href="/pools">Pools</a>
-      <a href="/positions">Positions</a>
       <a href="/docs">Docs</a>
     </nav>
     <div class="top-acts">
@@ -38,11 +37,13 @@
       <p class="side-h">Vaults</p>
       <a href="#pactolus" class="side-cat" data-cat="pactolus"><span class="side-ic">◆</span>Pactolus vaults<em></em></a>
       <a href="#community" class="side-cat" data-cat="community"><span class="side-ic">◇</span>Community vaults<em></em></a>
-      <a href="#single" class="side-cat" data-cat="single"><span class="side-ic">▲</span>Single-sided<em></em></a>
+      <a href="#single" class="side-cat" data-cat="single" hidden><span class="side-ic">▲</span>Single-sided<em></em></a>
       <a href="#old" class="side-cat" data-cat="old" hidden><span class="side-ic">↺</span>Older versions<em></em></a>
-      <p class="side-h">You</p>
+      <p class="side-h">Earn</p>
       <a href="#stake" class="side-cat" data-cat="stake" hidden><span class="side-ic">Ψ</span>Stake PCTLS</a>
+      <p class="side-h">You</p>
       <a href="#mine" class="side-cat" data-cat="mine"><span class="side-ic">●</span>My vaults<em></em></a>
+      <a href="/positions" class="side-cat"><span class="side-ic">□</span>My positions</a>
       <p class="side-h">Help</p>
       <a href="#guide" class="side-cat" data-cat="guide"><span class="side-ic">?</span>How it works</a>
       <a href="/docs" class="side-cat"><span class="side-ic">↗</span>Docs</a>
@@ -50,7 +51,6 @@
         <p class="side-h">Pactolus</p>
         <a href="/" class="side-cat"><span class="side-ic">⌂</span>Home</a>
         <a href="/pools" class="side-cat"><span class="side-ic">≈</span>Pools</a>
-        <a href="/positions" class="side-cat"><span class="side-ic">□</span>Positions</a>
         <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener" class="side-cat"><span class="side-ic">𝕏</span>X @pactolus_fi</a>
       </div>
     </aside>
@@ -92,13 +92,13 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261216v41"></script>
-  <script src="js/config.js?v=20261216v41"></script>
-  <script src="js/eth.js?v=20261216v41"></script>
-  <script src="js/lp.js?v=20261216v41"></script>
-  <script src="js/poolmath.js?v=20261216v41"></script>
-  <script src="js/wallet.js?v=20261216v41"></script>
-  <script src="js/v7.js?v=20261216v41"></script>
-  <script src="js/app.js?v=20261216v41"></script>
+  <script src="js/nav.js?v=20261216v42"></script>
+  <script src="js/config.js?v=20261216v42"></script>
+  <script src="js/eth.js?v=20261216v42"></script>
+  <script src="js/lp.js?v=20261216v42"></script>
+  <script src="js/poolmath.js?v=20261216v42"></script>
+  <script src="js/wallet.js?v=20261216v42"></script>
+  <script src="js/v7.js?v=20261216v42"></script>
+  <script src="js/app.js?v=20261216v42"></script>
 </body>
 </html>

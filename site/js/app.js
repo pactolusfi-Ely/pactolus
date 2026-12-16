@@ -329,7 +329,7 @@
       ${pending ? `<p class="warn-line">Others can deposit once Pactolus has reviewed it.</p>` : ""}
       <div class="acts">
         <button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>
-        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits ? `<button class="btn" data-tools="${i}">Stop-loss</button>` : ""}
       </div>
     </article>`;
   }
@@ -432,7 +432,7 @@
         <p class="calc-out" id="calc${i}"></p></details>`}
       <div class="acts">
         ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>`}
-        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits ? `<button class="btn" data-tools="${i}">Stop-loss</button>` : ""}
       </div>
     </article>`;
   }
@@ -570,7 +570,7 @@
     const link = (a) => `<a href="${C.explorer}/address/${a}" target="_blank" rel="noopener"><code>${window.UI.short(a)}</code></a>`;
     return `<p class="crumb"><a href="#${back}">← ${VIEWS[back][1]}</a></p>
       <div class="vd-bar">${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || (v.cap === 0n && !v.launch) ? "disabled" : ""}>Deposit</button>`}
-        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button></div>
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits ? `<button class="btn" data-tools="${i}">Stop-loss</button>` : ""}</div>
       <div class="vdetail">${cardOf([v, i])}
         <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
           ${row("Type", v.launch ? `Single-sided (${esc((MODE_BADGE[v.mode] || "fixed range").toLowerCase())})` : v.anyRatio ? "Two-sided · any mix" : "Two-sided")}
@@ -629,6 +629,10 @@
     };
     el.querySelectorAll("[data-calc]").forEach((inp) => { inp.addEventListener("input", () => calc(inp)); calc(inp); });
     el.querySelectorAll("[data-wd]").forEach((b) => b.addEventListener("click", () => openWithdraw(VAULTS[b.dataset.wd])));
+    el.querySelectorAll("[data-tools]").forEach((b) => b.addEventListener("click", () => {
+      const v = VAULTS[b.dataset.tools], go = () => window.V7.open(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults);
+      W.address ? go() : window.UI.openWallets(go);
+    }));
   }
 
   // ------------------------------------------------------------------ dialogs
@@ -849,22 +853,40 @@
   async function openWithdraw(v) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     show(`<h3>Withdraw · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-      <p class="sub">You receive your share of both tokens plus earned fees.</p>
-      <label class="field"><span>Share of your position <button type="button" id="all">All</button></span><input id="pc" inputmode="decimal" value="100"></label>
+      <p class="sub">You receive both tokens in the vault's current mix, plus earned fees. Type either amount; the other follows.</p>
+      <label class="field"><span>${esc(t0.sym)} <small class="muted" id="has0"></small></span><input id="w0" inputmode="decimal" placeholder="0"></label>
+      <label class="field"><span>${esc(t1.sym)} <small class="muted" id="has1"></small></span><input id="w1" inputmode="decimal" placeholder="0"></label>
+      <div class="v7acts"><button type="button" class="btn sm" data-f="0.25">25%</button><button type="button" class="btn sm" data-f="0.5">50%</button><button type="button" class="btn sm" data-f="1">All</button></div>
       <p class="note" id="est"></p>
       <p class="err" id="st"></p>
       <button class="btn gold full" type="button" id="go">Withdraw</button>`);
-    const pc = $("#pc"), st = $("#st");
+    const st = $("#st"), w0 = $("#w0"), w1 = $("#w1");
+    const my0 = v.supply ? v.total0 * v.mine / v.supply : 0n, my1 = v.supply ? v.total1 * v.mine / v.supply : 0n;
+    $("#has0").textContent = `you have ${num(toUnits(my0, t0.dec))}`;
+    $("#has1").textContent = `you have ${num(toUnits(my1, t1.dec))}`;
+    const SCALE = 1_000_000n;
+    let frac = SCALE; // share of your position, 1e6 = all
+    const fmtIn = (raw, d) => { const x = toUnits(raw, d); return x === 0 ? "0" : String(+x.toPrecision(8)); };
+    const show_ = (from) => {
+      if (from !== 0) w0.value = fmtIn(my0 * frac / SCALE, t0.dec);
+      if (from !== 1) w1.value = fmtIn(my1 * frac / SCALE, t1.dec);
+      $("#est").textContent = frac >= SCALE ? "Your whole position." : `${(Number(frac) / 1e4).toFixed(2)}% of your position.`;
+    };
+    const fromInput = (el, mine, d, i) => {
+      let raw = 0n;
+      try { raw = fromUnits(el.value || "0", d); } catch { raw = 0n; }
+      frac = mine > 0n ? (raw >= mine ? SCALE : raw * SCALE / mine) : 0n;
+      show_(i);
+    };
+    w0.addEventListener("input", () => fromInput(w0, my0, t0.dec, 0));
+    w1.addEventListener("input", () => fromInput(w1, my1, t1.dec, 1));
+    document.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { frac = BigInt(Math.round(+b.dataset.f * 1e6)); show_(-1); }));
     const calc = () => {
-      const p = Math.max(0, Math.min(100, parseFloat(pc.value) || 0));
-      const shares = v.mine * BigInt(Math.round(p * 100)) / 10000n;
+      const shares = frac >= SCALE ? v.mine : v.mine * frac / SCALE;
       const o0 = v.supply ? v.total0 * shares / v.supply : 0n, o1 = v.supply ? v.total1 * shares / v.supply : 0n;
-      $("#est").textContent = `≈ ${num(toUnits(o0, t0.dec))} ${t0.sym} + ${num(toUnits(o1, t1.dec))} ${t1.sym}`;
       return { shares, o0, o1 };
     };
-    pc.addEventListener("input", calc);
-    $("#all").addEventListener("click", () => { pc.value = "100"; calc(); });
-    calc();
+    show_(-1);
     let done = false;
     $("#go").addEventListener("click", async () => {
       const go = $("#go");
@@ -876,7 +898,7 @@
         st.textContent = "Confirm the withdrawal in your wallet…";
         await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(W.address) });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
-        done = true; go.textContent = "Done"; pc.disabled = true;
+        done = true; go.textContent = "Done"; w0.disabled = w1.disabled = true;
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
       } catch (e) {
         st.textContent = friendly(e);
