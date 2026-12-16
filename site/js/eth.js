@@ -185,7 +185,7 @@
       rpcMap: { [C.chainId]: C.rpc },
       metadata: {
         name: "Pactolus", description: "Uniswap v4 liquidity vaults on Elysium",
-        url: location.origin, icons: [location.origin + "/assets/icon-256.png"],
+        url: location.origin, icons: [location.origin + "/assets/mark-256.png"],
       },
     });
     wcProv.on("disconnect", () => { if (W.provider === wcProv) disconnect(); });
