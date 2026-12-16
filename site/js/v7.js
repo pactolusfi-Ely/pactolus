@@ -165,7 +165,7 @@
         <div class="v7acts"><button class="btn gold" id="stIn">Stake</button><button class="btn" id="stOut" ${mine > 0n ? "" : "disabled"}>Unstake</button>
           <button class="btn" id="stClaim" ${eH || eU ? "" : "disabled"}>Claim rewards</button></div>
         <p class="err small" id="stSt"></p></div>`}
-      <p class="muted small">All of the Pactolus performance fee from the vaults goes to stakers, paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.
+      <p class="muted small">75% of the Pactolus performance fee from the vaults goes to stakers (the other 25% to each vault's creator), paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.
         No lock: unstake any time. The staking and fee contracts have no owner and no admin keys.</p>`;
     $("#stConnect")?.addEventListener("click", () => window.UI.openWallets(() => stake(el)));
     if (!me) return;

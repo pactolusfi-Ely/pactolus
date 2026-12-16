@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261216v43">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261216v44">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -84,7 +84,7 @@
         </ul>
         <p>Pactolus does not run its own exchange. Trades still happen in the ordinary Uniswap v4 pools that wallets and aggregators already route to, so the vault earns from volume that already exists on Elysium.</p>
         <figure class="diagram">
-          <svg viewBox="0 0 640 260" role="img" aria-label="You deposit HYPE and USDC into the vault and get shares; the vault provides liquidity to the Uniswap pool; traders' fees come back; 90% stays with vault holders, 10% goes to PCTLS stakers">
+          <svg viewBox="0 0 640 260" role="img" aria-label="You deposit HYPE and USDC into the vault and get shares; the vault provides liquidity to the Uniswap pool; traders' fees come back; 90% stays with vault holders; of the 10% performance fee, 75% goes to PCTLS stakers and 25% to the vault's creator">
             <rect x="10" y="64" width="120" height="64" class="bx"/>
             <text x="70" y="91" class="h">YOU</text><text x="70" y="112" class="tx">HYPE + USDC</text>
             <rect x="225" y="52" width="190" height="88" class="bx g"/>
@@ -100,7 +100,7 @@
             <rect x="80" y="196" width="230" height="56" class="bx o"/>
             <text x="195" y="219" class="h">90% · VAULT HOLDERS</text><text x="195" y="240" class="tx">compounds, or paid out as income</text>
             <rect x="340" y="196" width="230" height="56" class="bx g"/>
-            <text x="455" y="219" class="h">10% · PCTLS STAKERS</text><text x="455" y="240" class="tx">via the fee router and staking</text>
+            <text x="455" y="219" class="h">10% · PERFORMANCE FEE</text><text x="455" y="240" class="tx">75% to PCTLS stakers · 25% to creator</text>
           </svg>
           <figcaption>The whole loop. Your deposit is never charged: the 10% is taken only from the swap fees the vault earns.</figcaption>
         </figure>
@@ -307,7 +307,7 @@
           <tr><th>Deposit fee</th><td>None</td></tr>
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
-          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code>, which converts it to HYPE / USDC and pays <b>all of it to $PCTLS stakers</b> (see <a href="#staking">Staking</a>). On a <b>community vault</b>, 25% of the performance fee goes to the person who opened it.</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code>, which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of the performance fee goes to stakers and <b>25%</b> to the vault's creator: the Pactolus treasury on Pactolus vaults, the person who opened it on a community vault. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
           <tr><th>Uneven deposits (V6)</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.3%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
           <tr><th>Swap-first deposits</th><td>When the site swaps half of a one-token deposit for you (V4 vaults, or V6 with No swap turned off), 0.15% of the swapped half's output goes to the Pactolus treasury.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
@@ -315,15 +315,17 @@
           <tr><th>Re-centring swap</th><td>When the keeper swaps to rebalance, the vault pays the pool fee on that swap like any trader would. This cost is shared by all holders.</td></tr>
         </table>
         <figure class="diagram">
-          <svg viewBox="0 0 640 130" role="img" aria-label="Of every 100 dollars of swap fees a vault earns, 90 stay with vault holders and 10 go to PCTLS stakers">
+          <svg viewBox="0 0 640 140" role="img" aria-label="Of every 100 dollars of swap fees a vault earns, 90 stay with vault holders, 7.50 go to PCTLS stakers and 2.50 to the vault creator">
             <text x="20" y="24" class="tx l">Every $100 of swap fees a vault earns:</text>
             <rect x="20" y="36" width="538" height="36" class="bar o"/>
-            <rect x="560" y="36" width="60" height="36" class="bar g"/>
+            <rect x="560" y="36" width="44" height="36" class="bar g"/>
+            <rect x="606" y="36" width="14" height="36" class="bar b"/>
             <text x="289" y="59" class="h light">$90 · VAULT HOLDERS</text>
-            <text x="590" y="59" class="h light">$10</text>
+            <text x="582" y="59" class="h light">7.5</text>
             <text x="289" y="96" class="tx">stays in the vault for its holders (or paid out in income mode)</text>
-            <text x="620" y="96" class="tx r">→ PCTLS stakers</text>
-            <text x="20" y="122" class="tx l sm">No deposit fee · no withdrawal fee · no management fee · your deposit itself is never charged</text>
+            <text x="620" y="96" class="tx r sm">$7.50 → PCTLS stakers</text>
+            <text x="620" y="112" class="tx r sm">$2.50 → vault creator</text>
+            <text x="20" y="132" class="tx l sm">No deposit fee · no withdrawal fee · no management fee · your deposit itself is never charged</text>
           </svg>
         </figure>
         <p>If the owner changes the performance fee, fees earned before the change are charged at the old rate.</p>
@@ -435,9 +437,9 @@
 
       <section id="staking">
         <h2>Staking: fee share</h2>
-        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and earn the Pactolus performance fee from every vault. <b>100% of it goes to stakers</b>: no buybacks, no treasury cut.</p>
+        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and earn the Pactolus performance fee from every vault. <b>75% of it goes to stakers</b>, paid in HYPE and USDC; the other 25% goes to the vault's creator (the Pactolus treasury on Pactolus vaults). With the 10% fee: $7.50 to stakers and $2.50 to the creator for every $100 of swap fees.</p>
         <ol>
-          <li><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) goes to the fee router. Fees in HYPE or USDC go straight on; other fee tokens (e.g. KNTQ) are sold for HYPE or USDC in small, price-guarded steps.</li>
+          <li><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) is split: 75% goes to the fee router, 25% to the vault's creator. Fees in HYPE or USDC go straight on; other fee tokens (e.g. KNTQ) are sold for HYPE or USDC in small, price-guarded steps.</li>
           <li><b>Fee router → stakers.</b> The router hands HYPE and USDC to the staking contract, which streams every amount to stakers over 7 days.</li>
           <li><b>Your share.</b> You earn in exact proportion to your share of all staked PCTLS, every second. 1% of the stake earns 1% of the rewards. No tiers, no lock: unstake any time.</li>
           <li><b>PCTLS holder rewards too.</b> Staked PCTLS keeps earning the HYPE that the token itself pays its holders; it is added to the stakers' stream.</li>
@@ -450,7 +452,7 @@
             <line x1="137" y1="40" x2="186" y2="84" class="ar g" marker-end="url(#ahg)"/>
             <line x1="137" y1="96" x2="186" y2="96" class="ar g" marker-end="url(#ahg)"/>
             <line x1="137" y1="152" x2="186" y2="108" class="ar g d" marker-end="url(#ahg)"/>
-            <text x="160" y="190" class="tx sm">10% of fees</text>
+            <text x="160" y="190" class="tx sm">7.5% of swap fees</text>
             <rect x="190" y="56" width="140" height="80" class="bx"/>
             <text x="260" y="80" class="h">FEE ROUTER</text><text x="260" y="100" class="tx sm">sells KNTQ etc.</text><text x="260" y="117" class="tx sm">into HYPE + USDC</text>
             <line x1="332" y1="96" x2="376" y2="96" class="ar g" marker-end="url(#ahg)"/>
@@ -503,10 +505,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261216v43"></script>
-  <script src="js/config.js?v=20261216v43"></script>
-  <script src="js/eth.js?v=20261216v43"></script>
-  <script src="js/poolmath.js?v=20261216v43"></script>
-  <script src="js/wallet.js?v=20261216v43"></script>
+  <script src="js/nav.js?v=20261216v44"></script>
+  <script src="js/config.js?v=20261216v44"></script>
+  <script src="js/eth.js?v=20261216v44"></script>
+  <script src="js/poolmath.js?v=20261216v44"></script>
+  <script src="js/wallet.js?v=20261216v44"></script>
 </body>
 </html>
