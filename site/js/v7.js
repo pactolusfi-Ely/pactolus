@@ -165,8 +165,12 @@
         <div class="v7acts"><button class="btn gold" id="stIn">Stake</button><button class="btn" id="stOut" ${mine > 0n ? "" : "disabled"}>Unstake</button>
           <button class="btn" id="stClaim" ${eH || eU ? "" : "disabled"}>Claim rewards</button></div>
         <p class="err small" id="stSt"></p></div>`}
-      <p class="muted small">75% of the Pactolus performance fee from the vaults goes to stakers (the other 25% to each vault's creator), paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.
-        No lock: unstake any time. The staking and fee contracts have no owner and no admin keys.</p>`;
+      <div class="unstake-note"><b>Unstake any time.</b>
+        <ul><li>No lock and no waiting period: take out some or all of your PCTLS whenever you want.</li>
+          <li>Nobody can stop it, not even Pactolus: the staking contract has no owner, no pause and no upgrade.</li>
+          <li>Unstaking does not lose your rewards: what you earned stays yours to claim.</li>
+          <li>Even if this site is offline, you can unstake on the <a href="${C.explorer}/address/${C.staking}?tab=write_contract" target="_blank" rel="noopener">explorer</a> with <code>unstake</code>.</li></ul></div>
+      <p class="muted small">75% of the Pactolus performance fee from the vaults goes to stakers (the other 25% to each vault's creator), paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.</p>`;
     $("#stConnect")?.addEventListener("click", () => window.UI.openWallets(() => stake(el)));
     if (!me) return;
     const st = (m) => { $("#stSt").textContent = m; };

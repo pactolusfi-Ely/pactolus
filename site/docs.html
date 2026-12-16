@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261216v44">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261216v45">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -466,6 +466,13 @@
           </svg>
           <figcaption>Stake 20% of all staked PCTLS and you receive 20% of the HYPE and USDC, every second, with no lock.</figcaption>
         </figure>
+        <div class="callout"><p><b>Unstake any time.</b></p>
+          <ul>
+            <li><b>No lock, no waiting period.</b> Take out some or all of your PCTLS whenever you want.</li>
+            <li><b>Nobody can stop it.</b> The staking contract has no owner, no pause switch and no upgrade, not even for Pactolus.</li>
+            <li><b>Your rewards stay yours.</b> Unstaking books what you have earned first; claim it before or after.</li>
+            <li><b>No site needed.</b> If pactolus.fun is offline, call <code>unstake(amount)</code> on the staking contract on the explorer. Amounts have 18 decimals: 1 PCTLS = <code>1000000000000000000</code>.</li>
+          </ul></div>
         <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> and the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code> have <b>no owner and no admin keys</b>: nobody can change the split, pause them or take the funds. Anyone can trigger every step, and the keeper does so automatically.</p>
         <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts were reviewed internally and are new: use amounts you can afford to lose.</p>
       </section>
@@ -477,6 +484,7 @@
         <details><summary>Why was my deposit refused with "price is moving fast" or "reference price is refreshing"?</summary><p>The pool price is more than 1.5% from the reference price, or the reference is older than 15 minutes. This usually clears within a few minutes once the keeper posts a new reference.</p></details>
         <details><summary>Can I deposit only one token?</summary><p>Yes. In a V6 vault it goes in as it is, with no swap; the uneven part pays 0.3% to existing holders and can be at most 20% of the vault per deposit. In a V4 vault the site swaps about half for you first. A launch vault holds one token by design.</p></details>
         <details><summary>Why do I get back a different mix of tokens than I put in?</summary><p>Your share of the vault is a share of the position, and the position's token mix changes as price moves through the range. The value of what you get back is your fraction of the vault's total value at that moment.</p></details>
+        <details><summary>Can I always unstake my PCTLS?</summary><p>Yes, at any time, with no lock or waiting period. No one can pause or block it, including Pactolus. Rewards you have earned stay claimable. If the site is down, call <code>unstake</code> on the staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> on the explorer.</p></details>
         <details><summary>What happens if Pactolus disappears?</summary><p>Withdrawals need no keeper, no site and no owner. You can call <code>withdraw</code> on the vault contract directly from a block explorer or any wallet that can send contract calls.</p></details>
         <details><summary>Why only hookless pools?</summary><p>A hook can charge, block or redirect liquidity changes. A vault on a hooked pool is only as safe as that hook's code, so the factory refuses hooked pools unless one has been explicitly reviewed.</p></details>
       </section>
@@ -505,10 +513,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261216v44"></script>
-  <script src="js/config.js?v=20261216v44"></script>
-  <script src="js/eth.js?v=20261216v44"></script>
-  <script src="js/poolmath.js?v=20261216v44"></script>
-  <script src="js/wallet.js?v=20261216v44"></script>
+  <script src="js/nav.js?v=20261216v45"></script>
+  <script src="js/config.js?v=20261216v45"></script>
+  <script src="js/eth.js?v=20261216v45"></script>
+  <script src="js/poolmath.js?v=20261216v45"></script>
+  <script src="js/wallet.js?v=20261216v45"></script>
 </body>
 </html>
