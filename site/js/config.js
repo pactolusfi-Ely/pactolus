@@ -11,12 +11,15 @@ window.PACTOLUS = {
   explorer: "https://elysium.kinetiq.xyz",
   // WalletConnect (Reown) project id: public by design, restricted to pactolus.fun in the Reown dashboard
   wcProjectId: "3991830909071d3127ea93359b67006e",
-  factory: "0xFFD65A99DA2e2bf198FcDf19E01f0a433C66588c",            // v6: v4 + any-ratio deposits + partner vaults
-  factoryVersion: 6,                                                // 6 = open factory with createVaultFor (white-label)
-  moreFactories: ["0x404cDED4099020B772Be60C1353daBf40a3eFB38"],    // v4: its vaults stay listed and fully usable
-  legacyFactories: [],
-  factoryV5: "0x81eB20914796f83deFAf3970402a89AeF88e8413",          // single-sided (launch) vaults
+  factory: "0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",            // v7: v6 + income mode, fee-tier switch, fees to PCTLS stakers
+  factoryVersion: 7,                                                // 7 = v6 features + V7 tools (income, stop-loss)
+  moreFactories: [],
+  legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
+  factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
+  // V7 set: stop-loss / take-profit contract, PCTLS staking (null until deployed: the UI hides these tools)
+  exits: "0x4d7108B347b05b3b4B329C13Efd78551F064d484",
+  staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,
   swapFeeRecipient: "0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639",
@@ -44,4 +47,6 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.has("legacy")) P.legacyFactories = q.get("legacy").split(",").filter(Boolean);
   if (q.get("v5")) P.factoryV5 = q.get("v5");
   if (q.get("modes")) P.launchModes = q.get("modes") === "1";
+  if (q.get("exits")) P.exits = q.get("exits");
+  if (q.get("staking")) P.staking = q.get("staking");
 }

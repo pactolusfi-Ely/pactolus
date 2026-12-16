@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261214v40">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261216v41">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -51,7 +51,7 @@
         <li><a href="#risks">Risks</a></li>
         <li><a href="#contracts">Contracts</a></li>
         <li><a href="#token">$PCTLS token</a></li>
-        <li><a href="#roadmap">Roadmap: flywheel</a></li>
+        <li><a href="#staking">Staking: fee share</a></li>
         <li><a href="#faq">FAQ</a></li>
         <li><a href="#glossary">Glossary</a></li>
       </ol>
@@ -210,7 +210,7 @@
           <tr><th>Deposit fee</th><td>None</td></tr>
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
-          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the Pactolus treasury <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>, which uses it to buy back $PCTLS. On a <b>community vault</b>, 25% of the performance fee goes to the person who opened it.</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code>, which converts it to HYPE / USDC and pays <b>all of it to $PCTLS stakers</b> (see <a href="#staking">Staking</a>). On a <b>community vault</b>, 25% of the performance fee goes to the person who opened it.</td></tr>
           <tr><th>Uneven deposits (V6)</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.3%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
           <tr><th>Swap-first deposits</th><td>When the site swaps half of a one-token deposit for you (V4 vaults, or V6 with No swap turned off), 0.15% of the swapped half's output goes to the Pactolus treasury.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
@@ -276,20 +276,18 @@
           <tr><th>Uniswap v4 PoolManager</th><td><code>0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1</code></td></tr>
           <tr><th>Uniswap v4 StateView</th><td><code>0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE</code></td></tr>
           <tr><th>$PCTLS token</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
-          <tr><th>PactolusFactoryV6 (any-mix vaults)</th><td><code>0xFFD65A99DA2e2bf198FcDf19E01f0a433C66588c</code></td></tr>
-          <tr><th>Vault implementation (V6)</th><td><code>0x369A90D76C00F9f98dB97D00Fa81a363C4150E9B</code></td></tr>
-          <tr><th>PactolusPricer (V6 deposit pricing)</th><td><code>0xF9f13075f02EF228CA35B96Dc8C4719bCaB6F232</code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3% V6 (official)</th><td><code>0x7690aE0e4b302BB35c15A5be9853E1eC782d2e15</code></td></tr>
-          <tr><th>PactolusFactoryV52 (launch vaults)</th><td><code>0x81eB20914796f83deFAf3970402a89AeF88e8413</code></td></tr>
-          <tr><th>Launch vault implementation</th><td><code>0x27732800283Be83FE2432042713D01D63D1D5172</code></td></tr>
-          <tr><th>PactolusFactoryV4</th><td><code>0x404cDED4099020B772Be60C1353daBf40a3eFB38</code></td></tr>
-          <tr><th>Vault implementation (v4)</th><td><code>0xB1661208eeD9320549A6c2b295314e521eb8C55E</code></td></tr>
-          <tr><th>Vault HYPE/KNTQ 0.3% (official)</th><td><code>0xd4B9825a3f166A8021739d53C74c8730B320Ce51</code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3% (official)</th><td><code>0xC8bB2D09438dFC69292969aE07e8B3E48e054f55</code></td></tr>
-          <tr><th>Treasury (fee address)</th><td><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></td></tr>
+          <tr><th>PactolusFactoryV7</th><td><code>0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54</code></td></tr>
+          <tr><th>Vault implementation (V7)</th><td><code>0xFD10809FdEf9aea2955AeDdB2C9892515044dBa8</code></td></tr>
+          <tr><th>Vault module (V7: income, fee-tier switch, admin)</th><td><code>0x0c96dEc8f650E4BB22980cf0FC458e3B849c258F</code></td></tr>
+          <tr><th>PactolusMathV7 (deposit pricing)</th><td><code>0xFE5Cf62B1Df1b506871a73ADb60633029a1994A3</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3% (official)</th><td><code>0x0C7f9Bdf3839f13f164DeDAF2cDDCFBe5eC0f7bC</code></td></tr>
+          <tr><th>Vault HYPE/KNTQ 0.3% (official)</th><td><code>0x5D6508a871568f7385207Fd13A681Ebea97B00Bf</code></td></tr>
+          <tr><th>PactolusExits (stop-loss / take-profit)</th><td><code>0x4d7108B347b05b3b4B329C13Efd78551F064d484</code></td></tr>
+          <tr><th>PactolusStaking (PCTLS staking, no owner)</th><td><code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code></td></tr>
+          <tr><th>PactolusFeeRouter (fee address, no owner)</th><td><code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code></td></tr>
           <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, safety settings and ownership</td></tr>
         </table>
-        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0x404cDED4099020B772Be60C1353daBf40a3eFB38" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of the one verified implementation, so each vault page shows the full code under "Read/Write as proxy". The earlier v1 and v3 vaults (factories <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>, <code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code>) are retired and empty. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
+        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of the one verified implementation, so each vault page shows the full code under "Read/Write as proxy". Earlier versions (factories V1 <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>, V3 <code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code>, V4 <code>0x404cDED4099020B772Be60C1353daBf40a3eFB38</code>, V5 launch <code>0x81eB20914796f83deFAf3970402a89AeF88e8413</code>, V6 <code>0xFFD65A99DA2e2bf198FcDf19E01f0a433C66588c</code>) are retired; withdrawing from them stays possible on the explorer at any time. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
         <h3>PactolusVault: public functions</h3>
         <table class="spec fn">
           <tr><th><code>deposit(amount0Max, amount1Max, minShares, to)</code></th><td>Payable. V6: takes the full amounts in any mix and mints shares to <code>to</code> as described under <a href="#deposit">Depositing</a>. V4: deposits up to the given amounts in the vault's ratio and refunds unused HYPE.</td></tr>
@@ -326,17 +324,17 @@
         <p class="note">The token is not needed to use Pactolus. Pools and vaults work the same with or without it. Holding it gives no claim on vault deposits or fees.</p>
       </section>
 
-      <section id="roadmap">
-        <h2>Roadmap: flywheel</h2>
-        <div class="callout"><b>Planned, not live yet.</b> This describes what we intend to build. Details may change, and nothing here is a promise of returns.</div>
-        <p>The plan is to turn the treasury's share of $PCTLS trading fees into lasting liquidity rather than spending it:</p>
+      <section id="staking">
+        <h2>Staking: fee share</h2>
+        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and earn the Pactolus performance fee from every vault. <b>100% of it goes to stakers</b>: no buybacks, no treasury cut.</p>
         <ol>
-          <li><b>Fees → liquidity.</b> The treasury's share is added, automatically and on a schedule, as liquidity: into a hookless PCTLS/HYPE pool on Uniswap v4, managed by a Pactolus vault that keeps the range centred and compounds fees. (Pactolus vaults only accept hookless pools, so this is a separate pool from the Montra one.)</li>
-          <li><b>Liquidity → fees.</b> That liquidity earns trading fees like any other position, and deepens the market for the token.</li>
-          <li><b>Fees → buybacks.</b> The fees earned are used to buy $PCTLS back on the open market, in small amounts over time rather than one large buy, so the purchases can't be front-run.</li>
+          <li><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) goes to the fee router. Fees in HYPE or USDC go straight on; other fee tokens (e.g. KNTQ) are sold for HYPE or USDC in small, price-guarded steps.</li>
+          <li><b>Fee router → stakers.</b> The router hands HYPE and USDC to the staking contract, which streams every amount to stakers over 7 days.</li>
+          <li><b>Your share.</b> You earn in exact proportion to your share of all staked PCTLS, every second. 1% of the stake earns 1% of the rewards. No tiers, no lock: unstake any time.</li>
+          <li><b>PCTLS holder rewards too.</b> Staked PCTLS keeps earning the HYPE that the token itself pays its holders; it is added to the stakers' stream.</li>
         </ol>
-        <p>A treasury bot will run this the same way the vault keeper runs today. The treasury is <a href="https://elysium.kinetiq.xyz/address/0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639" target="_blank" rel="noopener"><code>0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639</code></a>: it already holds treasury liquidity in both Pactolus vaults and receives the vaults' 10% performance fee. Before the bot goes live we will publish the exact rules (how much goes where, and how often), so anyone can follow every step on-chain.</p>
-        <p class="note">The usual risks apply: liquidity paired with the token loses value if the token's price falls (impermanent loss), fees depend on trading volume, and the contracts involved are unaudited and will start with capped amounts.</p>
+        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> and the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code> have <b>no owner and no admin keys</b>: nobody can change the split, pause them or take the funds. Anyone can trigger every step, and the keeper does so automatically.</p>
+        <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts were reviewed internally and are new: use amounts you can afford to lose.</p>
       </section>
 
       <section id="faq">
@@ -374,10 +372,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261214v40"></script>
-  <script src="js/config.js?v=20261214v40"></script>
-  <script src="js/eth.js?v=20261214v40"></script>
-  <script src="js/poolmath.js?v=20261214v40"></script>
-  <script src="js/wallet.js?v=20261214v40"></script>
+  <script src="js/nav.js?v=20261216v41"></script>
+  <script src="js/config.js?v=20261216v41"></script>
+  <script src="js/eth.js?v=20261216v41"></script>
+  <script src="js/poolmath.js?v=20261216v41"></script>
+  <script src="js/wallet.js?v=20261216v41"></script>
 </body>
 </html>

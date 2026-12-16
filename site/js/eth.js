@@ -126,6 +126,8 @@
     buyLower: "0x3d29715f", buyUpper: "0x0649873f", buyLiquidity: "0x8de03655",
     // V6 two-sided (any-ratio deposits) + white-label
     pricer: "0xa6138ed9", createVaultFor: "0xb9a99cfc", partnerOf: "0xe32c25b8",
+    // V7 (income mode, pool switch; module = delegatecall code)
+    module: "0xb86d5298",
   };
 
   // ---- EIP-6963 wallets

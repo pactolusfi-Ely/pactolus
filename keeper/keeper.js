@@ -13,6 +13,11 @@
 //   FACTORY may list several factories (e.g. v3 and v4); one keeper runs every vault of all of them.
 //   Optional: TICK_MS (30000), DRY_RUN=1, STATUS_FILE (/var/lib/pactolus/keeper.json),
 //             IDLE_BPS (200 = redeploy when >2% of a v4 vault is idle), REDEPLOY_COOLDOWN_MS (30 min)
+//   V7 extras (all optional):
+//     EXITS=0x...       PactolusExits: arm / disarm / fire stop-loss and take-profit orders (anyone may call these)
+//     FEE_ROUTER=0x...  PCTLS staking fee router: poke + convert fee tokens, distribute HYPE/USDC to stakers
+//     INCOME_DAYS (7)   pay income-mode holders of V7 vaults every N days
+//     V7_FROM_BLOCK     block to start scanning IncomeMode events from (the V7 factory's deploy block)
 
 import { createPublicClient, createWalletClient, http, parseAbi, defineChain } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -41,6 +46,39 @@ const TRAIL_COOLDOWN_MS = Number(process.env.TRAIL_COOLDOWN_MS ?? 5 * 60_000);
 const launchAbi = parseAbi(["function trailDue() view returns (bool)", "function trail()",
   "function closeDue() view returns (bool)", "function close()"]);   // closeDue/close: V5.2 LOCK vaults only
 const lastTrail = new Map();
+
+const EXITS = process.env.EXITS || "";
+const FEE_ROUTER = process.env.FEE_ROUTER || "";
+const INCOME_DAYS = Number(process.env.INCOME_DAYS ?? 7);
+const V7_FROM_BLOCK = BigInt(process.env.V7_FROM_BLOCK ?? 0);   // deploy block of the V7 factory (event scan start)
+const ZERO = "0x0000000000000000000000000000000000000000";
+const exitsAbi = parseAbi([
+  "function orderCount() view returns (uint256)",
+  "function orders(uint256) view returns (address owner, address vault, uint256 shares, uint160 lowerSqrtPriceX96, uint160 upperSqrtPriceX96, bool toToken1, uint16 slippageBps, uint64 armedAt)",
+  "function triggered(uint256) view returns (uint8)",
+  "function arm(uint256)", "function disarm(uint256)", "function fire(uint256) returns (uint256, uint256)",
+  "function ARM_DELAY() view returns (uint32)",
+]);
+const routerAbi = parseAbi([
+  "function getRoutedTokens() view returns (address[])",
+  "function routes(address) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, uint160 refSqrtPriceX96, uint64 refUpdatedAt, uint64 lastSwapAt, uint8 agree, uint256 maxSwap)",
+  "function usdc() view returns (address)",
+  "function collect(address[])", "function distribute(address) returns (uint256)", "function poke(address)",
+  "function convert(address,uint256,uint256) returns (uint256,uint256)",
+  "function staking() view returns (address)", "function harvest()",
+]);
+const v7Abi = parseAbi([
+  "function module() view returns (address)",
+  "function incomeOf(address) view returns (uint256, uint256)",
+  "function payIncome(address) returns (uint256, uint256)",
+  "function trialAt() view returns (uint64)", "function trialFee() view returns (uint24)", "function trialTickSpacing() view returns (int24)",
+  "function trialYields() view returns (uint256 cur, uint256 cand)",
+  "function startTrial(uint24, int24)", "function migrate()",
+  "function fee() view returns (uint24)",
+  "function approvedFee() view returns (uint24)", "function approvedTickSpacing() view returns (int24)",
+  "function MIN_TRIAL() view returns (uint32)", "function MAX_TRIAL() view returns (uint32)",
+  "event IncomeMode(address indexed holder, bool on)",
+]);
 
 const elysium = defineChain({
   id: 99901, name: "Elysium", nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
@@ -129,6 +167,16 @@ async function read(vault) {
     v.idle1 = sub(b1, v.owed1 + v.creatorOwed1);
   }
   return v;
+}
+
+/** simulate, send and wait for any contract (abi given) */
+async function sendTo(address, abi, functionName, args, what) {
+  if (DRY) { log(`[dry] ${address} ${what}`); return; }
+  const { request } = await pub.simulateContract({ account, address, abi, functionName, args });
+  const hash = await wallet.writeContract(request);
+  const rc = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+  log(`${address} ${what}: ${rc.status} ${hash}`);
+  if (rc.status !== "success") throw new Error(`${what} reverted`);
 }
 
 async function send(vault, functionName, args, what) {
@@ -278,6 +326,9 @@ async function loop() {
       try { await handle(v); } catch (e) { log(`${v}: ${e.shortMessage ?? e.message}`); }
     }
     await trailLaunchVaults();
+    for (const [name, fn] of [["exits", () => runExits()], ["router", () => runRouter(vaults)], ["v7", () => runV7(vaults)]]) {
+      try { await fn(); } catch (e) { log(`${name}: ${e.shortMessage ?? e.message}`); }
+    }
     writeStatus();
   } catch (e) {
     log("loop:", e.shortMessage ?? e.message);
@@ -310,6 +361,119 @@ async function trailLaunchVaults() {
         log(`${v} ${fn}: ${rc.status} ${hash}`);
       } catch (e) { log(`${v} ${fn}: ${e.shortMessage ?? e.message}`); }
     }
+  }
+}
+
+// ------------------------------------------------------------------ stop-loss / take-profit (PactolusExits)
+/** every open order: arm when triggered, disarm when the price came back, fire after ARM_DELAY. The contract checks
+ *  everything itself (reference + pool past the line, delay, band, price limit); the keeper only calls in time. */
+async function runExits() {
+  if (!EXITS) return;
+  const n = Number(await pub.readContract({ address: EXITS, abi: exitsAbi, functionName: "orderCount" }));
+  if (!n) return;
+  const ids = [...Array(n).keys()];
+  const reads = await pub.multicall({ contracts: ids.flatMap((i) => [
+    { address: EXITS, abi: exitsAbi, functionName: "orders", args: [BigInt(i)] },
+    { address: EXITS, abi: exitsAbi, functionName: "triggered", args: [BigInt(i)] }]), allowFailure: true });
+  for (const i of ids) {
+    const o = reads[2 * i], t = reads[2 * i + 1];
+    if (o.status !== "success" || t.status !== "success") continue;
+    const [, , shares, , , , , armedAt] = o.result;
+    if (shares === 0n) continue;
+    const trig = Number(t.result);
+    try {
+      const expired = armedAt !== 0n && chainNow > Number(armedAt) + 300 + 900; // ARM_DELAY + FIRE_WINDOW
+      if ((armedAt === 0n || expired) && trig) await sendTo(EXITS, exitsAbi, "arm", [BigInt(i)], `arm exit #${i}`);
+      else if (armedAt !== 0n && (!trig || expired)) await sendTo(EXITS, exitsAbi, "disarm", [BigInt(i)], `disarm exit #${i}`);
+      else if (armedAt !== 0n && trig && chainNow >= Number(armedAt) + 300)
+        await sendTo(EXITS, exitsAbi, "fire", [BigInt(i)], `fire exit #${i} (${trig === 1 ? "stop-loss" : "take-profit"})`);
+    } catch (e) { log(`exit #${i}: ${e.shortMessage ?? e.message}`); }
+  }
+}
+
+// ------------------------------------------------------------------ fee router (100% of the protocol fee -> PCTLS stakers)
+let lastCollect = 0;
+async function runRouter(vaults) {
+  if (!FEE_ROUTER) return;
+  // claim the performance fees of every vault that pays the router (failures are skipped on-chain), once a day
+  if (Date.now() - lastCollect > CLAIM_HOURS * 3600_000 && vaults.length) {
+    lastCollect = Date.now();
+    await sendTo(FEE_ROUTER, routerAbi, "collect", [vaults], `collect fees from ${vaults.length} vaults`);
+    // the HYPE that staked PCTLS earns as a PCTLS holder -> stakers' stream
+    try {
+      const staking = await pub.readContract({ address: FEE_ROUTER, abi: routerAbi, functionName: "staking" });
+      await sendTo(staking, routerAbi, "harvest", [], "harvest PCTLS holder HYPE for stakers");
+    } catch (e) { log(`harvest: ${(e.shortMessage ?? e.message).slice(0, 120)}`); }
+  }
+  const tokens = await pub.readContract({ address: FEE_ROUTER, abi: routerAbi, functionName: "getRoutedTokens" });
+  for (const t of tokens) {
+    const r = await pub.readContract({ address: FEE_ROUTER, abi: routerAbi, functionName: "routes", args: [t] });
+    const [, , , , , refAt, lastSwapAt, agree] = r;
+    try {
+      // only routes with something to sell: no gas on pokes for tokens these vaults never pay
+      const bal = await pub.readContract({ address: t, abi: balAbi, functionName: "balanceOf", args: [FEE_ROUTER] });
+      if (bal === 0n) continue;
+      if (chainNow >= Number(refAt) + 30 * 60) { await sendTo(FEE_ROUTER, routerAbi, "poke", [t], `poke ${t}`); continue; }
+      if (agree >= 2 && chainNow >= Number(lastSwapAt) + 30 * 60)
+        await sendTo(FEE_ROUTER, routerAbi, "convert", [t, bal, 1n], `convert ${t}`);
+    } catch (e) { log(`router ${t}: ${(e.shortMessage ?? e.message).slice(0, 120)}`); }
+  }
+  const usdc = await pub.readContract({ address: FEE_ROUTER, abi: routerAbi, functionName: "usdc" });
+  for (const t of [ZERO, usdc]) {
+    const bal = t === ZERO ? await pub.getBalance({ address: FEE_ROUTER })
+      : await pub.readContract({ address: t, abi: balAbi, functionName: "balanceOf", args: [FEE_ROUTER] });
+    if (bal > 0n) {
+      try { await sendTo(FEE_ROUTER, routerAbi, "distribute", [t], `distribute ${t === ZERO ? "HYPE" : "USDC"} ${bal}`); }
+      catch (e) { log(`distribute: ${e.shortMessage ?? e.message}`); }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ V7: income payouts and the fee-tier trial
+const incomeHolders = new Map();   // vault -> Set(holder), from IncomeMode events
+const incomeScanned = new Map();   // vault -> last scanned block
+const lastIncome = new Map();      // vault:holder -> ms
+async function runV7(vaults) {
+  for (const vault of vaults) {
+    let isV7 = false;
+    try { await pub.readContract({ address: vault, abi: v7Abi, functionName: "module" }); isV7 = true; } catch {}
+    if (!isV7) continue;
+    // income-mode holders: follow the events, pay each one every INCOME_DAYS
+    const head = await pub.getBlockNumber();
+    const from = incomeScanned.get(vault) ?? V7_FROM_BLOCK;
+    if (head > from) {
+      const to = head - from > 50_000n ? from + 50_000n : head;   // scan in chunks
+      const logs = await pub.getLogs({ address: vault, event: v7Abi.find((x) => x.name === "IncomeMode"), fromBlock: from, toBlock: to });
+      const set = incomeHolders.get(vault) ?? new Set();
+      for (const l of logs) l.args.on ? set.add(l.args.holder) : set.delete(l.args.holder);
+      incomeHolders.set(vault, set);
+      incomeScanned.set(vault, to + 1n);
+    }
+    for (const h of incomeHolders.get(vault) ?? []) {
+      const k = `${vault}:${h}`;
+      if (Date.now() - (lastIncome.get(k) || 0) < INCOME_DAYS * 86400_000) continue;
+      const [e0, e1] = await pub.readContract({ address: vault, abi: v7Abi, functionName: "incomeOf", args: [h] });
+      lastIncome.set(k, Date.now());
+      if (e0 === 0n && e1 === 0n) continue;
+      try { await sendTo(vault, v7Abi, "payIncome", [h], `pay income to ${h}`); } catch (e) { log(`income ${h}: ${e.shortMessage ?? e.message}`); }
+    }
+    // fee-tier trial: measure one other tier at a time; move only when the vault itself agrees (>= 25% better)
+    const [trialAt, fee, minT, maxT] = await Promise.all(["trialAt", "fee", "MIN_TRIAL", "MAX_TRIAL"].map((f) =>
+      pub.readContract({ address: vault, abi: v7Abi, functionName: f })));
+    const tAt = Number(trialAt);
+    if (tAt && chainNow < tAt + Number(minT)) continue;                  // trial running
+    if (tAt && chainNow <= tAt + Number(maxT)) {
+      const [cur, cand] = await pub.readContract({ address: vault, abi: v7Abi, functionName: "trialYields" });
+      if (cand > 0n && cand * 10_000n >= cur * 12_500n) {
+        try { await sendTo(vault, v7Abi, "migrate", [], `migrate (candidate ${cand} vs ${cur} per L)`); continue; }
+        catch (e) { log(`${vault} migrate waits: ${(e.shortMessage ?? e.message).slice(0, 100)}`); continue; }
+      }
+    }
+    // (re)start the trial on the one tier the owner approved for this vault (timelocked on-chain); none = nothing to do
+    const [af, ats] = await Promise.all(["approvedFee", "approvedTickSpacing"].map((f) => pub.readContract({ address: vault, abi: v7Abi, functionName: f })));
+    if (!Number(ats)) continue;
+    try { await sendTo(vault, v7Abi, "startTrial", [af, ats], `start fee-tier trial ${Number(af) / 10_000}%`); }
+    catch (e) { log(`${vault} trial: ${(e.shortMessage ?? e.message).slice(0, 100)}`); }
   }
 }
 

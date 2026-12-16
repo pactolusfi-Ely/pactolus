@@ -1037,3 +1037,14 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
   .is-app .app-side { width: min(320px, 86vw); }
 }
 .is-app .side-cat em:empty { display: none; }
+
+/* ------------------------------------------------------------------ V7 tools (income, stop-loss) + staking */
+.is-app .side-cat[data-cat="stake"] .side-ic::before { content: "Σ"; }
+.v7tools .v7row { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line, rgba(0,0,0,.12)); }
+.v7tools .v7row:first-of-type { border-top: 0; }
+.v7tools .v7row p { margin: 4px 0 0; }
+.v7acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.v7order .btn { margin-left: 8px; }
+.stakebox { margin: 16px 0; }
+.stakebox .v7acts { margin-top: 12px; }
+@media (max-width: 760px) { .v7tools .v7row { flex-direction: column; gap: 8px; } }

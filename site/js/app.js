@@ -129,7 +129,9 @@
     // V5.2 single-sided only
     "mode", "closed", "buyLower", "buyUpper", "buyLiquidity",
     // V6 two-sided only: any-ratio deposits
-    "pricer"];
+    "pricer",
+    // V7 only: income mode + stop-loss / take-profit tools
+    "module"];
 
   let vaultTries = 0;
   async function loadVaults() {
@@ -179,7 +181,7 @@
           mode: x.mode ? Number(dec.uint(x.mode)) : (x.trailing && dec.bool(x.trailing) ? 2 : 0), closed: !!(x.closed && dec.bool(x.closed)),
           buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
           buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
-          anyRatio: !!x.pricer,
+          anyRatio: !!x.pricer, v7: !!x.module,
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
       });
@@ -474,6 +476,7 @@
     old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault.", null],
     mine: ["You", "My vaults", "Every vault you hold shares in.", null],
     guide: ["Help", "How it works", "", null],
+    stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and earn the Pactolus fee from every vault, paid in HYPE and USDC.", null],
   };
   // the creator's cut comes from the factory, so the header never disagrees with the contract
   if ($("#appSide") && C.factory) batchCall([{ to: C.factory, data: SEL.creatorShareBps }]).then(([r]) => {
@@ -524,6 +527,8 @@
       const em = a.querySelector("em");
       if (em) em.textContent = loading || (k === "mine" && !W.address) ? "" : n ? n.length : "";
       if (k === "old") a.hidden = !n.length;
+      if (k === "stake") a.hidden = !C.staking;
+      if (k === "single") a.hidden = !C.factoryV5;
     });
 
     const head = (k) => {
@@ -547,9 +552,12 @@
       html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
         : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${lists.mine.length}</dd></div></div>` : "")
           + grid(lists.mine, `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
-    } else html = head(view);
+    } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
+    else html = head(view);
     el.innerHTML = html;
     bindCards(el);
+    if (hit && view.startsWith("v/") && window.V7) window.V7.mount(hit[0], tokenCache[hit[0].c0], tokenCache[hit[0].c1], loadVaults).catch(() => {});
+    if (view === "stake" && window.V7) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
     el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
     $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
@@ -573,6 +581,7 @@
           ${row("Withdraw", "Any time, even when paused")}
         </table>
         <p class="muted small">Unaudited and capped. <a href="#guide">How it works and the risks</a></p></div>
+        ${window.V7 && !v.retired ? window.V7.tools(v) : ""}
       </div>`;
   }
 
