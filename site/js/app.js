@@ -514,6 +514,9 @@
         ${v.retired ? `<button class="btn" data-wd="${i}">Withdraw</button>`
           : `${v.mine > 0n ? `<button class="btn" data-wd="${i}">Withdraw</button>` : ""}<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Soon" : "Deposit"}</button>`}
       </div>
+      ${v.retired || v.launch ? "" : `<details class="calc vrow-calc"><summary>Estimate earnings</summary>
+        <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
+        <p class="calc-out" id="calc${i}"></p></details>`}
       ${toolsBox(v, i)}
     </article>`;
   }

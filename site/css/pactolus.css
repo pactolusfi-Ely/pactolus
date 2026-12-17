@@ -704,6 +704,15 @@ body.embed { background: var(--paper, #f1e6cc); }
 .vault details.calc summary::before { content: "+ "; color: var(--gold-deep); font-weight: 700; }
 .vault details.calc[open] summary::before { content: "− "; }
 .vault details.calc label { margin-top: 8px; }
+/* the same estimate under each phone row */
+.vrow-calc { margin: 0 16px 8px; padding: 8px 0 4px; border-top: 1px dashed var(--line); }
+.vrow-calc summary { cursor: pointer; font-size: 14px; color: var(--ink-2); list-style: none; }
+.vrow-calc summary::-webkit-details-marker { display: none; }
+.vrow-calc summary::before { content: "+ "; color: var(--gold-deep); font-weight: 700; }
+.vrow-calc[open] summary::before { content: "\2212  "; }
+.vrow-calc label { margin-top: 8px; }
+.vrow-calc .calc-out { font-size: 14px; }
+.vrow-calc .calc-out small { font-size: 12.5px; }
 .vault.is-new { border-style: dashed; }
 .vfacts { list-style: none; padding: 0; margin: 18px 0 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 980px; }
 .vfacts li { border-top: 2px solid var(--gold); padding: 8px 2px 0; }
