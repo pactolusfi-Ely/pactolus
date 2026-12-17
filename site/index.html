@@ -11,8 +11,8 @@
   <link rel="apple-touch-icon" href="assets/mark-apple-touch.png?v=3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v46">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v48">
 </head>
 <body>
   <header class="top">
@@ -21,8 +21,6 @@
       <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
     </a>
     <nav id="nav">
-      <a href="/pools">Pools</a>
-      <a href="/app">Vaults</a>
       <a href="/docs">Docs</a>
       <a class="nav-x" href="https://x.com/pactolus_fi" target="_blank" rel="noopener" aria-label="Pactolus on X" title="@pactolus_fi on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.8-6.3L6.5 22H3.4l7.3-8.3L1 2h6.3l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span class="nav-x-txt">X</span></a>
       <a class="nav-x" href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener" aria-label="Pactolus source code on GitHub" title="Source code on GitHub"><svg viewBox="0 0 16 16" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="nav-x-txt">GitHub</span></a>
@@ -33,24 +31,36 @@
     </div>
   </header>
 
-  <section class="hero">
-    <figure class="plate hero-plate">
-      <img src="assets/plates/hero.jpg" alt="King Midas kneels at the river Pactolus as its water turns to gold">
-    </figure>
-    <div class="hero-copy">
-      <p class="eyebrow">Plate I · The river of gold</p>
-      <h1>Let the river<br>work your gold.</h1>
-      <p class="lede">Every swap on Elysium pays a fee to the people who provide its liquidity. Pactolus helps you become one of them: pick a Uniswap v4 pool and add liquidity yourself, or deposit into a vault that keeps your position working for you.</p>
-      <div class="cta">
-        <a class="btn gold" href="/pools">Browse pools</a>
-        <a class="btn" href="/app">Explore vaults</a>
+  <section class="ag-hero">
+    <div class="ag-top">
+      <div class="ag-mark"><p><b>Η ΑΓΟΡΑ</b><span>the agora of liquidity</span></p></div>
+      <h1>Pick a vault. Deposit. It works while you don't.</h1>
+      <div class="ag-sub">
+        <p class="lede">Self-managing Uniswap v4 ranges on Elysium. Fees compound, the range re-centres, and you can exit any minute.</p>
+        <div class="cta">
+        <a class="btn gold" href="/app">Deposit into a vault</a>
+        <a class="btn" href="/pools">Browse pools</a>
       </div>
-      <dl class="tally" id="tally">
+      </div>
+    </div>
+    <div class="ag-row">
+      <dl class="ag-fees">
+        <div><dt>Deposit fee</dt><dd>0%</dd></div>
+        <div><dt>Exit fee</dt><dd>0%</dd></div>
+        <div><dt>Perf. fee</dt><dd>10%<small>of swap fees</small></dd></div>
+        <div><dt>To stakers</dt><dd class="hi">75%</dd></div>
+      </dl>
+      <div class="ag-panel">
+        <div class="ag-panel-h"><b>Live vaults</b><a href="/app">All vaults →</a></div>
+        <div id="vaultMini" class="mini-list"><p class="muted">Reading the treasury…</p></div>
+        <p class="ag-panel-f">Have a pair that isn't here? <a href="/app#community">Open a community vault →</a></p>
+      </div>
+    </div>
+    <dl class="tally ag-tally" id="tally">
         <div><dt>V4 volume · 24h</dt><dd data-k="vol">—</dd></div>
         <div><dt>LP fees paid · 24h</dt><dd data-k="fees">—</dd></div>
         <div><dt>HYPE</dt><dd data-k="hype">—</dd></div>
       </dl>
-    </div>
   </section>
 
   <section class="token-strip" aria-label="$PCTLS token">
@@ -124,10 +134,18 @@
       <p class="muted small">Hookless Uniswap v4 pools by fees earned in the last 24h, with the estimated APR for $10k at ±5%.</p>
       <div id="topPools" class="mini-list"><p class="muted">Gathering the merchants…</p></div>
     </div>
-    <div>
-      <div class="panel-head"><h2>Vaults</h2><a href="/app">All vaults →</a></div>
-      <p class="muted small">Live Pactolus vaults, what they hold and their estimated APR after fees.</p>
-      <div id="vaultMini" class="mini-list"><p class="muted">Reading the treasury…</p></div>
+    <div class="ag-duo">
+      <div class="ag-card">
+        <div class="panel-head"><h2>TVL ranking</h2><a href="/app#ranking">Full ranking →</a></div>
+        <div id="rankMini" class="rank-mini"><p class="muted">Reading…</p></div>
+      </div>
+      <div class="ag-card">
+        <div class="panel-head"><h2>Stake PCTLS</h2><span class="muted small">no lock · unstake any time</span></div>
+        <p class="muted">Of every $100 in swap fees, depositors keep $90. Stakers get $7.50, paid in HYPE and USDC.</p>
+        <div class="splitbar"><i style="flex:90"></i><i style="flex:7.5"></i><i style="flex:2.5"></i></div>
+        <p class="split-k"><span>depositors $90</span><span class="hi">stakers $7.50</span><span>creator $2.50</span></p>
+        <a class="btn" href="/app#stake">Stake</a>
+      </div>
     </div>
   </section>
 
@@ -159,13 +177,21 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261217v46"></script>
-  <script src="js/config.js?v=20261217v46"></script>
-  <script src="js/eth.js?v=20261217v46"></script>
-  <script src="js/poolmath.js?v=20261217v46"></script>
-  <script src="js/wallet.js?v=20261217v46"></script>
-  <script src="js/app.js?v=20261217v46"></script>
+  <script src="js/nav.js?v=20261217v48"></script>
+  <script src="js/config.js?v=20261217v48"></script>
+  <script src="js/eth.js?v=20261217v48"></script>
+  <script src="js/poolmath.js?v=20261217v48"></script>
+  <script src="js/wallet.js?v=20261217v48"></script>
+  <script src="js/app.js?v=20261217v48"></script>
   <script>
+    (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
+      const el = document.getElementById("rankMini");
+      try {
+        const d = await (await fetch("data/leaderboard.json", { cache: "no-store" })).json();
+        const G = ["Α", "Β", "Γ", "Δ", "Ε"], f = (n) => "$" + Math.round(n).toLocaleString("en-US");
+        el.innerHTML = (d.wallets || []).slice(0, 5).map((w, i) => `<a class="rank-row" href="https://elysium.kinetiq.xyz/address/${w.addr}" target="_blank" rel="noopener"><span class="g">${G[i]}</span><code>${w.addr.slice(0, 6)}…${w.addr.slice(-4)}</code><b>${f(w.usd)}</b><span>${(w.share * 100).toFixed(1)}%</span></a>`).join("") || `<p class="muted">No deposits yet.</p>`;
+      } catch { el.innerHTML = `<p class="muted">Not available right now.</p>`; }
+    })();
     document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
       const t = b.querySelector(".ca-tag");
       try { await navigator.clipboard.writeText(b.dataset.copy); t.textContent = "Copied"; } catch { t.textContent = "Select & copy"; }
