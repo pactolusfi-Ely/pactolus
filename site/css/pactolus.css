@@ -1170,7 +1170,7 @@ h1, h2 { letter-spacing: .01em; }
 .ag-fees div:nth-last-child(-n+2) { border-bottom: 0; }
 .ag-fees dt { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .ag-fees dd { margin: 6px 0 0; font-size: 26px; font-weight: 600; }
-.ag-fees dd small { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.ag-fees dd small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); margin: 4px 0 0; white-space: nowrap; }
 .ag-fees dd.hi { color: var(--gold-deep); }
 .ag-side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .ag-panel { background: #2b1d10; color: #f3e9d2; border-radius: 16px; overflow: hidden; }
@@ -1229,7 +1229,7 @@ h1, h2 { letter-spacing: .01em; }
 .ag-sub .lede { margin: 0; max-width: 40em; }
 .ag-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; margin-top: 36px; align-items: stretch; }
 .ag-row .ag-fees { margin: 0; }
-.ag-row .ag-fees div { display: flex; flex-direction: column; justify-content: center; }
+.ag-row .ag-fees div { display: flex; flex-direction: column; justify-content: flex-start; }
 .ag-hero .ag-tally { margin-top: 20px; }
 @media (max-width: 900px) { .ag-row { grid-template-columns: 1fr; } }
 /* header: Docs (+ X, GitHub) sit next to Open dApp; vaults, pools and positions live in the dApp */
