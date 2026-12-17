@@ -108,7 +108,7 @@
       });
     return depthP;
   }
-  const poolUrl = (id) => "/pool?id=" + id.slice(0, 18);
+  const poolUrl = (id) => "https://dexscreener.com/elysium/" + id;
 
   window.PM = { LN, THIN, sqrtAt, esc, usd, pct, num, amt, plain, signed, feeLabel, ago, edge, prep, between, feesInRange, plan, loadDepth, poolUrl };
 })();

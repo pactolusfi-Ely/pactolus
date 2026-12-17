@@ -1255,3 +1255,7 @@ h1, h2 { letter-spacing: .01em; }
 .sw-list button:hover { background: rgba(233,196,106,.15); }
 .sw-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #6b5640); }
 .sw-list small { font-family: var(--mono); color: var(--muted, #6b5640); }
+/* pools removed: ranking + staking side by side */
+.home-lists { grid-template-columns: 1fr !important; }
+.home-lists .ag-duo { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+@media (max-width: 900px) { .home-lists .ag-duo { grid-template-columns: 1fr; } }

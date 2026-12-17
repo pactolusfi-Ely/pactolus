@@ -94,7 +94,7 @@
     const body = show(`<h3>Your wallet</h3><p class="sub">${esc(E.W.name || "Browser wallet")} · Elysium</p>
       <p class="mono-addr">${esc(E.W.address)}</p>
       <div class="acts-col">
-        <a class="btn gold" href="/positions">Your positions</a>
+        <a class="btn gold" href="/app#mine">Your vaults</a>
         <a class="btn" href="${C.explorer}/address/${E.W.address}" target="_blank" rel="noopener">View on explorer</a>
         <button type="button" class="btn ghost" id="discBtn">Disconnect</button>
       </div>`);
@@ -138,8 +138,8 @@
       bar.innerHTML = `<div class="statbar-in">
         <span class="sb-main"><i>Pactolus TVL</i><b>${usd(d.tvl)}</b></span>
         <a href="/app"><i>In vaults</i><b>${usd(d.vaults.tvl)}</b></a>
-        <a href="/positions"><i>Direct positions</i><b>${usd(d.direct.tvl)}</b><small>${d.direct.positions}</small></a>
-        <a href="/pools" class="sb-wide"><i>Elysium v4 volume 24h</i><b>${usd(d.uniswapV4.vol24h)}</b></a>
+        <span><i>Direct positions</i><b>${usd(d.direct.tvl)}</b><small>${d.direct.positions}</small></span>
+        <span class="sb-wide"><i>Elysium v4 volume 24h</i><b>${usd(d.uniswapV4.vol24h)}</b></span>
         <span class="sb-wide"><i>HYPE</i><b>$${(d.hypeUsd || 0).toFixed(2)}</b></span></div>`;
     } catch {}
   }

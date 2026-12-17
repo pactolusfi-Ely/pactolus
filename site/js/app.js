@@ -608,7 +608,7 @@
       <div class="vdetail">${cardOf([v, i])}
         <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
           ${row("Type", v.launch ? `Single-sided (${esc((MODE_BADGE[v.mode] || "fixed range").toLowerCase())})` : v.anyRatio ? "Two-sided · any mix" : "Two-sided")}
-          ${row("Pool", `${esc(t0.sym)} / ${esc(t1.sym)} · Uniswap v4 · ${feeLabel(v.fee)}${pool ? ` · <a href="${window.PM.poolUrl(pool.id)}">pool page</a>` : ""}`)}
+          ${row("Pool", `${esc(t0.sym)} / ${esc(t1.sym)} · Uniswap v4 · ${feeLabel(v.fee)}${pool ? ` · <a href="${window.PM.poolUrl(pool.id)}" target="_blank" rel="noopener">chart</a>` : ""}`)}
           ${row("Vault contract", link(v.addr))}
           ${row("Reviewed", v.official ? "Yes, run by Pactolus" : "No, opened by " + link(v.launch ? v.launcher : v.creator))}
           ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal`)}
@@ -891,7 +891,7 @@
           if (C2[p.i] === NATIVE) left = left > 10n ** 15n ? left - 10n ** 15n : 0n;   // tiny margin for gas
           await depositAmounts(p.i === 0 ? left : got, p.i === 0 ? got : left, true, k, say);
         }
-        st.className = "ok"; st.innerHTML = `Deposited. Your gold is in the river. See it under <a href="/positions">Your positions</a>.`;
+        st.className = "ok"; st.innerHTML = `Deposited. Your gold is in the river. See it under <a href="#mine">My vaults</a>.`;
         S.done = true; S.busy = false;
         btn.textContent = "Done"; btn.disabled = false;
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));

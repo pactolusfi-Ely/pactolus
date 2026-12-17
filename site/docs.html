@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v51">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v52">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -45,7 +45,6 @@
         <li><a href="#reference">The reference price &amp; anchor</a></li>
         <li><a href="#fees">Fees</a></li>
         <li><a href="#agora">Reading the Agora</a></li>
-        <li><a href="#depth">Reading a pool page</a></li>
         <li><a href="#risks">Risks</a></li>
         <li><a href="#contracts">Contracts</a></li>
         <li><a href="#token">$PCTLS token</a></li>
@@ -343,26 +342,6 @@
         </dl>
       </section>
 
-      <section id="depth">
-        <h2>Reading a pool page</h2>
-        <p>Pick any pool in the <a href="/pools">Pools</a> list to open its page. It shows where liquidity actually sits in that pool, what new liquidity would have earned, and lets you add yours. It covers every active Uniswap v4 pool (up to 200, by fees). Every few minutes the indexer reads each pool's initialised ticks within 50% of the current price, directly from the Uniswap v4 StateView contract, and rebuilds the liquidity curve from them.</p>
-        <dl class="defs">
-          <dt>The chart</dt><dd>The USD value of liquidity in each price step around the current price. Bars left of the line are held in the second token of the pair, bars right of it in the first. Tall bars are where trades meet resistance; gaps are where price can move quickly. Hatched areas are outside the scanned window.</dd>
-          <dt>Depth −2% / +2%</dt><dd>The USD of liquidity between the current price and 2% below or above it. This is roughly what a trade has to swap to push price that far.</dd>
-          <dt>Est. APR ±5%</dt><dd>What a new $10k position spread over ±5% around price would have earned over the last 24 hours. The indexer records the price range of every hour, so only fees paid while price was inside that ±5% count. The position then gets its share of those fees in proportion to its liquidity against the liquidity active at today's price. Pools with under $10k of liquidity within ±10% show "thin" instead, because a handful of swaps would dominate the figure.</dd>
-          <dt>Place liquidity</dt><dd>The same estimate for any amount and range you choose, with the token amounts you would need to deposit and how much of the last 24 hours price spent inside the range. Narrow ranges in volatile pools look rich per dollar but are rarely in range, and this shows it. Thin pools show no APR, and a warning appears when your deposit would be a large share of the pool's liquidity. It ignores impermanent loss and the cost of moving the range when price leaves it.</dd>
-        </dl>
-        <h3>Adding liquidity directly</h3>
-        <p>The <b>Add liquidity</b> button puts your tokens straight into the pool through <b>Uniswap's own v4 contracts</b>: the Uniswap v4 PositionManager (<code>0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518</code>) and Uniswap's Permit2 (<code>0x000000000022D473030F116dDEE9F6B43aC78BA3</code>). Pactolus deploys no contract for this and never holds your tokens. You receive a Uniswap position NFT in your wallet.</p>
-        <ol>
-          <li><b>Approve</b> each non-HYPE token for Permit2, once per token.</li>
-          <li><b>Allow</b> the PositionManager to take exactly this deposit's amount through Permit2. The allowance expires after one hour.</li>
-          <li><b>Add liquidity.</b> You deposit at most the amounts shown. If the price moves more than about 0.5% before the transaction lands, Uniswap refuses it and nothing is spent. Unused HYPE is refunded in the same transaction.</li>
-        </ol>
-        <p><b>Paying with one token.</b> In the Add liquidity dialog you can choose <b>Pay with: Only HYPE</b> (or only the other token). Uniswap's own Universal Router (<code>0xa13f7611115752deb2b13813bdde16a5073e4b45</code>) first swaps about half of it into the other token in the same pool, refusing the swap if it would return less than 99% of the quote, and then both go into your position as above. On the swapped half you pay the pool's fee, which goes to the pool's liquidity providers, plus a <b>0.15% Pactolus fee</b> taken from the swap's output inside the same Uniswap router transaction (the way Uniswap's own app charges its fee). Paying with both tokens has no Pactolus fee.</p>
-        <p>Under <b>Your positions</b> you see every Uniswap v4 position in your wallet, on any pool, with its range, what it holds and the fees waiting to be collected. You can collect fees or remove 25–100% of a position at any time; removals are refused if the price moves more than 1% while they are in flight. Unlike a Pactolus vault, a direct position is <b>not</b> moved for you: when price leaves your range it stops earning until you remove it and add again. Only hookless pools can be added from Pactolus.</p>
-      </section>
-
       <section id="risks">
         <h2>Risks</h2>
         <p>Please read these before depositing.</p>
@@ -427,7 +406,7 @@
           <tr><th>Network</th><td>Elysium · chain ID <code>99901</code></td></tr>
           <tr><th>Symbol · decimals</th><td>PCTLS · 18</td></tr>
           <tr><th>Total supply</th><td>1,000,000,000</td></tr>
-          <tr><th>Main pool</th><td>HYPE/PCTLS · Uniswap v4 · Montra hook · <a href="/pool?id=0x1fd3749608ea07bb">pool page</a></td></tr>
+          <tr><th>Main pool</th><td>HYPE/PCTLS · Uniswap v4 · Montra hook · <a href="https://dexscreener.com/elysium/0x1fd3749608ea07bbf735a2e75d7391b16b52683e67d4ead706e065dd76675194" target="_blank" rel="noopener">chart</a></td></tr>
         </table>
         <p>Check the address on the <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Elysium explorer</a> before you buy. This address, the one on <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">@pactolus_fi</a> and the one on this site are the only official ones. Any other token named Pactolus or PCTLS is not ours.</p>
         <p class="note">The token is not needed to use Pactolus. Pools and vaults work the same with or without it. Holding it gives no claim on vault deposits or fees.</p>
@@ -511,10 +490,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261217v51"></script>
-  <script src="js/config.js?v=20261217v51"></script>
-  <script src="js/eth.js?v=20261217v51"></script>
-  <script src="js/poolmath.js?v=20261217v51"></script>
-  <script src="js/wallet.js?v=20261217v51"></script>
+  <script src="js/nav.js?v=20261217v52"></script>
+  <script src="js/config.js?v=20261217v52"></script>
+  <script src="js/eth.js?v=20261217v52"></script>
+  <script src="js/poolmath.js?v=20261217v52"></script>
+  <script src="js/wallet.js?v=20261217v52"></script>
 </body>
 </html>

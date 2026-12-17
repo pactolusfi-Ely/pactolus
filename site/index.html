@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v51">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v52">
 </head>
 <body>
   <header class="top">
@@ -39,7 +39,7 @@
         <p class="lede">Self-managing Uniswap v4 ranges on Elysium. Fees compound, the range re-centres, and you can exit any minute.</p>
         <div class="cta">
         <a class="btn gold" href="/app">Deposit into a vault</a>
-        <a class="btn" href="/pools">Browse pools</a>
+        <a class="btn" href="/app#pactolus">See all vaults</a>
       </div>
       </div>
     </div>
@@ -66,7 +66,7 @@
   <section class="token-strip" aria-label="$PCTLS token">
     <p><b>$PCTLS</b> <span class="muted">· the Pactolus token on Elysium</span></p>
     <button class="ca" type="button" data-copy="0xdcF07e937fc04aC32CA58d5C580753497451e4c0" title="Copy contract address"><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code><span class="ca-tag">Copy</span></button>
-    <p class="token-links"><a href="/pool?id=0x1fd3749608ea07bb">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="/docs#token">About</a></p>
+    <p class="token-links"><a href="https://dexscreener.com/elysium/0x1fd3749608ea07bbf735a2e75d7391b16b52683e67d4ead706e065dd76675194" target="_blank" rel="noopener">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="/docs#token">About</a></p>
   </section>
 
   <section class="section benefits-sec" aria-labelledby="why">
@@ -78,7 +78,7 @@
       <article><span>I</span><h3>Earn from trading, not price</h3><p>Every swap pays the liquidity providers. You don't need the price to go up, only people to trade.</p></article>
       <article><span>II</span><h3>No babysitting</h3><p>Our keeper moves your range back onto the price around the clock, and fees compound on their own.</p></article>
       <article><span>III</span><h3>Nothing sits idle</h3><p>Whatever doesn't fit the range waits in a reserve range right next to the price, still earning.</p></article>
-      <article><span>IV</span><h3>Just bring HYPE</h3><p>One token, one click. Half is swapped for you through Uniswap's own router.</p></article>
+      <article><span>IV</span><h3>Just bring HYPE</h3><p>One token, one click. Part of it is swapped for you through the Troy Router.</p></article>
       <article><span>V</span><h3>Your money, your exit</h3><p>Withdraw any time, even when deposits are paused. Nobody else can move your funds, not even us.</p></article>
       <article><span>VI</span><h3>Honest numbers</h3><p>Every vault shows how it did against just holding, after fees, price moves and everything else.</p></article>
     </div>
@@ -89,21 +89,9 @@
   <section class="section">
     <header class="center-head">
       <p class="eyebrow">Two ways to earn</p>
-      <h2>Choose how hands-on you want to be</h2>
+      <h2>Two ways to earn with Pactolus</h2>
     </header>
     <div class="ways">
-      <article class="vault way">
-        <figure class="plate small"><img src="assets/plates/amphorae.jpg" alt="Amphorae pour gold into channels that join one basin"></figure>
-        <div class="pair"><h3>Pools · do it yourself</h3><span class="badge in">Live</span></div>
-        <p class="sub">You choose the pool and the price range. Your tokens go straight into Uniswap's own contracts and you hold the position as an NFT in your wallet.</p>
-        <ul class="ticks">
-          <li>See where each pool's liquidity sits and what your range would have earned</li>
-          <li>Bring both tokens, or just one: we swap half for you on Uniswap (0.15% fee on that swap only)</li>
-          <li>No Pactolus fee when you bring both tokens; collect or remove any time</li>
-          <li>You move the range yourself when price leaves it</li>
-        </ul>
-        <div class="acts"><a class="btn gold" href="/pools">Browse pools</a></div>
-      </article>
       <article class="vault way">
         <figure class="plate small"><img src="assets/plates/treasury-card.jpg" alt="A scribe counts gold in a temple treasury"></figure>
         <div class="pair"><h3>Vaults · set and forget</h3><span class="badge in">Live · capped</span></div>
@@ -116,24 +104,31 @@
         </ul>
         <div class="acts"><a class="btn gold" href="/app">Explore vaults</a></div>
       </article>
+      <article class="vault way">
+        <figure class="plate small"><img src="assets/plates/amphorae.jpg" alt="Amphorae pour gold into channels that join one basin"></figure>
+        <div class="pair"><h3>Open a vault · earn as creator</h3><span class="badge in">Live</span></div>
+        <p class="sub">Missing a pair? Open a vault for any hookless Uniswap v4 pool on Elysium. It runs on the same keeper and safety limits as ours.</p>
+        <ul class="ticks">
+          <li>Costs gas only; the range starts centred on the current price</li>
+          <li>You earn 25% of the vault's performance fee as its creator, for as long as it runs</li>
+          <li>The other 75% goes to PCTLS stakers</li>
+          <li>Pactolus reviews each new vault before deposits open</li>
+        </ul>
+        <div class="acts"><a class="btn gold" href="/app#community">Open a vault</a></div>
+      </article>
     </div>
   </section>
 
-  <section class="section flow" aria-label="How adding liquidity works">
+  <section class="section flow" aria-label="How a vault deposit works">
     <ol class="flow-row">
-      <li><span>I</span><b>Pick a pool</b><small>Sorted by fees, with an honest APR estimate</small></li>
-      <li><span>II</span><b>Choose a range</b><small>See where liquidity sits and what your range earns</small></li>
-      <li><span>III</span><b>Add liquidity</b><small>Through Uniswap's own contracts, NFT to your wallet</small></li>
-      <li><span>IV</span><b>Collect &amp; manage</b><small>Fees, range status and removal under Positions</small></li>
+      <li><span>I</span><b>Pick a vault</b><small>Each one manages a Uniswap v4 pool, with an honest APR estimate</small></li>
+      <li><span>II</span><b>Deposit</b><small>Type a dollar amount; pay with just HYPE if you like</small></li>
+      <li><span>III</span><b>It works for you</b><small>The keeper keeps the range around the price and compounds fees</small></li>
+      <li><span>IV</span><b>Withdraw any time</b><small>No lock, no exit fee, even when a vault is paused</small></li>
     </ol>
   </section>
 
   <section class="section home-lists">
-    <div>
-      <div class="panel-head"><h2>Top pools today</h2><a href="/pools">All pools →</a></div>
-      <p class="muted small">Hookless Uniswap v4 pools by fees earned in the last 24h, with the estimated APR for $10k at ±5%.</p>
-      <div id="topPools" class="mini-list"><p class="muted">Gathering the merchants…</p></div>
-    </div>
     <div class="ag-duo">
       <div class="ag-card">
         <div class="panel-head"><h2>TVL ranking</h2><a href="/app#ranking">Full ranking →</a></div>
@@ -160,14 +155,14 @@
         <li><b>Price moves cost money.</b> As price moves, a position sells the rising token and holds more of the falling one (impermanent loss). Fees have to outrun that; in a strong trend they may not.</li>
         <li><b>Out of range, no fees.</b> A position only earns while price is inside its range. Narrow ranges earn more per dollar but fall out of range sooner.</li>
         <li><b>Estimates look backwards.</b> APR figures repeat the last 24 hours. Volume changes, and thin pools can show numbers that won't last.</li>
-        <li><b>Vaults are unaudited.</b> The Pactolus vault contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap. Withdrawals always work, even if a vault is paused. Direct liquidity uses only Uniswap's contracts.</li>
+        <li><b>Vaults are unaudited.</b> The Pactolus vault contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap. Withdrawals always work, even if a vault is paused.</li>
       </ul>
       <p><a href="/docs">Read the full documentation →</a></p>
     </div>
   </section>
 
   <footer class="foot">
-    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="/pools">Pools</a> · <a href="/app">Vaults</a> · <a href="/positions">Positions</a> · <a href="/docs">Docs</a> · <a href="/docs#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
+    <p>Pactolus · built on <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">Elysium</a> and Uniswap v4 · <a href="/app">Vaults</a> · <a href="/docs">Docs</a> · <a href="/docs#token">$PCTLS</a> · <a href="https://x.com/pactolus_fi" target="_blank" rel="noopener">X @pactolus_fi</a> · <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a></p>
   </footer>
 
   <dialog id="dlg">
@@ -177,12 +172,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261217v51"></script>
-  <script src="js/config.js?v=20261217v51"></script>
-  <script src="js/eth.js?v=20261217v51"></script>
-  <script src="js/poolmath.js?v=20261217v51"></script>
-  <script src="js/wallet.js?v=20261217v51"></script>
-  <script src="js/app.js?v=20261217v51"></script>
+  <script src="js/nav.js?v=20261217v52"></script>
+  <script src="js/config.js?v=20261217v52"></script>
+  <script src="js/eth.js?v=20261217v52"></script>
+  <script src="js/poolmath.js?v=20261217v52"></script>
+  <script src="js/wallet.js?v=20261217v52"></script>
+  <script src="js/app.js?v=20261217v52"></script>
   <script>
     (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
       const el = document.getElementById("rankMini");

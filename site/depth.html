@@ -7,8 +7,8 @@
   <script>
     // The Depth page became the pool page; keep old links (/depth#0xabc…) working.
     const h = location.hash.slice(1);
-    location.replace(h && h.startsWith("0x") ? "/pool?id=" + encodeURIComponent(h) : "/pools");
+    location.replace(h && h.startsWith("0x") ? "/pool?id=" + encodeURIComponent(h) : "/app");
   </script>
 </head>
-<body><p><a href="/pools">Pactolus pools</a></p></body>
+<body><p><a href="/app">Pactolus</a></p></body>
 </html>
