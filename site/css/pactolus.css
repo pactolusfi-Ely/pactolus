@@ -1294,3 +1294,20 @@ h1, h2 { letter-spacing: .01em; }
   .is-app .app-side .side-top span { font-family: var(--caps); letter-spacing: .2em; font-size: 13px; color: var(--gold-deep); }
   .is-app .app-side .side-close { color: var(--ink); border-color: var(--line); background: rgba(255, 250, 236, .7); width: 44px; height: 44px; }
 }
+
+/* phone homepage, decluttered: one-line stats bar, no repeated numbers or steps, no big plates,
+   "why" as compact two-column tiles, ranking left to the app; nothing wider than the screen */
+@media (max-width: 640px) {
+  .statbar a, .statbar span:not(.sb-main) { display: none; }
+  .ways { grid-template-columns: minmax(0, 1fr); }
+  .ways > * { min-width: 0; }
+  .ag-tally, .section.flow, .way .plate, .how > .plate, .home-lists .ag-card:first-child { display: none !important; }
+  .home-lists .ag-duo { grid-template-columns: minmax(0, 1fr); }
+  .benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+  .benefits article { padding: 14px 14px 12px; }
+  .benefits article span { width: 26px; height: 26px; font-size: 12px; margin-bottom: 8px; }
+  .benefits article h3 { font-size: 15px; margin: 0; line-height: 1.25; }
+  .benefits article p { display: none; }
+  .way .pair { flex-wrap: wrap; gap: 6px 10px; }
+  .way .pair h3 { white-space: normal; font-size: 19px; }
+}
