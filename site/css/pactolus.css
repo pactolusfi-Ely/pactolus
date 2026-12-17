@@ -1259,3 +1259,8 @@ h1, h2 { letter-spacing: .01em; }
 .home-lists { grid-template-columns: 1fr !important; }
 .home-lists .ag-duo { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 @media (max-width: 900px) { .home-lists .ag-duo { grid-template-columns: 1fr; } }
+/* income + stop-loss inside a vault card you hold shares in */
+.v7tools.v7in { margin: 12px 0 4px; padding: 12px 14px; border: 1px solid rgba(90,65,40,.22); border-radius: 10px; background: rgba(255,250,238,.6); }
+.v7tools.v7in .v7row { padding: 8px 0; }
+.v7tools.v7in .v7row + .v7row { border-top: 1px dashed rgba(90,65,40,.25); }
+.v7tools.v7in .v7row p { margin: 4px 0 0; }

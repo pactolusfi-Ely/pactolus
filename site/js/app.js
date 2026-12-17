@@ -327,9 +327,10 @@
       <p class="range-cap">${what}.</p>
       ${v.official ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.launcher}" target="_blank" rel="noopener">${window.UI.short(v.launcher)}</a>. Not reviewed by Pactolus.</p>`}
       ${pending ? `<p class="warn-line">Others can deposit once Pactolus has reviewed it.</p>` : ""}
+      ${toolsBox(v, i)}
       <div class="acts">
         <button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>
-        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits ? `<button class="btn" data-tools="${i}">Stop-loss</button>` : ""}
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : ""}
       </div>
     </article>`;
   }
@@ -430,9 +431,10 @@
       ${v.retired ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
         <p class="calc-out" id="calc${i}"></p></details>`}
+      ${toolsBox(v, i)}
       <div class="acts">
         ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>`}
-        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits ? `<button class="btn" data-tools="${i}">Stop-loss</button>` : ""}
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : ""}
       </div>
     </article>`;
   }
@@ -473,7 +475,7 @@
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
     old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault.", null],
-    mine: ["You", "My vaults", "Every vault you hold shares in.", null],
+    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees as income, or set a stop-loss / take-profit.", null],
     guide: ["Help", "How it works", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     swap: ["Trade · via the Troy Router", "Swap", "Swap any token on Elysium at the best price: every pool between the two is quoted live, and the swap takes the best one or splits across two.", null],
@@ -510,8 +512,9 @@
         <span class="vrow-tvl"><small>TVL</small>${empty ? "—" : usd(tvl)}</span>
         ${v.mine > 0n ? `<span class="vrow-mine">You ${usd(tvl != null ? tvl * share : null)}</span>` : ""}
         ${v.retired ? `<button class="btn" data-wd="${i}">Withdraw</button>`
-          : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Soon" : "Deposit"}</button>`}
+          : `${v.mine > 0n ? `<button class="btn" data-wd="${i}">Withdraw</button>` : ""}<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Soon" : "Deposit"}</button>`}
       </div>
+      ${toolsBox(v, i)}
     </article>`;
   }
 
@@ -560,6 +563,10 @@
     el.innerHTML = html;
     bindCards(el);
     if (hit && view.startsWith("v/") && window.V7) window.V7.mount(hit[0], tokenCache[hit[0].c0], tokenCache[hit[0].c1], loadVaults).catch(() => {});
+    if (window.V7) el.querySelectorAll("[data-v7box]").forEach((box) => {
+      const v = VAULTS[box.dataset.v7box];
+      window.V7.mount(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults, box).catch(() => { box.innerHTML = `<p class="muted small">The Elysium RPC is busy; reload in a moment.</p>`; });
+    });
     if (view === "stake" && window.V7) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
     if (view === "ranking") renderRanking($("#rankBox"));
     if (view === "swap" && window.SWAPR) window.SWAPR.render($("#swapBox"));
@@ -596,6 +603,10 @@
     $("#rankConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
 
+  /** income mode + stop-loss, shown in the card itself for every V7 vault you hold shares in */
+  const toolsIn = (v) => !!(v.v7 && window.V7 && !v.retired && W.address && v.mine > 0n);
+  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}">${window.V7.cached(v) || `<p class="muted small">Reading your income and stop-loss…</p>`}</div>` : "");
+
   /** one vault on its own: the card plus everything worth checking before depositing */
   function vaultDetail([v, i], g) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], pool = poolFor(v);
@@ -604,7 +615,7 @@
     const link = (a) => `<a href="${C.explorer}/address/${a}" target="_blank" rel="noopener"><code>${window.UI.short(a)}</code></a>`;
     return `<p class="crumb"><a href="#${back}">← ${VIEWS[back][1]}</a></p>
       <div class="vd-bar">${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || (v.cap === 0n && !v.launch) ? "disabled" : ""}>Deposit</button>`}
-        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits ? `<button class="btn" data-tools="${i}">Stop-loss</button>` : ""}</div>
+        <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : ""}</div>
       <div class="vdetail">${cardOf([v, i])}
         <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
           ${row("Type", v.launch ? `Single-sided (${esc((MODE_BADGE[v.mode] || "fixed range").toLowerCase())})` : v.anyRatio ? "Two-sided · any mix" : "Two-sided")}
@@ -615,7 +626,7 @@
           ${row("Withdraw", "Any time, even when paused")}
         </table>
         <p class="muted small">Unaudited and capped. <a href="#guide">How it works and the risks</a></p></div>
-        ${window.V7 && !v.retired ? window.V7.tools(v) : ""}
+        ${window.V7 && !v.retired && !toolsIn(v) ? window.V7.tools(v) : ""}
       </div>`;
   }
 

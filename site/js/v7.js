@@ -48,8 +48,11 @@
   /** placeholder on the vault page; filled by mount() */
   const tools = (v) => (v.v7 ? `<div class="vfacts-box v7tools" id="v7tools"><h3>Your tools</h3><p class="muted small">Reading…</p></div>` : "");
 
-  async function mount(v, t0, t1, reload) {
-    const box = $("#v7tools");
+  const LAST = {};   // last tools panel per vault, shown while the 30s refresh re-reads it
+  const cached = (v) => LAST[v.addr] || "";
+
+  async function mount(v, t0, t1, reload, el) {
+    const box = el || $("#v7tools");
     if (!box || !v.v7) return;
     if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to take fees as income or set a stop-loss / take-profit.</p>`; return; }
     const calls = [{ to: v.addr, data: S.incomeMode + enc.addr(W.address) }, { to: v.addr, data: S.incomeOf + enc.addr(W.address) }];
@@ -70,26 +73,27 @@
     const parked = orders.reduce((a, o) => a + o.shares, 0n);
     const pct = (s) => { const all = v.mine + parked; return all > 0n ? (Number(s * 10000n / all) / 100).toFixed(0) + "%" : "—"; };
     const priceNow = human(v.sqrtP, t0, t1);
-    box.innerHTML = `${box.closest("dialog, .dlg, #dlg") ? "" : "<h3>Your tools</h3>"}
+    box.innerHTML = `${box.closest("dialog, .dlg, #dlg") || box.classList.contains("v7in") ? "" : "<h3>Your tools</h3>"}
       <div class="v7row"><div><b>Income mode</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
         <p class="muted small">${on ? "The fees your shares earn are paid out to you (the keeper sends them weekly, or take them now)." : "Fees compound into your position. Turn this on to have them paid out instead."}</p>
         ${on || e0 || e1 ? `<p class="small">Earned, not paid yet: <b>${fmt(units(e0, t0.dec))} ${esc(t0.sym)} + ${fmt(units(e1, t1.dec))} ${esc(t1.sym)}</b></p>` : ""}</div>
-        <div class="v7acts"><button class="btn sm" id="incToggle">${on ? "Turn off" : "Turn on"}</button>
-        ${e0 || e1 ? `<button class="btn sm gold" id="incClaim">Pay out now</button>` : ""}</div></div>
+        <div class="v7acts"><button class="btn sm incToggle">${on ? "Turn off" : "Turn on"}</button>
+        ${e0 || e1 ? `<button class="btn sm gold incClaim">Pay out now</button>` : ""}</div></div>
       <div class="v7row"><div><b>Stop-loss / take-profit</b>
         <p class="muted small">Exit into one token when the price stays below or above your line. Now: ${fmt(priceNow)} ${esc(t1.sym)} per ${esc(t0.sym)}.</p>
         ${orders.map((o) => `<p class="small v7order">${o.lo ? `stop at ≤ <b>${fmt(human(o.lo, t0, t1))}</b>` : ""}${o.lo && o.hi ? " · " : ""}${o.hi ? `take at ≥ <b>${fmt(human(o.hi, t0, t1))}</b>` : ""}
           → ${esc((o.to1 ? t1 : t0).sym)} · ${pct(o.shares)} of your position${o.armed ? ` · <span class="badge">triggering</span>` : ""}
           <button class="btn sm" data-cancel="${o.id}">Cancel</button></p>`).join("")}</div>
-        <div class="v7acts"><button class="btn sm gold" id="exitNew" ${v.mine > 0n && C.exits ? "" : "disabled"}>Add</button></div></div>
-      <p class="err small" id="v7st"></p>`;
-    const st = (m) => { $("#v7st").textContent = m; };
+        <div class="v7acts"><button class="btn sm gold exitNew" ${v.mine > 0n && C.exits ? "" : "disabled"}>Add</button></div></div>
+      <p class="err small v7st"></p>`;
+    if (box.dataset.v7box) LAST[v.addr] = box.innerHTML;
+    const st = (m) => { box.querySelector(".v7st").textContent = m; };
     const run = async (fn) => { try { await fn(); st(""); reload(); } catch (e) { st(err(e)); } };
-    $("#incToggle").addEventListener("click", () => run(async () => {
+    box.querySelector(".incToggle").addEventListener("click", () => run(async () => {
       st("Confirm in your wallet…");
       await sendTx({ to: v.addr, data: S.setIncomeMode + enc.uint(on ? 0n : 1n) });
     }));
-    $("#incClaim")?.addEventListener("click", () => run(async () => {
+    box.querySelector(".incClaim")?.addEventListener("click", () => run(async () => {
       st("Confirm in your wallet…");
       await sendTx({ to: v.addr, data: S.claimIncome + enc.addr(W.address) + enc.uint(0n) + enc.uint(0n) });
     }));
@@ -97,7 +101,7 @@
       st("Confirm in your wallet…");
       await sendTx({ to: C.exits, data: S.cancel + enc.uint(BigInt(b.dataset.cancel)) });
     })));
-    $("#exitNew").addEventListener("click", () => openExit(v, t0, t1, priceNow, reload));
+    box.querySelector(".exitNew").addEventListener("click", () => openExit(v, t0, t1, priceNow, reload));
   }
 
   function openExit(v, t0, t1, now, reload) {
@@ -201,5 +205,5 @@
     mount(v, t0, t1, reload).catch(() => { $("#v7tools").innerHTML = `<p class="muted">The Elysium RPC is busy; try again in a moment.</p>`; });
   }
 
-  window.V7 = { tools, mount, stake, open };
+  window.V7 = { tools, mount, stake, open, cached };
 })();
