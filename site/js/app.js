@@ -393,7 +393,7 @@
   /** what a depositor can bring, in plain words: the first thing that tells two vaults on the same pair apart */
   function depositWith(v, t0, t1) {
     if (v.retired) return "";
-    if (v.anyRatio) return v.supply > 0n
+    if (v.anyRatio) return v.supply > 1000n
       ? `<b>${esc(t0.sym)}</b>, <b>${esc(t1.sym)}</b> or both, in any mix. No swap.`
       : `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b> for the first deposit, then any mix with no swap.`;
     return `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b>, or one of them and the site swaps half for you.`;
@@ -467,8 +467,7 @@
   // ------------------------------------------------------------------ the app (/app): category bar left, its vaults right
   // each category: [eyebrow, title, what it is, create action on top of the page]
   const VIEWS = {
-    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in. \"Any mix\" vaults take just one token, with no swap.",
-      ["pair", "+ Open a two-sided vault", "For a pair that isn't here yet"]],
+    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in. \"Any mix\" vaults take just one token, with no swap.", null],
     community: ["Two tokens · opened by users", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit.",
       ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
@@ -699,8 +698,11 @@
     const px = [priceUsd(v.c0), priceUsd(v.c1)];                       // USD per whole token
     const key = { currency0: v.c0, currency1: v.c1, fee: v.fee, tickSpacing: v.ts, hooks: v.hooks };
     const pool = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && !p.hooks);
-    const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio && v.supply > 0n };
-    const mix = !!v.anyRatio && v.supply > 0n;          // any mix needs a first, balanced deposit to price against
+    // a vault holding only the 1,000 locked starter shares (everyone withdrew) is empty again: no-swap deposits
+    // can be at most 20% of what's inside, so it first needs a balanced deposit, exactly like a new vault
+    const seeded = v.supply > 1000n;
+    const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio && seeded };
+    const mix = !!v.anyRatio && seeded;                 // any mix needs a first, balanced deposit to price against
     const sp = Number(v.sqrtP) / 2 ** 96, pRaw = sp * sp;
     // V6: one token can go in as it is; the unbalanced part may be at most 20% of the vault per deposit
     const vaultUsd = vaultValue(v), capUsd = vaultUsd != null ? vaultUsd * 0.2 : null;
@@ -727,7 +729,7 @@
       const one = S.mode !== "both", i = S.mode;
       show(`<h3>Deposit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
         <div class="field"><span>Pay with</span><div class="zoom paywith" role="group">${modes.map(([m, l]) => `<button type="button" data-mode="${m}" class="${String(m) === String(S.mode) ? "on" : ""}">${l}</button>`).join("")}</div></div>
-        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time.` : ""}</span></label>` : ""}
+        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}</span></label>` : ""}
             <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(toUnits(spendable(i), T[i].dec) * (px[i] || 0))}</button></span>
             <input id="usdIn" inputmode="decimal" placeholder="10" value="10"></label>
             <p class="note" id="eq"></p>`
@@ -812,6 +814,13 @@
     async function depositAmounts(m0, m1, exact, stepBase, say) {
       if (m0 === 0n && m1 === 0n) throw new Error("Enter an amount.");
       if (m0 > S.bal[0] || m1 > S.bal[1]) throw new Error("Amount is above your balance.");
+      if (v.anyRatio && !seeded && v.supply > 0n && v.total0 > 0n && v.total1 > 0n) {
+        // emptied vault (only dust and the locked starter shares): it takes a deposit only in exactly its own
+        // ratio, so put in the largest exact multiple of what it holds; the rest stays in the wallet
+        const k = m0 / v.total0 < m1 / v.total1 ? m0 / v.total0 : m1 / v.total1;
+        if (k === 0n) throw new Error("This vault is empty again and needs both tokens for its next deposit.");
+        m0 = k * v.total0; m1 = k * v.total1; exact = true;
+      }
       // a hair of headroom for price drift between reading and mining (never above the balance)
       const max0 = exact || m0 * 1003n / 1000n > S.bal[0] ? m0 : m0 * 1003n / 1000n;
       const max1 = exact || m1 * 1003n / 1000n > S.bal[1] ? m1 : m1 * 1003n / 1000n;
@@ -826,8 +835,11 @@
       }
       let k = stepBase;
       for (const [c, m] of [[v.c0, max0], [v.c1, max1]]) if (c !== NATIVE) { mark(k, "now"); await ensureAllowance(c, v.addr, m, say); mark(k++, "done"); }
+      const depData = SEL.deposit + enc.uint(max0) + enc.uint(max1) + enc.uint(minShares) + enc.addr(W.address), depValue = v.c0 === NATIVE ? max0 : 0n;
+      // dry-run first: a deposit the vault would refuse fails here with a clear message, not as a wallet gas warning
+      await window.ETH.rpc("eth_call", [{ from: W.address, to: v.addr, data: depData, value: "0x" + depValue.toString(16) }, "latest"]);
       mark(k, "now"); say("Confirm the deposit in your wallet…");
-      await sendTx({ to: v.addr, value: v.c0 === NATIVE ? max0 : 0n, data: SEL.deposit + enc.uint(max0) + enc.uint(max1) + enc.uint(minShares) + enc.addr(W.address) });
+      await sendTx({ to: v.addr, value: depValue, data: depData });
       mark(k, "done");
     }
 
@@ -838,6 +850,11 @@
       const say = (m) => { st.className = "err"; st.textContent = m; };
       btn.disabled = true;
       try {
+        if (S.noswap && S.mode !== "both" && capUsd != null) {
+          // the vault takes one token as it is only up to ~20% of its size per deposit: above that, swap instead
+          const p0 = swapPlan();
+          if (!p0.err && p0.dollars > capUsd * 0.9) { S.noswap = false; say(`Above the ~${usd(capUsd)} no-swap limit, so part is swapped first…`); }
+        }
         if (S.mode === "both") {
           await depositAmounts(fromUnits($("#a0").value || "0", t0.dec), fromUnits($("#a1").value || "0", t1.dec), false, 0, say);
         } else if (S.noswap) {

@@ -613,6 +613,13 @@ def scan_vault_events(st, vaults, tip):
 
 def vault_perf(e, tot0, tot1, supply, usd, a0, a1, pend=(0, 0), perf_bps=0):
     """Since launch, per share: the vault's value now vs holding the launch token mix (both at today's prices)."""
+    if e and 0 < supply <= MIN_SHARES:
+        # everyone withdrew: only the locked starter shares are left. Start over, so the next deposit becomes
+        # the new "first" baseline and fees count from there
+        e.pop("first", None)
+        for k in ("fees0", "fees1", "perf0", "perf1"):
+            e[k] = 0
+        return None
     f = e.get("first") if e else None
     if not f or supply == 0:
         return None
