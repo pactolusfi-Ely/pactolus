@@ -13,12 +13,12 @@ window.PACTOLUS = {
   wcProjectId: "3991830909071d3127ea93359b67006e",
   factory: "0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",            // v7: v6 + income mode, fee-tier switch, fees to PCTLS stakers
   factoryVersion: 7,                                                // 7 = v6 features + V7 tools (income, stop-loss)
-  moreFactories: [],
+  moreFactories: ["0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B"],  // v8: v7 on pools with a reviewed hook (Montra)
   legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
   // V7 set: stop-loss / take-profit contract, PCTLS staking (null until deployed: the UI hides these tools)
-  exits: "0x4d7108B347b05b3b4B329C13Efd78551F064d484",
+  exits: "0xA92d329108eE7aD45527Cff0aF9D5325117AD213",              // ExitsV8: works for v7 and v8 vaults
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,

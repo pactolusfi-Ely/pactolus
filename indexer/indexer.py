@@ -547,7 +547,8 @@ def _hours(st, p, hype_usd):
 
 
 # ---------------------------------------------------------------- Pactolus TVL (vaults + tagged direct positions)
-FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54"]   # V7 only (2026-12-16: all older vaults withdrawn and retired)
+FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pools)
+             "0xd3d4ca4bc6ec2c1220b1c0d7d594f309ac7ad27b"]   # V8 (reviewed hooks: Montra)
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
 T_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"

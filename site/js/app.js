@@ -711,7 +711,7 @@
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], T = [t0, t1], C2 = [v.c0, v.c1];
     const px = [priceUsd(v.c0), priceUsd(v.c1)];                       // USD per whole token
     const key = { currency0: v.c0, currency1: v.c1, fee: v.fee, tickSpacing: v.ts, hooks: v.hooks };
-    const pool = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && !p.hooks);
+    const pool = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && (p.hooks || NATIVE) === v.hooks);
     // a vault holding only the 1,000 locked starter shares (everyone withdrew) is empty again: no-swap deposits
     // can be at most 20% of what's inside, so it first needs a balanced deposit, exactly like a new vault
     const seeded = v.supply > 1000n;
