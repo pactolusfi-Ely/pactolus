@@ -1280,11 +1280,11 @@ h1, h2 { letter-spacing: .01em; }
 .v7tools.v7in .v7row + .v7row { border-top: 1px dashed rgba(90,65,40,.25); }
 .v7tools.v7in .v7row p { margin: 4px 0 0; }
 
-/* phone drawer: fills the whole screen height and starts its content below the header (which keeps the ☰ as close button),
-   so nothing hides its first items and the last ones can be scrolled to, whatever the phone's address bar does */
+/* phone drawer: starts below the header and its key border and scrolls inside its own box, so items never slide under the header;
+   extra room at the bottom lets the last links scroll above a phone browser's bottom toolbar */
 @media (max-width: 960px) {
-  .is-app .app-side { top: 0 !important; bottom: 0; height: 100vh; height: 100dvh;
-    padding-top: calc(var(--drawer-top, 56px) + 4px); padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+  .is-app .app-side { top: calc(var(--drawer-top, 56px) + 9px) !important; bottom: 0; height: auto;
+    padding-top: 4px; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   .is-app .drawer-scrim { top: 0 !important; }
   .is-app .app-side::before { display: none; }
 }
