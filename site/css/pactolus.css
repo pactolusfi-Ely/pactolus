@@ -1280,11 +1280,17 @@ h1, h2 { letter-spacing: .01em; }
 .v7tools.v7in .v7row + .v7row { border-top: 1px dashed rgba(90,65,40,.25); }
 .v7tools.v7in .v7row p { margin: 4px 0 0; }
 
-/* phone drawer: starts below the header and its key border and scrolls inside its own box, so items never slide under the header;
-   extra room at the bottom lets the last links scroll above a phone browser's bottom toolbar */
+/* phone drawer: a full-height panel ABOVE the header with its own "Menu ×" row, so nothing depends on where the
+   header happens to be (phone address bars and the stats bar move it); the list scrolls inside the panel, with
+   room at the bottom so the last links clear a phone browser's bottom toolbar */
 @media (max-width: 960px) {
-  .is-app .app-side { top: calc(var(--drawer-top, 56px) + 9px) !important; bottom: 0; height: auto;
-    padding-top: 4px; padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
-  .is-app .drawer-scrim { top: 0 !important; }
+  .is-app .app-side { top: 0 !important; bottom: 0; height: auto; z-index: 60;
+    padding-top: calc(12px + env(safe-area-inset-top)); padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+  .is-app .drawer-scrim { top: 0 !important; z-index: 55; }
+  .is-app.drawer-open .app { z-index: 20; }   /* the drawer lives in .app (z 1); lift it over the sticky header (z 10) while open */
   .is-app .app-side::before { display: none; }
+  .is-app .app-side .side-top { display: flex !important; align-items: center; justify-content: space-between;
+    padding: 0 14px 12px 24px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .is-app .app-side .side-top span { font-family: var(--caps); letter-spacing: .2em; font-size: 13px; color: var(--gold-deep); }
+  .is-app .app-side .side-close { color: var(--ink); border-color: var(--line); background: rgba(255, 250, 236, .7); width: 44px; height: 44px; }
 }
