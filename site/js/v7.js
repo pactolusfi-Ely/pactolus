@@ -176,7 +176,7 @@
           <li>Nobody can stop it, not even Pactolus: the staking contract has no owner, no pause and no upgrade.</li>
           <li>Unstaking does not lose your rewards: what you earned stays yours to claim.</li>
           <li>Even if this site is offline, you can unstake on the <a href="${C.explorer}/address/${C.staking}?tab=write_contract" target="_blank" rel="noopener">explorer</a> with <code>unstake</code>.</li></ul></div>
-      <p class="muted small">75% of the Pactolus performance fee from the vaults goes to stakers (the other 25% to each vault's creator), paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.</p>`;
+      <p class="muted small">Up to 75% of the Pactolus performance fee from the vaults goes to stakers (the other 25% to each vault's creator; fee tokens the router cannot sell stay in the router), paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.</p>`;
     $("#stConnect")?.addEventListener("click", () => window.UI.openWallets(() => stake(el)));
     if (!me) return;
     const st = (m) => { $("#stSt").textContent = m; };

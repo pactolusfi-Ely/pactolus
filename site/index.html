@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v58">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v59">
 </head>
 <body>
   <header class="top">
@@ -48,7 +48,7 @@
         <div><dt>Deposit fee</dt><dd>0%</dd></div>
         <div><dt>Exit fee</dt><dd>0%</dd></div>
         <div><dt>Perf. fee</dt><dd>10%<small>of swap fees</small></dd></div>
-        <div><dt>To stakers</dt><dd class="hi">75%</dd></div>
+        <div><dt>To stakers</dt><dd class="hi">75%<small>at most</small></dd></div>
       </dl>
       <div class="ag-panel">
         <div class="ag-panel-h"><b>Live vaults</b><a href="/app">All vaults →</a></div>
@@ -111,7 +111,7 @@
         <ul class="ticks">
           <li>Costs gas only; the range starts centred on the current price</li>
           <li>You earn 25% of the vault's performance fee as its creator, for as long as it runs</li>
-          <li>The other 75% goes to PCTLS stakers</li>
+          <li>The other 75% goes to the fee router for PCTLS stakers (fee tokens it has no sale route for stay there)</li>
           <li>Pactolus reviews each new vault before deposits open</li>
         </ul>
         <div class="acts"><a class="btn gold" href="/app#community">Open a vault</a></div>
@@ -172,12 +172,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261217v58"></script>
-  <script src="js/config.js?v=20261217v58"></script>
-  <script src="js/eth.js?v=20261217v58"></script>
-  <script src="js/poolmath.js?v=20261217v58"></script>
-  <script src="js/wallet.js?v=20261217v58"></script>
-  <script src="js/app.js?v=20261217v58"></script>
+  <script src="js/nav.js?v=20261217v59"></script>
+  <script src="js/config.js?v=20261217v59"></script>
+  <script src="js/eth.js?v=20261217v59"></script>
+  <script src="js/poolmath.js?v=20261217v59"></script>
+  <script src="js/wallet.js?v=20261217v59"></script>
+  <script src="js/app.js?v=20261217v59"></script>
   <script>
     (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
       const el = document.getElementById("rankMini");

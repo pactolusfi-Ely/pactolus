@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v58">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v59">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -97,7 +97,7 @@
             <rect x="80" y="196" width="230" height="56" class="bx o"/>
             <text x="195" y="219" class="h">90% · VAULT HOLDERS</text><text x="195" y="240" class="tx">compounds, or paid out as income</text>
             <rect x="340" y="196" width="230" height="56" class="bx g"/>
-            <text x="455" y="219" class="h">10% · PERFORMANCE FEE</text><text x="455" y="240" class="tx">75% to PCTLS stakers · 25% to creator</text>
+            <text x="455" y="219" class="h">10% · PERFORMANCE FEE</text><text x="455" y="240" class="tx">up to 75% to PCTLS stakers · 25% to creator</text>
           </svg>
           <figcaption>The whole loop. Your deposit is never charged: the 10% is taken only from the swap fees the vault earns.</figcaption>
         </figure>
@@ -414,9 +414,9 @@
 
       <section id="staking">
         <h2>Staking: fee share</h2>
-        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and earn the Pactolus performance fee from every vault. <b>75% of it goes to stakers</b>, paid in HYPE and USDC; the other 25% goes to the vault's creator (the Pactolus treasury on Pactolus vaults). With the 10% fee: $7.50 to stakers and $2.50 to the creator for every $100 of swap fees.</p>
+        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and earn the Pactolus performance fee from every vault. <b>Up to 75% of it goes to stakers</b>, paid in HYPE and USDC; the other 25% goes to the vault's creator (the Pactolus treasury on Pactolus vaults). With the 10% fee: up to $7.50 to stakers and $2.50 to the creator for every $100 of swap fees. "Up to" because only fees the router can pay out or sell reach stakers (see below).</p>
         <ol>
-          <li><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) is split: 75% goes to the fee router, 25% to the vault's creator. Fees in HYPE or USDC go straight on; other fee tokens (e.g. KNTQ) are sold for HYPE or USDC in small, price-guarded steps.</li>
+          <li><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) is split: 75% goes to the fee router, 25% to the vault's creator. Fees in HYPE or USDC go straight on; other fee tokens with a sale route (KNTQ, ICE, MONTRA, HERMES) are sold for HYPE or USDC in small, price-guarded steps. Fee tokens without a route (for now EQTSLA, wSPYx and EQTR) stay in the router and do not reach stakers.</li>
           <li><b>Fee router → stakers.</b> The router hands HYPE and USDC to the staking contract, which streams every amount to stakers over 7 days.</li>
           <li><b>Your share.</b> You earn in exact proportion to your share of all staked PCTLS, every second. 1% of the stake earns 1% of the rewards. No tiers, no lock: unstake any time.</li>
           <li><b>PCTLS holder rewards too.</b> Staked PCTLS keeps earning the HYPE that the token itself pays its holders; it is added to the stakers' stream.</li>
@@ -490,10 +490,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261217v58"></script>
-  <script src="js/config.js?v=20261217v58"></script>
-  <script src="js/eth.js?v=20261217v58"></script>
-  <script src="js/poolmath.js?v=20261217v58"></script>
-  <script src="js/wallet.js?v=20261217v58"></script>
+  <script src="js/nav.js?v=20261217v59"></script>
+  <script src="js/config.js?v=20261217v59"></script>
+  <script src="js/eth.js?v=20261217v59"></script>
+  <script src="js/poolmath.js?v=20261217v59"></script>
+  <script src="js/wallet.js?v=20261217v59"></script>
 </body>
 </html>
