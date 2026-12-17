@@ -476,6 +476,7 @@
     old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault.", null],
     mine: ["You", "My vaults", "Every vault you hold shares in.", null],
     guide: ["Help", "How it works", "", null],
+    ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and earn the Pactolus fee from every vault, paid in HYPE and USDC.", null],
   };
   // the creator's cut comes from the factory, so the header never disagrees with the contract
@@ -553,13 +554,44 @@
         : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${lists.mine.length}</dd></div></div>` : "")
           + grid(lists.mine, `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
     } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
+    else if (view === "ranking") html = head(view) + `<div id="rankBox"><p class="muted">Reading…</p></div>`;
     else html = head(view);
     el.innerHTML = html;
     bindCards(el);
     if (hit && view.startsWith("v/") && window.V7) window.V7.mount(hit[0], tokenCache[hit[0].c0], tokenCache[hit[0].c1], loadVaults).catch(() => {});
     if (view === "stake" && window.V7) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
+    if (view === "ranking") renderRanking($("#rankBox"));
     el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
     $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
+  }
+
+  /** TVL ranking: wallets by the USD value of their vault shares (data/leaderboard.json, written by the indexer) */
+  async function renderRanking(box) {
+    let d;
+    try { d = await (await fetch("data/leaderboard.json", { cache: "no-store" })).json(); }
+    catch { box.innerHTML = `<div class="app-empty">The ranking isn't available right now. Try again in a minute.</div>`; return; }
+    if (!box.isConnected) return;
+    const me = (W.address || "").toLowerCase(), list = d.wallets || [];
+    if (!list.length) { box.innerHTML = `<div class="app-empty">No deposits yet. <a href="#pactolus">Be the first</a>.</div>`; return; }
+    const mine = list.find((w) => w.addr === me);
+    const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
+    const rows = list.map((w) => `<tr class="${w.addr === me ? "you" : ""}">
+        <td class="rk">${w.rank <= 3 ? `<span class="medal m${w.rank}">${ROMAN[w.rank - 1]}</span>` : w.rank}</td>
+        <td><a href="${C.explorer}/address/${w.addr}" target="_blank" rel="noopener"><code>${window.UI.short(w.addr)}</code></a>${w.addr === me ? ` <em class="you-tag">You</em>` : ""}</td>
+        <td class="rk-v">${w.vaults.map((x) => `<span>${esc(x.symbol.replace(/^p/, "").replace("-", " / "))}</span>`).join("")}</td>
+        <td class="num"><b>${usd(w.usd)}</b></td>
+        <td class="num rk-sh"><span class="shbar"><i style="width:${Math.max(2, w.share * 100).toFixed(1)}%"></i></span>${(w.share * 100).toFixed(1)}%</td>
+      </tr>`).join("");
+    box.innerHTML = `<div class="app-tiles">
+        <div><dt>Vault TVL</dt><dd>${usd(d.tvl)}</dd></div>
+        <div><dt>Wallets</dt><dd>${d.holders ?? list.length}</dd></div>
+        <div><dt>Your rank</dt><dd>${mine ? `#${mine.rank}` : me ? "—" : `<button type="button" class="rank-cta" id="rankConnect">Connect</button>`}</dd></div>
+      </div>
+      <div class="table-wrap rank-wrap"><table class="pools rank">
+        <thead><tr><th>#</th><th>Wallet</th><th>Vaults</th><th class="num">Value</th><th class="num">Share</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <p class="muted rank-note">Value = your share of each vault's tokens at today's prices. Updated ${ago < 1 ? "just now" : `${ago} min ago`}.</p>`;
+    $("#rankConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
 
   /** one vault on its own: the card plus everything worth checking before depositing */

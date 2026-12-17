@@ -1088,3 +1088,20 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
 .unstake-note { border: 1px solid var(--line); border-left: 3px solid var(--olive); background: rgba(255, 250, 236, .55); padding: 12px 16px; margin: 14px 0; }
 .unstake-note ul { margin: 6px 0 0; padding-left: 20px; }
 .unstake-note li { margin: 3px 0; }
+
+/* TVL ranking */
+.rank-wrap { max-width: 900px; }
+.rank td { vertical-align: middle; }
+.rank .rk { width: 48px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.rank .medal { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-family: var(--caps); font-size: 12px; font-weight: 700; color: var(--ink); border: 1px solid var(--gold-deep); background: rgba(217, 169, 63, .35); }
+.rank .medal.m1 { background: var(--gold); }
+.rank .medal.m3 { background: rgba(217, 169, 63, .18); }
+.rank .rk-v span { display: inline-block; margin: 0 6px 2px 0; padding: 1px 8px; font-size: 13px; border: 1px solid var(--line); background: rgba(255, 250, 236, .7); }
+.rank .rk-sh { width: 150px; }
+.rank .shbar { display: inline-block; width: 70px; height: 6px; margin-right: 8px; vertical-align: middle; background: rgba(226, 207, 166, .5); }
+.rank .shbar i { display: block; height: 100%; background: var(--gold-deep); }
+.rank tr.you { background: rgba(217, 169, 63, .2) !important; box-shadow: inset 3px 0 0 var(--gold-deep); }
+.rank .you-tag { font-style: normal; font-family: var(--caps); font-size: 10px; letter-spacing: .12em; padding: 1px 6px; background: var(--ink); color: var(--paper, #fbf6ea); }
+.rank-note { margin-top: 10px; font-size: 14px; }
+@media (max-width: 760px) { .rank .rk-v, .rank th:nth-child(3) { display: none; } .rank .shbar { display: none; } .rank .rk-sh { width: auto; } }
+.rank-cta { border: 0; padding: 0; background: none; font: inherit; font-size: 18px; color: var(--gold-deep); text-decoration: underline; cursor: pointer; }

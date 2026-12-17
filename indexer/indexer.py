@@ -702,6 +702,53 @@ def build_stats(st, data, state_dir):
             "uniswapV4": {"vol24h": round(uni.get("vol24h", 0), 2), "fees24h": round(uni.get("fees24h", 0), 2)}}
 
 
+DEAD = "0x000000000000000000000000000000000000dead"
+
+
+def scan_vault_holders(st, vaults, tip):
+    """Every address that ever held vault shares (from the share token's Transfer events). Incremental."""
+    hs = st.setdefault("holders", {})
+    start = st.get("holders_last") or VAULTS_FROM_BLOCK - 1
+    if not vaults or start >= tip:
+        return
+    for l in logs_range({"address": vaults, "topics": [T_TRANSFER]}, start + 1, tip):
+        if len(l["topics"]) < 3:
+            continue
+        lst = hs.setdefault(l["address"].lower(), [])
+        for t in l["topics"][1:3]:
+            a = addr(t).lower()
+            if a not in (NATIVE, DEAD) and a not in lst:
+                lst.append(a)
+    st["holders_last"] = tip
+
+
+def build_leaderboard(st, stats):
+    """leaderboard.json: wallets ranked by the USD value they hold in Pactolus vaults right now."""
+    rows = {v["vault"].lower(): v for v in stats["vaults"]["list"]}
+    pairs = [(v, h) for v, hs in st.get("holders", {}).items() if v in rows for h in hs]
+    if not pairs:
+        return {"updated": int(time.time()), "wallets": []}
+    vs = sorted({v for v, _ in pairs})
+    sup = dict(zip(vs, multicall([(v, "0x18160ddd") for v in vs])))
+    bal = multicall([(v, "0x70a08231" + h[2:].rjust(64, "0")) for v, h in pairs])
+    by = {}
+    for (v, h), b in zip(pairs, bal):
+        n, tot = (u(word(b, 0)) if b else 0), (u(word(sup[v], 0)) if sup.get(v) else 0)
+        if n == 0 or tot == 0:
+            continue
+        val = rows[v]["tvl"] * n / tot
+        w = by.setdefault(h, {"addr": h, "usd": 0.0, "vaults": []})
+        w["usd"] += val
+        w["vaults"].append({"vault": v, "symbol": rows[v]["symbol"], "usd": round(val, 2)})
+    total = stats["vaults"]["tvl"] or 0
+    out = sorted(by.values(), key=lambda w: -w["usd"])
+    for i, w in enumerate(out):
+        w["rank"], w["usd"] = i + 1, round(w["usd"], 2)
+        w["share"] = round(w["usd"] / total, 6) if total else 0
+        w["vaults"].sort(key=lambda x: -x["usd"])
+    return {"updated": int(time.time()), "tvl": total, "wallets": out[:200], "holders": len(out)}
+
+
 def hype_usd():
     try:
         return float(_post(HL_API, {"type": "allMids"}, timeout=20)["HYPE"])
@@ -757,11 +804,18 @@ def main():
                     w = [r0[2 + 64 * i: 2 + 64 * (i + 1)] for i in range((len(r0) - 2) // 64)]
                     vs += ["0x" + x[24:] for x in w[2: 2 + int(w[1], 16)]]
             scan_vault_events(st, vs, tip)
+            scan_vault_holders(st, vs, tip)
         except Exception as e:
             print(f"vault events failed: {e}", file=sys.stderr)
         stats = build_stats(st, data, args.state)
         save_json(sp, st)
         save_json(os.path.join(args.out, "stats.json"), stats)
+        try:
+            lb = build_leaderboard(st, stats)
+            save_json(os.path.join(args.out, "leaderboard.json"), lb)
+            print(f"leaderboard: {len(lb['wallets'])} wallets", file=sys.stderr)
+        except Exception as e:
+            print(f"leaderboard failed: {e}", file=sys.stderr)
         print(f"stats: TVL ${stats['tvl']:.2f} (vaults ${stats['vaults']['tvl']:.2f}, {stats['direct']['positions']} direct positions)", file=sys.stderr)
     except Exception as e:
         print(f"stats failed: {e}", file=sys.stderr)
