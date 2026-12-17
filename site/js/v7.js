@@ -158,11 +158,13 @@
     const wH = weekly(r[1]) / 1e18, wU = weekly(r[2]) / 1e6;
     const mine = me ? dec.uint(r[3]) : 0n, share = me ? Number(dec.uint(r[4])) / 100 : 0;
     const eH = me ? dec.uint(r[5]) : 0n, eU = me ? dec.uint(r[6]) : 0n, wallet = me ? dec.uint(r[7]) : 0n;
-    el.innerHTML = `<div class="app-tiles">
-        <div><dt>Total staked</dt><dd>${fmt(units(total, 18))} PCTLS</dd></div>
-        <div><dt>Paid to stakers now</dt><dd>${fmt(wH)} HYPE + ${fmt(wU)} USDC / week</dd></div>
-        ${me ? `<div><dt>Your stake</dt><dd>${fmt(units(mine, 18))} PCTLS · ${share.toFixed(2)}%</dd></div>
-        <div><dt>Your rewards</dt><dd>${fmt(units(eH, 18))} HYPE + ${fmt(units(eU, 6))} USDC</dd></div>` : ""}</div>
+    // short numbers (43.42M) and the unit on its own line, so the tiles stay readable on a phone
+    const big = (x) => (Math.abs(x) >= 1e6 ? (x / 1e6).toFixed(2) + "M" : fmt(x));
+    el.innerHTML = `<div class="app-tiles st-tiles">
+        <div><dt>Total staked</dt><dd>${big(units(total, 18))}</dd><small>PCTLS</small></div>
+        <div><dt>Paid to stakers</dt><dd>${fmt(wH)} <span>HYPE</span><br>${fmt(wU)} <span>USDC</span></dd><small>per week, right now</small></div>
+        ${me ? `<div><dt>Your stake</dt><dd>${big(units(mine, 18))}</dd><small>PCTLS · ${share.toFixed(2)}% of all staked</small></div>
+        <div><dt>Your rewards</dt><dd>${fmt(units(eH, 18))} <span>HYPE</span><br>${fmt(units(eU, 6))} <span>USDC</span></dd><small>ready to claim</small></div>` : ""}</div>
       ${!me ? `<div class="app-empty">Connect a wallet to stake. <button type="button" class="btn gold" id="stConnect">Connect wallet</button></div>` : `
       <div class="vfacts-box stakebox">
         <label class="field"><span>PCTLS <button type="button" id="stMax">Max</button> <small class="muted">wallet ${fmt(units(wallet, 18))} · staked ${fmt(units(mine, 18))}</small></span><input id="stAmt" inputmode="decimal" placeholder="0"></label>

@@ -753,6 +753,10 @@ body.embed { background: var(--paper, #f1e6cc); }
 .app-tiles div { border: 1px solid var(--line); background: rgba(255, 250, 236, .6); padding: 10px 14px; }
 .app-tiles dt { font-family: var(--caps); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
 .app-tiles dd { margin: 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.app-tiles small { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.3; margin-top: 2px; }
+.st-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 980px; }
+.st-tiles dd { line-height: 1.25; overflow-wrap: anywhere; }
+.st-tiles dd span { font-size: .6em; color: var(--ink-2); }
 .app-sub { font-size: 20px; letter-spacing: .04em; margin: 0 0 12px; }
 .paths { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 34px; }
 .path { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--ink); padding: 14px 16px;
@@ -783,10 +787,12 @@ body.embed { background: var(--paper, #f1e6cc); }
   .side-cat em { margin-left: 6px; }
   .vdetail { grid-template-columns: 1fr; }
   .app-tiles dd { font-size: 20px; }
+  .st-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .st-tiles dd { font-size: 18px; }
 }
 .paths { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1250px) { .paths { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .paths { grid-template-columns: 1fr; } .app-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .paths { grid-template-columns: 1fr; } .app-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .st-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .app .app-guide > div > h2:first-child { display: none; }
 
 /* ---- app v2 (/app): slim category bar, create action on top of each category */
@@ -1273,3 +1279,12 @@ h1, h2 { letter-spacing: .01em; }
 .v7tools.v7in .v7row { padding: 8px 0; }
 .v7tools.v7in .v7row + .v7row { border-top: 1px dashed rgba(90,65,40,.25); }
 .v7tools.v7in .v7row p { margin: 4px 0 0; }
+
+/* phone drawer: fills the whole screen height and starts its content below the header (which keeps the ☰ as close button),
+   so nothing hides its first items and the last ones can be scrolled to, whatever the phone's address bar does */
+@media (max-width: 960px) {
+  .is-app .app-side { top: 0 !important; bottom: 0; height: 100vh; height: 100dvh;
+    padding-top: calc(var(--drawer-top, 56px) + 4px); padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+  .is-app .drawer-scrim { top: 0 !important; }
+  .is-app .app-side::before { display: none; }
+}
