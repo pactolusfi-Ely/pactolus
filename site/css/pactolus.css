@@ -1221,3 +1221,37 @@ h1, h2 { letter-spacing: .01em; }
 @media (min-width: 761px) { .top nav { margin-left: auto; } }
 .is-app .side-cat.side-pools .side-ic { font-size: 0; }
 .is-app .side-cat.side-pools .side-ic::before { content: "Π"; font-size: 17px; font-family: var(--serif); font-weight: 600; }
+/* swap via the Troy Router */
+.is-app .side-cat[data-cat="swap"] .side-ic::before { content: "Ξ"; }
+.sw-wrap { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.sw-box { padding: 20px; display: grid; gap: 14px; }
+.sw-tabs { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line, rgba(90,65,40,.3)); border-radius: 10px; overflow: hidden; }
+.sw-tabs button { font: 600 15px Inter, sans-serif; padding: 10px; background: transparent; border: 0; color: inherit; cursor: pointer; }
+.sw-tabs button.on { background: #2b1d10; color: #f5e9cf; }
+.sw-box select, .sw-box input { width: 100%; }
+.sw-routes { display: grid; gap: 6px; }
+.sw-route { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid rgba(90,65,40,.22); border-radius: 10px; font-size: 14px; }
+.sw-route b { margin-left: auto; font-family: var(--mono); font-weight: 500; }
+.sw-route em { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; font-style: normal; color: #2b1d10; background: #e9c46a; padding: 2px 7px; border-radius: 99px; }
+.sw-route.best { border-color: #b5862b; background: rgba(233,196,106,.12); }
+.sw-sum { margin: 0; display: grid; gap: 6px; font-size: 14px; }
+.sw-sum div { display: flex; justify-content: space-between; gap: 12px; }
+.sw-sum dt { color: var(--muted, #6b5640); }
+.sw-sum dd { margin: 0; text-align: right; }
+.sw-go { width: 100%; justify-content: center; }
+.sw-why { margin: 0; }
+@media (max-width: 900px) { .sw-wrap { grid-template-columns: 1fr; } }
+.sw-box select { appearance: none; font: 500 16px Inter, sans-serif; padding: 12px 40px 12px 14px; border: 1px solid rgba(90,65,40,.35); border-radius: 8px; color: inherit;
+  background: #fbf4e4 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%235a4128' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 14px center; }
+.sw-line { display: flex; gap: 8px; align-items: stretch; }
+.sw-line input { flex: 1; min-width: 0; }
+.sw-tok { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; min-width: 120px; justify-content: space-between; font: 600 15px Inter, sans-serif; color: inherit; background: #fbf4e4; border: 1px solid rgba(90,65,40,.35); border-radius: 8px; cursor: pointer; }
+.sw-tok i { font-style: normal; font-size: 12px; opacity: .7; }
+.sw-flip { justify-self: center; width: 36px; height: 36px; margin: -6px 0; border-radius: 50%; border: 1px solid rgba(90,65,40,.35); background: #fbf4e4; color: inherit; font-size: 16px; cursor: pointer; }
+.sw-pick { border: 1px solid rgba(90,65,40,.3); border-radius: 10px; padding: 10px; background: #fbf4e4; display: grid; gap: 8px; }
+.sw-pick input { width: 100%; }
+.sw-list { max-height: 280px; overflow: auto; display: grid; }
+.sw-list button { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; text-align: left; padding: 8px 6px; background: none; border: 0; border-bottom: 1px solid rgba(90,65,40,.12); color: inherit; cursor: pointer; font: 14px Inter, sans-serif; }
+.sw-list button:hover { background: rgba(233,196,106,.15); }
+.sw-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #6b5640); }
+.sw-list small { font-family: var(--mono); color: var(--muted, #6b5640); }

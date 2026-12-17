@@ -477,6 +477,7 @@
     mine: ["You", "My vaults", "Every vault you hold shares in.", null],
     guide: ["Help", "How it works", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
+    swap: ["Trade · via the Troy Router", "Swap", "Swap any token on Elysium at the best price: every pool between the two is quoted live, and the swap takes the best one or splits across two.", null],
     stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and earn the Pactolus fee from every vault, paid in HYPE and USDC.", null],
   };
   // the creator's cut comes from the factory, so the header never disagrees with the contract
@@ -555,12 +556,14 @@
           + grid(lists.mine, `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
     } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
     else if (view === "ranking") html = head(view) + `<div id="rankBox"><p class="muted">Reading…</p></div>`;
+    else if (view === "swap") html = head(view) + `<div id="swapBox"><p class="muted">Loading…</p></div>`;
     else html = head(view);
     el.innerHTML = html;
     bindCards(el);
     if (hit && view.startsWith("v/") && window.V7) window.V7.mount(hit[0], tokenCache[hit[0].c0], tokenCache[hit[0].c1], loadVaults).catch(() => {});
     if (view === "stake" && window.V7) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
     if (view === "ranking") renderRanking($("#rankBox"));
+    if (view === "swap" && window.SWAPR) window.SWAPR.render($("#swapBox"));
     el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
     $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
@@ -686,7 +689,7 @@
   }
 
   /** Vault deposit. Pay with both tokens, or with only one: type a dollar amount, and one click runs it all
-   *  — Uniswap's own Universal Router buys the part of the other token the vault needs (0.15% Pactolus fee on
+   *  — the Troy Router buys the part of the other token the vault needs (0.15% Pactolus fee on
    *  that swap, see config), approvals happen as needed, then both go into the vault at its ratio. */
   async function openDeposit(v) {
     if (v.launch) return openLaunchDeposit(v);
@@ -736,7 +739,7 @@
         <p class="note muted">${one && S.noswap
           ? `Nothing is swapped. The vault takes your ${esc(T[i].sym)} as it is and its keeper puts it to work; the shares are priced at the worse of the pool price and the keeper's reference price, so moving the price around your deposit can't win you anything.`
           : one
-          ? `One click does it all: Uniswap's own router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
+          ? `One click does it all: the Troy Router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
           : mix ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.3% to its other holders.`
           : `Both tokens go in at the vault's current ratio.${v.c0 === NATIVE ? " Unused HYPE is refunded in the same transaction." : ""}${v.anyRatio ? " This vault is empty: the first deposit sets the ratio, after that any mix works." : ""}`}</p>`);
       $("#dlgBody").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode === "both" ? "both" : +b.dataset.mode; render(); }));
@@ -793,7 +796,7 @@
         const p = swapPlan(), o = 1 - S.mode;
         $("#eq").textContent = p.err ? p.err : p.have > 0n
           ? `= ${num(toUnits(p.have, T[p.i].dec))} ${T[p.i].sym}: swap ${num(toUnits(p.swapIn, T[p.i].dec))} for about ${num(p.out / 10 ** T[o].dec)} ${T[o].sym} (price impact ${pct(p.impact)}), deposit the rest with it.` : "";
-        if (C2[S.mode] !== NATIVE) steps.push(`Approve ${T[S.mode].sym} for Uniswap (if needed)`);
+        if (C2[S.mode] !== NATIVE) steps.push(`Approve ${T[S.mode].sym} for the swap (if needed)`);
         steps.push(`Buy ${T[o].sym} with part of your ${T[S.mode].sym}`);
         if (C2[o] !== NATIVE) steps.push(`Approve ${T[o].sym} for the vault (if needed)`);
         if (C2[S.mode] !== NATIVE) steps.push(`Approve ${T[S.mode].sym} for the vault (if needed)`);
@@ -849,18 +852,20 @@
           if (p.impact > 0.05) throw new Error("That swap would move the price more than 5%. Try a smaller amount.");
           const t = C2[p.i], o = 1 - p.i;
           let k = 0;
-          if (t !== NATIVE) {                                              // ERC-20 in: Permit2 for the router
+          const TR = window.SWAPR.ROUTER;                                  // the swap goes through the Troy Router, on this vault's pool
+          if (t !== NATIVE) {                                              // ERC-20 in: a plain approval of this amount
             mark(k, "now");
-            const [al, p2] = await batchCall([LP.callData.erc20Allowance(t, W.address), LP.callData.p2Allowance(t, W.address, LP.ROUTER)].map(([to, data]) => ({ to, data })));
-            if (dec.uint(al) < p.swapIn) { say(`Approve ${T[p.i].sym} for Uniswap's Permit2 in your wallet…`); await sendTx(LP.erc20ApproveTx(t, LP.PERMIT2)); }
-            const pa = LP.dec.p2Allowance(p2);
-            if (pa.amount < p.swapIn || pa.expiration < Date.now() / 1000 + 120) { say(`Allow ${T[p.i].sym} for the swap in your wallet…`); await sendTx(LP.permit2ApproveTx(t, Math.floor(Date.now() / 1000) + 3600, p.swapIn, LP.ROUTER)); }
+            const [al] = await batchCall([{ to: t, data: SEL.allowance + enc.addr(W.address) + enc.addr(TR) }]);
+            if (dec.uint(al) < p.swapIn) { say(`Approve ${T[p.i].sym} for the swap in your wallet…`); await sendTx({ to: t, data: SEL.approve + enc.addr(TR) + enc.uint(p.swapIn) }); }
             mark(k++, "done");
           }
           const before = [...S.bal];
           mark(k, "now"); say(`Confirm the swap (${T[p.i].sym} → ${T[o].sym}) in your wallet…`);
-          await sendTx(LP.swapTx({ key, zeroForOne: p.i === 0, amountIn: p.swapIn, amountOutMin: p.minOut, deadline: BigInt(Math.floor(Date.now() / 1000) + 1200),
-            to: W.address, feeBps: feeTo ? feeBps : 0, feeRecipient: feeTo }));
+          const rBps = feeTo ? Math.min(feeBps, 100) : 0;
+          const data = window.SWAPR.encodeSwap({ tokenIn: t, tokenOut: C2[o], amountIn: p.swapIn, minOut: p.minOut * BigInt(10_000 - rBps) / 10_000n,
+            recipient: W.address, deadline: BigInt(Math.floor(Date.now() / 1000) + 1200), ref: feeTo || NATIVE, refBps: rBps,
+            legs: [{ kind: 0, amountIn: p.swapIn, key: { ...key, hooks: key.hooks || NATIVE } }] });
+          await sendTx({ to: TR, data, value: t === NATIVE ? p.swapIn : 0n });
           mark(k++, "done");
           await readBal();
           const got = S.bal[o] - before[o] > 0n ? S.bal[o] - before[o] : 0n;
