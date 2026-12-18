@@ -6,7 +6,7 @@ pools.json for the site. First run backfills the last 24h (a few minutes).
 
     python3 indexer.py --out ../site/data
 """
-import argparse, json, math, os, sys, time, urllib.request
+import argparse, gzip, json, math, os, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 RPC = os.environ.get("PACTOLUS_RPC", "https://rpc.elysium.kinetiq.xyz")
@@ -765,6 +765,44 @@ def hype_usd():
         return None
 
 
+def save_history(state_dir, data, stats=None, min_vol=1000.0):
+    """Once per hour, append a snapshot of every traded pool (and the Pactolus vaults) to
+    <state>/history/pools-YYYY-MM.jsonl.gz. Private research data for backtests; not served to the site."""
+    now = int(time.time())
+    hour = now - now % 3600
+    hd = os.path.join(state_dir, "history")
+    os.makedirs(hd, exist_ok=True)
+    mark = os.path.join(hd, "last_hour")
+    try:
+        if int(open(mark).read().strip() or 0) >= hour:
+            return 0
+    except (OSError, ValueError):
+        pass
+    rows = []
+    for p in data.get("pools", []):
+        if (p.get("vol24h") or 0) < min_vol and (p.get("depth2") or 0) < 5000:
+            continue
+        rows.append({"id": p.get("id") or p.get("key"), "venue": p.get("venue"),
+                     "s0": p["t0"]["sym"], "s1": p["t1"]["sym"], "a0": p["t0"]["addr"], "a1": p["t1"]["addr"],
+                     "fee": p.get("fee"), "lastFee": p.get("lastFee"), "ts": p.get("tickSpacing"), "hooks": p.get("hooks"),
+                     "tick": p.get("tick"), "price": p.get("price"), "L": p.get("liquidity"),
+                     "swaps24h": p.get("swaps24h"), "vol24h": p.get("vol24h"), "fees24h": p.get("fees24h"),
+                     "depth2": p.get("depth2"), "band10": p.get("band10"), "apr10": p.get("apr10")})
+    vaults = []
+    if stats:
+        for v in (stats.get("vaults") or {}).get("list", []):
+            pf = v.get("perf") or {}
+            vaults.append({"vault": v.get("vault"), "sym": v.get("symbol"), "tvl": v.get("tvl"),
+                           "vsHold": pf.get("vsHold"), "feesUsd": pf.get("feesUsd")})
+    path = os.path.join(hd, time.strftime("pools-%Y-%m.jsonl.gz", time.gmtime(hour)))
+    with gzip.open(path, "at") as f:   # appended gzip members: read with gzip.open(path, "rt")
+        f.write(json.dumps({"t": hour, "hypeUsd": data.get("hypeUsd"), "block": data.get("block"),
+                            "pools": rows, "vaults": vaults}, separators=(",", ":")) + "\n")
+    with open(mark, "w") as f:
+        f.write(str(hour))
+    return len(rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="directory to write pools.json")
@@ -828,6 +866,12 @@ def main():
         print(f"stats: TVL ${stats['tvl']:.2f} (vaults ${stats['vaults']['tvl']:.2f}, {stats['direct']['positions']} direct positions)", file=sys.stderr)
     except Exception as e:
         print(f"stats failed: {e}", file=sys.stderr)
+    try:                                   # hourly pool history for backtests (never blocks the rest)
+        n = save_history(args.state, data, locals().get("stats"))
+        if n:
+            print(f"history: {n} pools", file=sys.stderr)
+    except Exception as e:
+        print(f"history failed: {e}", file=sys.stderr)
     print(f"block {tip}: {len(data['pools'])} pools, {len(data['tokens'])} priced tokens, "
           f"HYPE ${usd:.2f}, {time.time() - t:.1f}s", file=sys.stderr)
 
