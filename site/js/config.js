@@ -17,6 +17,9 @@ window.PACTOLUS = {
   // permissionless community vaults on Montra pools (PactolusCommunityFactory); null until deployed (UI hides it)
   communityFactory: "0x58e818697231845C458cF3fB69542d7808378AA2",
   montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
+  // Pactolus vaults on Nest's Uniswap v4 pools (PactolusFactoryNest); null until deployed (UI hides it)
+  nestFactory: null,
+  whype: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",            // Nest pools use wrapped HYPE
   legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
@@ -53,4 +56,5 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
   if (q.get("cf")) P.communityFactory = q.get("cf");
+  if (q.get("nf")) P.nestFactory = q.get("nf");
 }

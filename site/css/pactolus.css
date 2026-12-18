@@ -684,6 +684,10 @@ body.embed { background: var(--paper, #f1e6cc); }
 .embed-foot { margin-top: 22px; font-size: 14px; color: var(--muted); }
 .embed .btn.gold { background: var(--gold-deep); border-color: var(--gold-deep); color: #fff; }
 .badge.anymix { color: var(--olive); background: rgba(120, 140, 70, .12); }
+.badge.nest { color: var(--ink); background: rgba(90, 110, 160, .14); }
+.wrapbox { padding: 10px 12px; border: 1px solid var(--line, rgba(0,0,0,.1)); border-radius: 10px; }
+.wraprow { display: flex; gap: 8px; margin-top: 8px; }
+.wraprow input { flex: 1; min-width: 0; }
 
 /* ---- vaults page v2: grouped sections, clear cards */
 .vgroups { display: grid; gap: 34px; }

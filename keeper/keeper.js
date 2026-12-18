@@ -48,6 +48,13 @@ const TRAIL_COOLDOWN_MS = Number(process.env.TRAIL_COOLDOWN_MS ?? 5 * 60_000);
 // not opened within COMMUNITY_IDLE_DAYS of creation, or opened and still empty after that long.
 const COMMUNITY_FACTORIES = (process.env.COMMUNITY_FACTORY || "").split(",").map((a) => a.trim()).filter(Boolean);
 const COMMUNITY_IDLE_DAYS = Number(process.env.COMMUNITY_IDLE_DAYS ?? 3);
+// Nest factories (PactolusFactoryNest): V8 vaults on Nest's Uniswap v4 pools, kept like the others. Every
+// NEST_GUARD_MS the keeper also checks whether Nest upgraded a vault's pool hook to an implementation Pactolus has
+// not approved, and if so calls pauseIfHookChanged (deposits / keeper moves stop, withdrawals stay open).
+const NEST_FACTORIES = (process.env.NEST_FACTORY || "").split(",").map((a) => a.trim()).filter(Boolean);
+const NEST_GUARD_MS = Number(process.env.NEST_GUARD_MS ?? 5 * 60_000);
+const nestAbi = parseAbi(["function allVaults() view returns (address[])", "function hookChanged(address) view returns (bool)",
+  "function pauseIfHookChanged(address)"]);
 const communityAbi = parseAbi(["function allVaults() view returns (address[])", "function opened(address) view returns (bool)",
   "function createdAt(address) view returns (uint64)", "function capFor(address) view returns (uint256)",
   "function WARMUP() view returns (uint32)", "function open(address)", "function syncCap(address)"]);
@@ -337,6 +344,13 @@ async function loop() {
       catch (e) { const m = e.shortMessage ?? e.message; if (factoryErr.get(f) !== m) { factoryErr.set(f, m); log(`community ${f}: ${m}`); } }
     }
     vaults.push(...community.map((c) => c.vault));
+    const nest = [];
+    for (const f of NEST_FACTORIES) {
+      try { for (const v of await pub.readContract({ address: f, abi: nestAbi, functionName: "allVaults" })) nest.push({ factory: f, vault: v }); }
+      catch (e) { const m = e.shortMessage ?? e.message; if (factoryErr.get(f) !== m) { factoryErr.set(f, m); log(`nest ${f}: ${m}`); } }
+    }
+    try { await guardNest(nest); } catch (e) { log(`nest guard: ${(e.shortMessage ?? e.message).slice(0, 120)}`); }
+    vaults.push(...nest.map((n) => n.vault));
     for (const v of vaults) {
       try { await handle(v); } catch (e) { log(`${v}: ${e.shortMessage ?? e.message}`); }
     }
@@ -352,6 +366,21 @@ async function loop() {
     log("loop:", e.shortMessage ?? e.message);
   }
   setTimeout(loop, TICK_MS);
+}
+
+/** pause Nest vaults whose pool hook was upgraded to an implementation Pactolus has not approved */
+let nestGuardAt = 0;
+async function guardNest(nest) {
+  if (!nest.length || Date.now() - nestGuardAt < NEST_GUARD_MS) return;
+  nestGuardAt = Date.now();
+  for (const { factory, vault } of nest) {
+    const changed = await pub.readContract({ address: factory, abi: nestAbi, functionName: "hookChanged", args: [vault] });
+    if (!changed) continue;
+    const paused = await pub.readContract({ address: vault, abi: vaultAbi, functionName: "paused" });
+    if (paused) continue;
+    log(`${vault} nest hook upgraded to an unapproved implementation: pausing deposits`);
+    await sendTo(factory, nestAbi, "pauseIfHookChanged", [vault], "nest pauseIfHookChanged");
+  }
 }
 
 /** community vaults worth keeping: young, or opened and holding deposits */
@@ -535,5 +564,5 @@ async function runV7(vaults) {
   }
 }
 
-log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${LAUNCH_FACTORIES.length ? ` · launch ${LAUNCH_FACTORIES.join(", ")}` : ""}${COMMUNITY_FACTORIES.length ? ` · community ${COMMUNITY_FACTORIES.join(", ")}` : ""}${DRY ? " (dry run)" : ""}`);
+log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${LAUNCH_FACTORIES.length ? ` · launch ${LAUNCH_FACTORIES.join(", ")}` : ""}${COMMUNITY_FACTORIES.length ? ` · community ${COMMUNITY_FACTORIES.join(", ")}` : ""}${NEST_FACTORIES.length ? ` · nest ${NEST_FACTORIES.join(", ")}` : ""}${DRY ? " (dry run)" : ""}`);
 loop();

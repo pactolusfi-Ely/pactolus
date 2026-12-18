@@ -139,7 +139,7 @@
     try {
       // current factory + retired ones (their vaults stay listed, withdraw-only)
       const v5 = C.factoryV5 ? [C.factoryV5] : [];
-      const more = [...(C.moreFactories || []), ...(C.communityFactory ? [C.communityFactory] : [])]; // active, listed normally
+      const more = [...(C.moreFactories || []), ...(C.communityFactory ? [C.communityFactory] : []), ...(C.nestFactory ? [C.nestFactory] : [])]; // active, listed normally
       const facs = [C.factory, ...v5, ...more, ...(C.legacyFactories || [])];
       const lists = await batchCall(facs.map((to) => ({ to, data: SEL.allVaults })));
       // the factory has vaults; an empty answer means the public RPC dropped the call, not "no vaults"
@@ -194,6 +194,7 @@
           buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
           buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
           anyRatio: !!x.pricer, v7: !!x.module,
+          nest: !!C.nestFactory && facOf(a).toLowerCase() === C.nestFactory.toLowerCase(),
           cv: cfInfo.has(a), cvOpened: cfInfo.get(a)?.opened ?? false, cvOpensAt: cfInfo.get(a)?.opensAt ?? 0,
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
@@ -431,7 +432,7 @@
       : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
-      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
+      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 on Elysium)">on Nest</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
         : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
       <div class="vstats">
@@ -443,6 +444,7 @@
       <p class="range-cap">Range ${px(v.lower)} – ${px(v.upper)} ${esc(t1.sym)} per ${esc(t0.sym)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
       ${perfLine(v)}
       ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
+      ${v.nest && v.paused ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
       ${pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
       ${v.retired ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
@@ -745,7 +747,11 @@
     let ratio;
     if (v.supply > 0n && v.total0 > 0n) ratio = Number(v.total1) / Number(v.total0);
     else { const sa = Math.pow(1.0001, v.lower / 2), sb = Math.pow(1.0001, v.upper / 2); const x0 = 1 / sp - 1 / sb, x1 = sp - sa; ratio = x0 > 0 ? x1 / x0 : Infinity; }
-    const readBal = async () => { S.bal = await Promise.all([balanceOf(v.c0, W.address), balanceOf(v.c1, W.address)]); };
+    const WH = (CFG.whype || "").toLowerCase(), wi = C2.findIndex((c) => c.toLowerCase() === WH);
+    const readBal = async () => {
+      S.bal = await Promise.all([balanceOf(v.c0, W.address), balanceOf(v.c1, W.address)]);
+      if (wi >= 0) S.hype = await balanceOf(NATIVE, W.address);
+    };
     await readBal();
     const GAS = 5n * 10n ** 16n;                                         // keep 0.05 HYPE for gas
     const spendable = (i) => C2[i] === NATIVE ? (S.bal[i] > GAS ? S.bal[i] - GAS : 0n) : S.bal[i];
@@ -763,6 +769,9 @@
       const modes = [[0, `Only ${esc(t0.sym)}`], [1, `Only ${esc(t1.sym)}`], ["both", `${esc(t0.sym)} + ${esc(t1.sym)}`]];
       const one = S.mode !== "both", i = S.mode;
       show(`<h3>Deposit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
+        ${wi >= 0 ? `<div class="field wrapbox"><span>This pool uses WHYPE (wrapped HYPE, 1:1). You have ${num(toUnits(S.hype || 0n, 18))} HYPE and ${num(toUnits(S.bal[wi], 18))} WHYPE.</span>
+          <div class="wraprow"><input id="wrapIn" inputmode="decimal" placeholder="HYPE to wrap"><button type="button" class="btn sm" id="wrapGo">Wrap to WHYPE</button></div>
+          <small class="muted" id="wrapSt"></small></div>` : ""}
         <div class="field"><span>Pay with</span><div class="zoom paywith" role="group">${modes.map(([m, l]) => `<button type="button" data-mode="${m}" class="${String(m) === String(S.mode) ? "on" : ""}">${l}</button>`).join("")}</div></div>
         ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}</span></label>` : ""}
             <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(toUnits(spendable(i), T[i].dec) * (px[i] || 0))}</button></span>
@@ -780,14 +789,28 @@
           : mix ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.3% to its other holders.`
           : `Both tokens go in at the vault's current ratio.${v.c0 === NATIVE ? " Unused HYPE is refunded in the same transaction." : ""}${v.anyRatio ? " This vault is empty: the first deposit sets the ratio, after that any mix works." : ""}`}</p>`);
       $("#dlgBody").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode === "both" ? "both" : +b.dataset.mode; render(); }));
+      $("#wrapGo")?.addEventListener("click", async () => {
+        const ws = $("#wrapSt"), b = $("#wrapGo");
+        try {
+          const amt = fromUnits(($("#wrapIn").value || "0").trim(), 18);
+          if (amt <= 0n) throw new Error("Enter how much HYPE to wrap.");
+          if (amt + GAS > (S.hype || 0n)) throw new Error("Keep a little HYPE for gas: that's more than you can wrap.");
+          b.disabled = true; ws.textContent = "Confirm the wrap in your wallet…";
+          await sendTx({ to: CFG.whype, data: "0xd0e30db0", value: amt });   // WHYPE.deposit()
+          await readBal(); render();
+          $("#wrapSt").innerHTML = `<span class="ok">Wrapped. Your WHYPE is ready to deposit.</span>`;
+        } catch (e) { ws.textContent = friendly(e); b.disabled = false; }
+      });
       if (one) {
         $("#noswap")?.addEventListener("change", (e) => { S.noswap = e.target.checked; render(); });
         $("#usdIn").addEventListener("input", preview);
         $("#maxUsd").addEventListener("click", () => { $("#usdIn").value = (Math.floor(toUnits(spendable(i), T[i].dec) * (px[i] || 0) * 100) / 100).toString(); preview(); });
       } else {
         const d = [10 ** t0.dec, 10 ** t1.dec], a0 = $("#a0"), a1 = $("#a1");
-        a0.addEventListener("input", () => { const x = parseFloat(a0.value); a1.value = isFinite(x) && isFinite(ratio) ? +(x * d[0] * ratio / d[1]).toPrecision(8) : ""; });
-        a1.addEventListener("input", () => { const x = parseFloat(a1.value); a0.value = isFinite(x) && ratio > 0 ? +(x * d[1] / ratio / d[0]).toPrecision(8) : ""; });
+        // never scientific notation (3.6e-7): the amount parser reads plain decimals only
+        const plain = (n) => { const t = String(+n.toPrecision(8)); return /e/i.test(t) ? n.toFixed(18).replace(/\.?0+$/, "") : t; };
+        a0.addEventListener("input", () => { const x = parseFloat(a0.value); a1.value = isFinite(x) && isFinite(ratio) ? plain(x * d[0] * ratio / d[1]) : ""; });
+        a1.addEventListener("input", () => { const x = parseFloat(a1.value); a0.value = isFinite(x) && ratio > 0 ? plain(x * d[1] / ratio / d[0]) : ""; });
         // Max: as much as both balances allow at the vault's ratio (the clicked side, or less if the other side runs out)
         $("#dlgBody").querySelectorAll("[data-max]").forEach((b) => b.addEventListener("click", () => {
           let k = +b.dataset.max;
@@ -985,9 +1008,23 @@
         if (shares === 0n) throw new Error("Nothing to withdraw.");
         go.disabled = true;
         st.textContent = "Confirm the withdrawal in your wallet…";
+        const WH = (C.whype || "").toLowerCase(), hasWh = [v.c0, v.c1].some((c) => c.toLowerCase() === WH);
+        const whBefore = hasWh ? await balanceOf(C.whype, W.address) : 0n;
         await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(W.address) });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
         done = true; go.textContent = "Done"; w0.disabled = w1.disabled = true;
+        if (hasWh) {
+          const after = await balanceOf(C.whype, W.address), wb = after > whBefore ? after - whBefore : 0n;   // only what came out
+          if (wb > 0n) {
+            st.insertAdjacentHTML("afterend", `<p class="note">You got WHYPE (wrapped HYPE). <button type="button" class="btn sm" id="unwrap">Unwrap ${num(toUnits(wb, 18))} WHYPE to HYPE</button> <small class="muted" id="unSt"></small></p>`);
+            $("#unwrap").addEventListener("click", async () => {
+              try { $("#unwrap").disabled = true; $("#unSt").textContent = "Confirm in your wallet…";
+                await sendTx({ to: C.whype, data: "0x2e1a7d4d" + enc.uint(wb) });   // WHYPE.withdraw(amount)
+                $("#unSt").innerHTML = `<span class="ok">Unwrapped to HYPE.</span>`;
+              } catch (e) { $("#unSt").textContent = friendly(e); $("#unwrap").disabled = false; }
+            });
+          }
+        }
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
       } catch (e) {
         st.textContent = friendly(e);
