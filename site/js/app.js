@@ -719,6 +719,10 @@
     const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio && seeded };
     const mix = !!v.anyRatio && seeded;                 // any mix needs a first, balanced deposit to price against
     const sp = Number(v.sqrtP) / 2 ** 96, pRaw = sp * sp;
+    // swap fee in millionths: a dynamic-fee pool (Montra) stores the flag 0x800000, not a fee, so use what it
+    // actually charged over the last 24h (fallback 1%)
+    const DYN = 0x800000, eff = pool && pool.vol24h > 0 ? Math.round(pool.fees24h / pool.vol24h * 1e6) : 0;
+    const swapFee = v.fee & DYN ? (eff > 0 && eff < 200_000 ? eff : 10_000) : v.fee;
     // V6: one token can go in as it is; the unbalanced part may be at most 20% of the vault per deposit
     const vaultUsd = vaultValue(v), capUsd = vaultUsd != null ? vaultUsd * 0.2 : null;
     // ratio the vault takes deposits at: token1 raw per token0 raw (its holdings, or its range when empty)
@@ -733,7 +737,7 @@
       toUnits(S.bal[1], t1.dec) * px[1] > 5 ? "both" : 0;                // default: pay with HYPE
     const feeBps = Number(CFG.swapFeeBps || 0), feeTo = CFG.swapFeeRecipient;
     const quote = (side, inRaw) => {                                     // inside the pool's active liquidity
-      const f = 1 - v.fee / 1e6, dx = Number(inRaw) * f, L = pool?.L || 0;
+      const f = 1 - swapFee / 1e6, dx = Number(inRaw) * f, L = pool?.L || 0;
       if (!(L > 0)) return { out: side === 0 ? dx * pRaw : dx / pRaw, impact: 0 };
       if (side === 0) { const n = L * sp / (L + dx * sp); return { out: L * (sp - n), impact: 1 - (n / sp) ** 2 }; }
       const n = sp + dx / L; return { out: L * (1 / sp - 1 / n), impact: 1 - (sp / n) ** 2 };
@@ -792,7 +796,7 @@
       if (!px[i]) return { err: "No price for this token right now." };
       let have = fromUnits((dollars / px[i]).toFixed(Math.min(T[i].dec, 12)), T[i].dec);
       if (have > spendable(i)) return { err: `You have ${usd(toUnits(spendable(i), T[i].dec) * px[i])} of ${T[i].sym} to spend (keeping a little HYPE for gas).`, have };
-      const swapIn = BigInt(Math.floor(LP.zapSplit(have, i, 1, ratio, pRaw, v.fee)));
+      const swapIn = BigInt(Math.floor(LP.zapSplit(have, i, 1, ratio, pRaw, swapFee)));
       const q = quote(i, swapIn), feeOut = feeTo ? q.out * feeBps / 10_000 : 0;
       return { i, have, dollars, swapIn, out: q.out - feeOut, impact: q.impact, minOut: BigInt(Math.floor(q.out * 0.99)) };
     }
