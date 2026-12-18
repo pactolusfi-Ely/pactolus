@@ -56,6 +56,14 @@ em { font-family: var(--fell); font-style: italic; }
 }
 .top nav a:hover { color: var(--ink); border-color: var(--gold); }
 .top-acts { display: flex; align-items: center; gap: 10px; }
+/* TVL pinned in the sticky header (wallet.js); visible whenever the dark stats bar above is off screen */
+.tvl-pill { display: none; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px; text-decoration: none;
+  background: var(--ink); color: #f3e9d2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tvl-pill i { font-style: normal; font-family: var(--caps); font-size: 10px; letter-spacing: .14em; opacity: .7; }
+.tvl-pill b { font-weight: 600; font-size: 14px; color: var(--gold-2); }
+.tvl-pill:hover b { color: #fff; }
+.top.sb-off .tvl-pill { display: inline-flex; }
+@media (max-width: 440px) { .tvl-pill { padding: 5px 9px; } .tvl-pill i { display: none; } .top.sb-off .brand span { display: none; } }
 
 /* hamburger: three engraved rules that cross into an X */
 .menu-btn {

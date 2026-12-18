@@ -141,6 +141,19 @@
         <span><i>Direct positions</i><b>${usd(d.direct.tvl)}</b><small>${d.direct.positions}</small></span>
         <span class="sb-wide"><i>Elysium v4 volume 24h</i><b>${usd(d.uniswapV4.vol24h)}</b></span>
         <span class="sb-wide"><i>HYPE</i><b>$${(d.hypeUsd || 0).toFixed(2)}</b></span></div>`;
+      // the same TVL pinned in the sticky header, so it stays on screen on every page and every width;
+      // shown only while the bar above is hidden (phone app) or scrolled out of view
+      const acts = document.querySelector(".top .top-acts");
+      if (acts) {
+        let pill = acts.querySelector(".tvl-pill");
+        if (!pill) {
+          pill = document.createElement("a"); pill.className = "tvl-pill"; pill.href = "/app#ranking";
+          pill.title = "Pactolus TVL"; acts.prepend(pill);
+          const top = document.querySelector(".top");
+          new IntersectionObserver(([e]) => top.classList.toggle("sb-off", !e.isIntersecting)).observe(bar);
+        }
+        pill.innerHTML = `<i>TVL</i><b>${usd(d.tvl)}</b>`;
+      }
     } catch {}
   }
   if (!window.PACTOLUS.embed) { statbar(); setInterval(statbar, 60_000); }
