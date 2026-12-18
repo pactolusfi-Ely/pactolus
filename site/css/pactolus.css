@@ -1319,3 +1319,21 @@ h1, h2 { letter-spacing: .01em; }
   .way .pair { flex-wrap: wrap; gap: 6px 10px; }
   .way .pair h3 { white-space: normal; font-size: 19px; }
 }
+
+/* ---------------------------------------------------------------- auto-hedged vaults (home) */
+.hedge-status { margin: 10px 0 0; font-size: 14px; color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.hedge-sec .center-head .sub { max-width: 640px; margin: 10px auto 0; color: var(--ink-2); }
+.hedge-eq { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: stretch; gap: 14px; max-width: 1100px; margin: 28px auto 0; }
+.hedge-eq article { border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; background: rgba(255, 250, 236, .6); }
+.hedge-eq article.net { background: var(--ink); color: #f3e9d2; border-color: var(--ink); }
+.hedge-eq article.net h3 { color: var(--gold-2); }
+.hedge-eq h3 { font-family: var(--caps); font-size: 15px; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 8px; }
+.hedge-eq p { margin: 0; font-size: 15px; line-height: 1.5; }
+.hedge-eq .op { align-self: center; font-family: var(--caps); font-size: 28px; color: var(--gold-deep); }
+.hedge-eq .dn { color: #a33a2a; font-weight: 600; }
+.hedge-eq .up { color: #2f7a46; font-weight: 600; }
+.hedge-note { max-width: 760px; margin: 18px auto 0; text-align: center; font-size: 13.5px; color: var(--ink-2); }
+@media (max-width: 860px) {
+  .hedge-eq { grid-template-columns: 1fr; gap: 8px; }
+  .hedge-eq .op { justify-self: center; font-size: 22px; line-height: 1; }
+}

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pactolus · Earn on Elysium liquidity</title>
-  <meta name="description" content="Earn trading fees on Elysium: add liquidity to Uniswap v4 pools yourself, or deposit into a Pactolus vault that keeps your range centred and compounds the fees.">
+  <title>Pactolus · Auto-hedged LP on Elysium</title>
+  <meta name="description" content="Auto-hedged liquidity on Elysium: a Pactolus vault earns Uniswap v4 trading fees and holds a matching HYPE short on Hyperliquid, so you keep the fees with far less price risk.">
   <script>(function go() { const t = { "#agora": "/pools", "#vaults": "/app" }[location.hash]; if (t) location.replace(t); addEventListener("hashchange", go, { once: true }); })();</script>
   <link rel="icon" href="assets/mark-32.png?v=3" type="image/png" sizes="32x32">
   <link rel="icon" href="assets/mark-64.png?v=3" type="image/png" sizes="64x64">
@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v67">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v68">
 </head>
 <body>
   <header class="top">
@@ -34,12 +34,13 @@
   <section class="ag-hero">
     <div class="ag-top">
       <div class="ag-mark"><p><b>Η ΑΓΟΡΑ</b><span>the agora of liquidity</span></p></div>
-      <h1>Pick a vault. Deposit. It works while you don't.</h1>
+      <h1>Earn the fees. Skip the dump.</h1>
       <div class="ag-sub">
-        <p class="lede">Self-managing Uniswap v4 ranges on Elysium. Fees compound, the range re-centres, and you can exit any minute.</p>
+        <p class="lede">Auto-hedged liquidity on Elysium. One vault earns Uniswap v4 trading fees and holds a matching HYPE short on Hyperliquid, so price swings mostly cancel out. The keeper sizes the hedge on its own.</p>
+        <p class="hedge-status"><span class="badge soon"><i class="dot"></i>Coming</span> Auto-hedged vaults launch with Elysium's HyperCore upgrade. <b>Live today:</b> the auto-range vaults they are built on.</p>
         <div class="cta">
-        <a class="btn gold" href="/app">Deposit into a vault</a>
-        <a class="btn" href="/app#pactolus">See all vaults</a>
+        <a class="btn gold" href="/app">Deposit into a live vault</a>
+        <a class="btn" href="#hedged">How the hedge works</a>
       </div>
       </div>
     </div>
@@ -69,13 +70,31 @@
     <p class="token-links"><a href="https://dexscreener.com/elysium/0x1fd3749608ea07bbf735a2e75d7391b16b52683e67d4ead706e065dd76675194" target="_blank" rel="noopener">Chart</a> · <a href="https://elysium.kinetiq.xyz/token/0xdcF07e937fc04aC32CA58d5C580753497451e4c0" target="_blank" rel="noopener">Explorer</a> · <a href="/docs#token">About</a></p>
   </section>
 
+  <section class="section hedge-sec" id="hedged" aria-labelledby="hedge-h">
+    <header class="center-head">
+      <p class="eyebrow">The main event · auto-hedged vaults</p>
+      <h2 id="hedge-h">LP fees without the HYPE price risk</h2>
+      <p class="sub">Providing liquidity pays well, until the price drops and your position drops with it. An auto-hedged vault pairs the liquidity with a short of the same size, so what one side loses the other mostly gains back.</p>
+    </header>
+    <div class="hedge-eq">
+      <article><h3>LP position</h3><p>Earns swap fees on Uniswap v4. <span class="dn">Loses value if HYPE drops.</span></p></article>
+      <span class="op" aria-hidden="true">+</span>
+      <article><h3>HYPE short</h3><p>Same size, opposite side, on Hyperliquid. <span class="up">Gains if HYPE drops.</span></p></article>
+      <span class="op" aria-hidden="true">=</span>
+      <article class="net"><h3>You hold</h3><p>The fees, with the HYPE swings mostly cancelled out. The keeper resizes the short as the position changes.</p></article>
+    </div>
+    <p class="hedge-note">Planned, not live yet: it needs Elysium's HyperCore upgrade to reach Hyperliquid from the vault. Hedges are not perfect: funding payments and very fast moves still cost something. Until then, the <a href="/app">auto-range vaults</a> below are live and earning.</p>
+  </section>
+
+  <div class="meander" aria-hidden="true"></div>
+
   <section class="section benefits-sec" aria-labelledby="why">
     <header class="center-head">
       <p class="eyebrow">Why Pactolus</p>
       <h2 id="why">Your tokens earn while you do nothing</h2>
     </header>
     <div class="benefits">
-      <article><span>I</span><h3>Earn from trading, not price</h3><p>Every swap pays the liquidity providers. You don't need the price to go up, only people to trade.</p></article>
+      <article><span>I</span><h3>Earn from trading, not price</h3><p>Every swap pays the liquidity providers. You don't need the price to go up, only people to trade, and with the hedge you won't need it to hold either.</p></article>
       <article><span>II</span><h3>No babysitting</h3><p>Our keeper moves your range back onto the price around the clock, and fees compound on their own.</p></article>
       <article><span>III</span><h3>Nothing sits idle</h3><p>Whatever doesn't fit the range waits in a reserve range right next to the price, still earning.</p></article>
       <article><span>IV</span><h3>Just bring HYPE</h3><p>One token, one click. Part of it is swapped for you through the Troy Router.</p></article>
@@ -88,8 +107,8 @@
 
   <section class="section">
     <header class="center-head">
-      <p class="eyebrow">Two ways to earn</p>
-      <h2>Two ways to earn with Pactolus</h2>
+      <p class="eyebrow">Live today</p>
+      <h2>Two ways to earn with Pactolus now</h2>
     </header>
     <div class="ways">
       <article class="vault way">
@@ -172,12 +191,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261217v67"></script>
-  <script src="js/config.js?v=20261217v67"></script>
-  <script src="js/eth.js?v=20261217v67"></script>
-  <script src="js/poolmath.js?v=20261217v67"></script>
-  <script src="js/wallet.js?v=20261217v67"></script>
-  <script src="js/app.js?v=20261217v67"></script>
+  <script src="js/nav.js?v=20261217v68"></script>
+  <script src="js/config.js?v=20261217v68"></script>
+  <script src="js/eth.js?v=20261217v68"></script>
+  <script src="js/poolmath.js?v=20261217v68"></script>
+  <script src="js/wallet.js?v=20261217v68"></script>
+  <script src="js/app.js?v=20261217v68"></script>
   <script>
     (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
       const el = document.getElementById("rankMini");
