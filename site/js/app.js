@@ -578,6 +578,7 @@
   }
 
   /** TVL ranking: wallets by the USD value of their vault shares (data/leaderboard.json, written by the indexer) */
+  const NAMES = { "0x4e431a0b9be857419c26bd6fffc9966b9cb7a639": "Pactolus Treasury" };   // known wallets, by name
   async function renderRanking(box) {
     let d;
     try { d = await (await fetch("data/leaderboard.json", { cache: "no-store" })).json(); }
@@ -589,7 +590,7 @@
     const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
     const rows = list.map((w) => `<tr class="${w.addr === me ? "you" : ""}">
         <td class="rk">${w.rank <= 3 ? `<span class="medal m${w.rank}">${ROMAN[w.rank - 1]}</span>` : w.rank}</td>
-        <td><a href="${C.explorer}/address/${w.addr}" target="_blank" rel="noopener"><code>${window.UI.short(w.addr)}</code></a>${w.addr === me ? ` <em class="you-tag">You</em>` : ""}</td>
+        <td><a href="${C.explorer}/address/${w.addr}" target="_blank" rel="noopener">${NAMES[w.addr] ? `<b class="rk-name">${NAMES[w.addr]}</b>` : `<code>${window.UI.short(w.addr)}</code>`}</a>${w.addr === me ? ` <em class="you-tag">You</em>` : ""}</td>
         <td class="rk-v">${w.vaults.map((x) => `<span>${esc(x.symbol.replace(/^p/, "").replace("-", " / "))}</span>`).join("")}</td>
         <td class="num"><b>${usd(w.usd)}</b></td>
         <td class="num rk-sh"><span class="shbar"><i style="width:${Math.max(2, w.share * 100).toFixed(1)}%"></i></span>${(w.share * 100).toFixed(1)}%</td>

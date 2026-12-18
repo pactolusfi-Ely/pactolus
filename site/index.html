@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261217v62">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261217v63">
 </head>
 <body>
   <header class="top">
@@ -172,19 +172,19 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261217v62"></script>
-  <script src="js/config.js?v=20261217v62"></script>
-  <script src="js/eth.js?v=20261217v62"></script>
-  <script src="js/poolmath.js?v=20261217v62"></script>
-  <script src="js/wallet.js?v=20261217v62"></script>
-  <script src="js/app.js?v=20261217v62"></script>
+  <script src="js/nav.js?v=20261217v63"></script>
+  <script src="js/config.js?v=20261217v63"></script>
+  <script src="js/eth.js?v=20261217v63"></script>
+  <script src="js/poolmath.js?v=20261217v63"></script>
+  <script src="js/wallet.js?v=20261217v63"></script>
+  <script src="js/app.js?v=20261217v63"></script>
   <script>
     (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
       const el = document.getElementById("rankMini");
       try {
         const d = await (await fetch("data/leaderboard.json", { cache: "no-store" })).json();
         const G = ["Α", "Β", "Γ", "Δ", "Ε"], f = (n) => "$" + Math.round(n).toLocaleString("en-US");
-        el.innerHTML = (d.wallets || []).slice(0, 5).map((w, i) => `<a class="rank-row" href="https://elysium.kinetiq.xyz/address/${w.addr}" target="_blank" rel="noopener"><span class="g">${G[i]}</span><code>${w.addr.slice(0, 6)}…${w.addr.slice(-4)}</code><b>${f(w.usd)}</b><span>${(w.share * 100).toFixed(1)}%</span></a>`).join("") || `<p class="muted">No deposits yet.</p>`;
+        el.innerHTML = (d.wallets || []).slice(0, 5).map((w, i) => `<a class="rank-row" href="https://elysium.kinetiq.xyz/address/${w.addr}" target="_blank" rel="noopener"><span class="g">${G[i]}</span>${w.addr === "0x4e431a0b9be857419c26bd6fffc9966b9cb7a639" ? "<code>Pactolus Treasury</code>" : `<code>${w.addr.slice(0, 6)}…${w.addr.slice(-4)}</code>`}<b>${f(w.usd)}</b><span>${(w.share * 100).toFixed(1)}%</span></a>`).join("") || `<p class="muted">No deposits yet.</p>`;
       } catch { el.innerHTML = `<p class="muted">Not available right now.</p>`; }
     })();
     document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
