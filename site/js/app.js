@@ -1012,7 +1012,7 @@
     box.innerHTML = (C.factoryV5 ? `<article class="create-card" id="cLaunch"><div><h3>Add single-sided liquidity</h3>
       <p class="sub">Provide just one token, with no swap and no sell pressure on deposit. Launching a token? Put it above the price and it is sold only into buyers. Holding HYPE or USDC? Put it below and it buys the dips. You can fund it right away.</p></div>
       <button class="btn gold" type="button" id="openLaunch">Add single-sided</button></article>` : "") + `<article class="create-card" id="cPair"><div><h3>Open a vault for any pair</h3>
-      <p class="sub">Pick a Uniswap v4 pool without a hook and a range width. The vault gets the same keeper and safety limits as ours; you receive a share of its performance fee as the creator. It shows as a community vault until we review it.</p></div>
+      <p class="sub">Pick a Uniswap v4 pool without a hook, or any Montra launch pool, and a range width. The vault gets the same keeper and safety limits as ours; you receive a share of its performance fee as the creator. Montra vaults open by themselves after a 2-hour warm-up; others wait for our review.</p></div>
       <button class="btn gold" type="button" id="openCreate">Open a vault</button></article>`;
     $("#openCreate").addEventListener("click", openCreate);
     $("#openLaunch")?.addEventListener("click", openLaunchCreate);
@@ -1125,7 +1125,7 @@
       <p class="note" id="cinfo"></p>
       <p class="err" id="cst"></p>
       <button class="btn gold full" type="button" id="cgo">Open vault</button>
-      <p class="note">Costs gas only (about 0.6M). The range starts centred on the current price. ${share ? `As creator you get ${share / 100}% of the vault's performance fee${E?.partner && E.name ? ` (shared with ${esc(E.name)})` : ""}.` : ""} Pactolus keeps the safety controls (pause, cap, keeper).</p>`);
+      <p class="note">Costs gas only (about 0.6M). The range starts centred on the current price. ${share ? `As creator you get ${share / 100}% of the vault's performance fee${E?.partner && E.name ? ` (shared with ${esc(E.name)})` : ""}.` : ""} Withdrawals always work. On Montra pools the cap sizes itself (about $2,500 per vault) and nobody can pause it; on other pools Pactolus keeps pause and cap.</p>`);
     const pick = $("#cpick"), st = $("#cst");
     const keyOf = (p) => ({ c0: p.t0.addr, c1: p.t1.addr, fee: p.fee, ts: p.tickSpacing });
     // depth.json marks pools with < $10k within ±10% of the price as thin (same rule as the APR estimates)

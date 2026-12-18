@@ -15,7 +15,7 @@ window.PACTOLUS = {
   factoryVersion: 7,                                                // 7 = v6 features + V7 tools (income, stop-loss)
   moreFactories: ["0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B"],  // v8: v7 on pools with a reviewed hook (Montra)
   // permissionless community vaults on Montra pools (PactolusCommunityFactory); null until deployed (UI hides it)
-  communityFactory: null,
+  communityFactory: "0x58e818697231845C458cF3fB69542d7808378AA2",
   montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
   legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
