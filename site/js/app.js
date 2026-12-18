@@ -432,7 +432,7 @@
       : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
-      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 on Elysium)">on Nest</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
+      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
         : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
       <div class="vstats">

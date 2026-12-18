@@ -18,7 +18,7 @@ window.PACTOLUS = {
   communityFactory: "0x58e818697231845C458cF3fB69542d7808378AA2",
   montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
   // Pactolus vaults on Nest's Uniswap v4 pools (PactolusFactoryNest); null until deployed (UI hides it)
-  nestFactory: null,
+  nestFactory: "0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA",
   whype: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",            // Nest pools use wrapped HYPE
   legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
