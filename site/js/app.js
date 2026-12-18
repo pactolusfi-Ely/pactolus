@@ -139,7 +139,7 @@
     try {
       // current factory + retired ones (their vaults stay listed, withdraw-only)
       const v5 = C.factoryV5 ? [C.factoryV5] : [];
-      const more = C.moreFactories || [];            // still active (listed normally), but no longer used to create
+      const more = [...(C.moreFactories || []), ...(C.communityFactory ? [C.communityFactory] : [])]; // active, listed normally
       const facs = [C.factory, ...v5, ...more, ...(C.legacyFactories || [])];
       const lists = await batchCall(facs.map((to) => ({ to, data: SEL.allVaults })));
       // the factory has vaults; an empty answer means the public RPC dropped the call, not "no vaults"
@@ -156,8 +156,20 @@
         calls.push({ to: a, data: SEL.balanceOf + enc.addr(W.address || NATIVE) });
         calls.push({ to: facOf(a), data: SEL.official + enc.addr(a) });   // its own factory; null on older ones
       }
+      // community-factory vaults: open yet? created when? (they open by themselves after the warm-up)
+      const CF = C.communityFactory?.toLowerCase(), cfVaults = CF ? addrs.filter((a) => facOf(a).toLowerCase() === CF) : [];
+      if (CF) {
+        calls.push({ to: CF, data: SEL.WARMUP });
+        for (const a of cfVaults) calls.push({ to: CF, data: SEL.opened + enc.addr(a) }, { to: CF, data: SEL.createdAt + enc.addr(a) });
+      }
       const r = await batchCall(calls);
       const n = VAULT_FIELDS.length + 2;
+      const cfInfo = new Map();
+      if (CF) {
+        const base = addrs.length * n, u = (x, d) => (x ? dec.uint(x) : d), warm = Number(u(r[base], 7200n));
+        cfVaults.forEach((a, i) => cfInfo.set(a, { opened: !!(r[base + 1 + 2 * i] && dec.bool(r[base + 1 + 2 * i])),
+          opensAt: Number(u(r[base + 2 + 2 * i], 0n)) + warm }));
+      }
       VAULTS = addrs.map((a, i) => {
         const x = Object.fromEntries(VAULT_FIELDS.map((f, j) => [f, r[i * n + j]]));
         return {
@@ -182,6 +194,7 @@
           buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
           buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
           anyRatio: !!x.pricer, v7: !!x.module,
+          cv: cfInfo.has(a), cvOpened: cfInfo.get(a)?.opened ?? false, cvOpensAt: cfInfo.get(a)?.opensAt ?? 0,
           ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
         };
       });
@@ -411,7 +424,10 @@
     const empty = v.supply === 0n;
     const widthPct = ((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0);
     const px = (t) => num(tickPrice(t, t0.dec, t1.dec));
-    const status = v.retired ? ["soon", "Retired"] : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
+    const warming = v.cv && !v.cvOpened;
+    const opensIn = warming ? Math.max(0, v.cvOpensAt - Date.now() / 1000) : 0;
+    const status = v.retired ? ["soon", "Retired"] : warming ? ["soon", opensIn > 60 ? `Opens in ${opensIn >= 3600 ? Math.floor(opensIn / 3600) + "h " : ""}${Math.ceil(opensIn % 3600 / 60)}m` : "Opening"]
+      : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
       : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
@@ -426,7 +442,7 @@
       ${rangeBar(v)}
       <p class="range-cap">Range ${px(v.lower)} – ${px(v.upper)} ${esc(t1.sym)} per ${esc(t0.sym)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
       ${perfLine(v)}
-      ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: check the pool before you deposit.</p>`}
+      ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
       ${pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
       ${v.retired ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
@@ -984,7 +1000,9 @@
   const widthTicks = (pct, ts) => 2 * Math.max(2 * ts, Math.round(Math.log(1 + pct) / Math.log(1.0001) / ts) * ts);
   const CREATE_ERR = { "0x846ec056": "This pool already has a vault with this range width. Deposit into that one instead.",
     "0x4ce125e2": "Pools with a hook can't get a vault: a hook could block withdrawals.",
-    "0x486aa307": "This pool doesn't exist on Uniswap v4 yet.", "0x07cc321c": "This range width doesn't fit this pool's tick spacing." };
+    "0x486aa307": "This pool doesn't exist on Uniswap v4 yet.", "0xb2c02722": "Only pools with Montra's hook can get a community vault.",
+    "0x8a0fb224": "One side must be a Montra launch token and the other a supported base token (HYPE, USDC, KNTQ, MONTRA).",
+    "0x6c3d3d79": "Montra's hook changed: community vaults are paused until it is reviewed again.", "0x07cc321c": "This range width doesn't fit this pool's tick spacing." };
 
   function renderCreate() {
     const box = $("#createBox");
@@ -1091,15 +1109,17 @@
 
   async function openCreate() {
     if (!W.address) return window.UI.openWallets(openCreate);
-    const pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && (p.hooks || NATIVE) === NATIVE && p.fee !== 8388608 && p.tickSpacing > 0)
+    const montra = (p) => !!C.communityFactory && (p.hooks || "").toLowerCase() === C.montraHook;
+    const pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && p.tickSpacing > 0
+        && (montra(p) || ((p.hooks || NATIVE) === NATIVE && p.fee !== 8388608)))
       .filter((p) => !E?.token || p.t0.addr === E.token || p.t1.addr === E.token)
       .sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, 150);
     let share = 0;
     try { const [r] = await batchCall([{ to: C.factory, data: SEL.creatorShareBps }]); share = r ? Number(dec.uint(r)) : 0; } catch {}
     const S = { q: "", pool: pools[0], w: 1 };
-    const label = (p) => `${p.t0.sym} / ${p.t1.sym} · ${feeLabel(p.fee)}`;
+    const label = (p) => `${p.t0.sym} / ${p.t1.sym} · ${montra(p) ? "Montra" : feeLabel(p.fee)}`;
     show(`<h3>Open a vault</h3>
-      <label class="field"><span>Pool <small class="muted">(Uniswap v4, no hook)</small></span><input id="cq" placeholder="Search a token…" autocomplete="off"></label>
+      <label class="field"><span>Pool <small class="muted">(Uniswap v4, no hook${C.communityFactory ? ", or a Montra pool" : ""})</small></span><input id="cq" placeholder="Search a token…" autocomplete="off"></label>
       <div class="pool-pick" id="cpick"></div>
       <div class="field"><span>Range width</span><div class="zoom paywith" role="group" id="cw">${WIDTHS.map(([, l], i) => `<button type="button" data-width="${i}">${l}</button>`).join("")}</div></div>
       <p class="note" id="cinfo"></p>
@@ -1121,8 +1141,10 @@
       const p = S.pool;
       if (!p) { $("#cinfo").textContent = ""; return; }
       const w = widthTicks(WIDTHS[S.w][0], p.tickSpacing), k = keyOf(p);
-      const dup = VAULTS.find((v) => !v.retired && v.c0 === k.c0 && v.c1 === k.c1 && v.fee === k.fee && v.ts === k.ts && v.upper - v.lower === w);
+      const dup = VAULTS.find((v) => !v.retired && v.c0 === k.c0 && v.c1 === k.c1 && v.fee === k.fee && v.ts === k.ts && v.upper - v.lower === w
+        && v.hooks.toLowerCase() === (p.hooks || NATIVE).toLowerCase() && (!montra(p) || v.cv));
       $("#cinfo").innerHTML = `<b>${esc(label(p))}</b>, ${WIDTHS[S.w][1]} (${WIDTHS[S.w][2]}).`
+        + (montra(p) ? ` <span class="muted">Community vault: no approval needed. It opens for deposits by itself after a 2-hour warm-up, if the price holds. Montra tokens are unreviewed: be cautious.</span>` : "")
         + (dup ? ` <span class="err">A vault for this pool and width already exists: deposit there instead.</span>` : "")
         + (isThin(p) ? ` <span class="muted">Thin pool: little liquidity near the price, so it is easy to push and the starting price may be off.</span>` : "");
       $("#cgo").disabled = !!dup;
@@ -1135,16 +1157,17 @@
       if (!p) return;
       const k = keyOf(p), w = widthTicks(WIDTHS[S.w][0], p.tickSpacing);
       const partnerArg = C.factoryVersion >= 6 && E?.partner ? E.partner : null;
-      const data = (partnerArg ? SEL.createVaultFor : SEL.createVault) + enc.addr(k.c0) + enc.addr(k.c1) + enc.uint(k.fee) + enc.uint(k.ts) + enc.addr(NATIVE) + enc.uint(w)
-        + (partnerArg ? enc.addr(partnerArg) : "");
+      const isM = montra(p), fac = isM ? C.communityFactory : C.factory, usePartner = partnerArg && !isM;
+      const data = (usePartner ? SEL.createVaultFor : SEL.createVault) + enc.addr(k.c0) + enc.addr(k.c1) + enc.uint(k.fee) + enc.uint(k.ts)
+        + enc.addr(isM ? C.montraHook : NATIVE) + enc.uint(w) + (usePartner ? enc.addr(partnerArg) : "");
       try {
         go.disabled = true; st.textContent = "Checking…";
         // dry run first so a refusal is explained in words, not as a failed transaction
-        try { await window.ETH.rpc("eth_call", [{ from: W.address, to: C.factory, data }, "latest"]); }
+        try { await window.ETH.rpc("eth_call", [{ from: W.address, to: fac, data }, "latest"]); }
         catch (e) { const sel = (String(e.data || e.message).match(/0x[0-9a-f]{8}/i) || [])[0]?.toLowerCase(); throw new Error(CREATE_ERR[sel] || friendly(e)); }
         st.textContent = "Confirm in your wallet…";
-        const h = await sendTx({ to: C.factory, data });
-        st.innerHTML = `<span class="ok">Vault opened (${window.UI.txLink(h)}). It shows up in the list in a moment; the keeper starts on it right away.</span>`;
+        const h = await sendTx({ to: fac, data });
+        st.innerHTML = `<span class="ok">Vault opened (${window.UI.txLink(h)}). It shows up in the list in a moment; the keeper starts on it right away.${isM ? " Deposits open after the 2-hour warm-up." : ""}</span>`;
         setTimeout(loadVaults, 4000);
       } catch (e) { st.textContent = e.message && !/revert|RPC/i.test(e.message) ? e.message : friendly(e); go.disabled = false; }
     });

@@ -14,6 +14,9 @@ window.PACTOLUS = {
   factory: "0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",            // v7: v6 + income mode, fee-tier switch, fees to PCTLS stakers
   factoryVersion: 7,                                                // 7 = v6 features + V7 tools (income, stop-loss)
   moreFactories: ["0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B"],  // v8: v7 on pools with a reviewed hook (Montra)
+  // permissionless community vaults on Montra pools (PactolusCommunityFactory); null until deployed (UI hides it)
+  communityFactory: null,
+  montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
   legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
@@ -49,4 +52,5 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("modes")) P.launchModes = q.get("modes") === "1";
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
+  if (q.get("cf")) P.communityFactory = q.get("cf");
 }

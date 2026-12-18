@@ -12,10 +12,12 @@
   let rpcId = 0, queue = Promise.resolve();
 
   async function rawRpc(method, params) {
+    // calls run one at a time, so a request the node never answers must not hold up every read behind it
     const r = await fetch(C.rpc, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
-    });
+      signal: AbortSignal.timeout ? AbortSignal.timeout(20_000) : undefined,
+    }).catch((e) => { throw e?.name === "TimeoutError" ? new Error(`RPC ${method} stalled`) : e; });
     if (r.status === 429) throw new Error("rate limit (429)");
     const d = await r.json();
     if (d.error) {   // keep the revert data: callers map custom-error selectors to plain words
@@ -117,7 +119,7 @@
     decimals: "0x313ce567",
     // v4 vaults + factory
     limitLower: "0x51e87af7", limitUpper: "0x0f35bcac", limitLiquidity: "0xde961d93", creator: "0x02d05d3f",
-    official: "0x0b676d88", createVault: "0xe60a778b", creatorShareBps: "0xb1a25c94",
+    official: "0x0b676d88", opened: "0x5ecc1bac", createdAt: "0x9095fc0f", WARMUP: "0x97ee18cf", createVault: "0xe60a778b", creatorShareBps: "0xb1a25c94",
     // V5 single-sided (launch) vaults + factory
     side: "0x8475c028", launcher: "0x16eebd1e", hookUsable: "0x0ef1c1a9", createLaunchVault: "0x65e40ecc",
     trailing: "0x35d5bb60",
