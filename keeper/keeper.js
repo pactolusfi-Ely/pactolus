@@ -43,6 +43,15 @@ const FACTORIES = FACTORY.split(",").map((a) => a.trim()).filter(Boolean);
 // single-sided (launch) vault factories: the keeper only calls trail() on trailing vaults when it is due
 const LAUNCH_FACTORIES = (process.env.LAUNCH_FACTORY || "").split(",").map((a) => a.trim()).filter(Boolean);
 const TRAIL_COOLDOWN_MS = Number(process.env.TRAIL_COOLDOWN_MS ?? 5 * 60_000);
+// permissionless community vaults (PactolusCommunityFactory): kept like the others while alive, plus open() after the
+// warm-up and an hourly syncCap(). Vaults nobody uses go dormant so spam vaults cannot burn the keeper's gas:
+// not opened within COMMUNITY_IDLE_DAYS of creation, or opened and still empty after that long.
+const COMMUNITY_FACTORIES = (process.env.COMMUNITY_FACTORY || "").split(",").map((a) => a.trim()).filter(Boolean);
+const COMMUNITY_IDLE_DAYS = Number(process.env.COMMUNITY_IDLE_DAYS ?? 3);
+const communityAbi = parseAbi(["function allVaults() view returns (address[])", "function opened(address) view returns (bool)",
+  "function createdAt(address) view returns (uint64)", "function capFor(address) view returns (uint256)",
+  "function WARMUP() view returns (uint32)", "function open(address)", "function syncCap(address)"]);
+const communityTry = new Map();   // vault -> last open/sync attempt (ms)
 const launchAbi = parseAbi(["function trailDue() view returns (bool)", "function trail()",
   "function closeDue() view returns (bool)", "function close()"]);   // closeDue/close: V5.2 LOCK vaults only
 const lastTrail = new Map();
@@ -322,8 +331,17 @@ async function loop() {
       }
     }
     try { chainNow = Number((await pub.getBlock()).timestamp); } catch {}
+    const community = [];
+    for (const f of COMMUNITY_FACTORIES) {
+      try { community.push(...await liveCommunity(f)); }
+      catch (e) { const m = e.shortMessage ?? e.message; if (factoryErr.get(f) !== m) { factoryErr.set(f, m); log(`community ${f}: ${m}`); } }
+    }
+    vaults.push(...community.map((c) => c.vault));
     for (const v of vaults) {
       try { await handle(v); } catch (e) { log(`${v}: ${e.shortMessage ?? e.message}`); }
+    }
+    for (const c of community) {
+      try { await tendCommunity(c); } catch (e) { log(`${c.vault} community: ${(e.shortMessage ?? e.message).slice(0, 120)}`); }
     }
     await trailLaunchVaults();
     for (const [name, fn] of [["exits", () => runExits()], ["router", () => runRouter(vaults)], ["v7", () => runV7(vaults)]]) {
@@ -334,6 +352,46 @@ async function loop() {
     log("loop:", e.shortMessage ?? e.message);
   }
   setTimeout(loop, TICK_MS);
+}
+
+/** community vaults worth keeping: young, or opened and holding deposits */
+async function liveCommunity(f) {
+  const list = await pub.readContract({ address: f, abi: communityAbi, functionName: "allVaults" });
+  if (!list.length) return [];
+  const r = await pub.multicall({ allowFailure: true, contracts: list.flatMap((v) => [
+    { address: f, abi: communityAbi, functionName: "opened", args: [v] },
+    { address: f, abi: communityAbi, functionName: "createdAt", args: [v] },
+    { address: v, abi: vaultAbi, functionName: "totalSupply" }]) });
+  const out = [];
+  list.forEach((vault, i) => {
+    const [o, c, s] = [r[3 * i], r[3 * i + 1], r[3 * i + 2]].map((x) => x.result);
+    const young = chainNow - Number(c ?? 0) < COMMUNITY_IDLE_DAYS * 86_400;
+    if (young || (o && s > 0n)) out.push({ factory: f, vault, opened: !!o, createdAt: Number(c ?? 0) });
+  });
+  return out;
+}
+
+/** open() once the warm-up is over (it checks the price band itself), then keep the cap in step every hour */
+async function tendCommunity({ factory, vault, opened, createdAt }) {
+  const last = communityTry.get(vault) || 0;
+  if (!opened) {
+    if (Date.now() - last < 2 * 60_000) return;
+    const [warm, refAt, maxAge] = await Promise.all([
+      pub.readContract({ address: factory, abi: communityAbi, functionName: "WARMUP" }),
+      pub.readContract({ address: vault, abi: vaultAbi, functionName: "refUpdatedAt" }),
+      pub.readContract({ address: vault, abi: vaultAbi, functionName: "maxRefAge" })]);
+    if (chainNow < createdAt + Number(warm) || chainNow > Number(refAt) + Number(maxAge) - 60) return; // wait for a fresh reference
+    communityTry.set(vault, Date.now());
+    return sendTo(factory, communityAbi, "open", [vault], "community open");
+  }
+  if (Date.now() - last < 60 * 60_000) return;
+  communityTry.set(vault, Date.now());
+  const [want, cap] = await Promise.all([
+    pub.readContract({ address: factory, abi: communityAbi, functionName: "capFor", args: [vault] }),
+    pub.readContract({ address: vault, abi: parseAbi(["function maxTotalSupply() view returns (uint256)"]), functionName: "maxTotalSupply" })]);
+  if (want === 0n) return;
+  const diff = want > cap ? want - cap : cap - want;
+  if (diff * 100n > cap) await sendTo(factory, communityAbi, "syncCap", [vault], `community cap ${cap} -> ${want}`);
 }
 
 /** single-sided vaults with trailing on: move the range up with a rising price (anyone may call trail()) */
@@ -477,5 +535,5 @@ async function runV7(vaults) {
   }
 }
 
-log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${LAUNCH_FACTORIES.length ? ` · launch ${LAUNCH_FACTORIES.join(", ")}` : ""}${DRY ? " (dry run)" : ""}`);
+log(`pactolus keeper ${account.address} factories ${FACTORIES.join(", ")}${LAUNCH_FACTORIES.length ? ` · launch ${LAUNCH_FACTORIES.join(", ")}` : ""}${COMMUNITY_FACTORIES.length ? ` · community ${COMMUNITY_FACTORIES.join(", ")}` : ""}${DRY ? " (dry run)" : ""}`);
 loop();
