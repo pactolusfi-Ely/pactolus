@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261219v76">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261219v77">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -323,7 +323,7 @@
           <tr><th>Deposit fee</th><td>None</td></tr>
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
-          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code>, which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of the performance fee goes to stakers and <b>25%</b> to the vault's creator: the Pactolus treasury on Pactolus vaults, the person who opened it on a community vault. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the fee router V2 <code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code> (vaults switch from the first router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code> through the 24-hour timelock on Dec 20), which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of the performance fee goes to stakers and <b>25%</b> to the vault's creator: the Pactolus treasury on Pactolus vaults, the person who opened it on a community vault. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
           <tr><th>Uneven deposits</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.3%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
           <tr><th>Swap-first deposits</th><td>When the site swaps half of a one-token deposit for you (with No swap turned off), 0.15% of the swapped half's output goes to the Pactolus treasury.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
@@ -395,10 +395,14 @@
           <tr><th>Vault HYPE/wSPYx (official)</th><td><code>0x30Aa41329f7Fbb709818eFFF9F92B58f071E7386</code></td></tr>
           <tr><th>PactolusFactoryV8 (pools with an allowlisted hook)</th><td><code>0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B</code></td></tr>
           <tr><th>Vault implementation (V8)</th><td><code>0x1b26602B78080A3Df740F91786a4cb362b1584c8</code></td></tr>
-          <tr><th>PactolusCommunityFactory (Montra, permissionless)</th><td><code>0x58e818697231845C458cF3fB69542d7808378AA2</code></td></tr>
+          <tr><th>PactolusCommunityFactory (Montra, permissionless)</th><td><code>0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B</code> (replaces <code>0x58e818697231845C458cF3fB69542d7808378AA2</code>, which never opened a vault)</td></tr>
+          <tr><th>PactolusFactoryNest (vaults on Nest pools)</th><td><code>0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA</code></td></tr>
+          <tr><th>Vault USDC/WHYPE on Nest (official)</th><td><code>0xE9DA027B3553855b85626F33FB8642f25DF5998d</code></td></tr>
+          <tr><th>Vault MONTRA/KNTQ (official)</th><td><code>0xa461857Fc13AA8124a3893115f41295bA63688d6</code></td></tr>
           <tr><th>PactolusExitsV8 (stop-loss / take-profit, V7 and V8 vaults)</th><td><code>0xA92d329108eE7aD45527Cff0aF9D5325117AD213</code></td></tr>
           <tr><th>PactolusStaking (PCTLS staking, no owner)</th><td><code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code></td></tr>
-          <tr><th>PactolusFeeRouter (fee address, no owner)</th><td><code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code></td></tr>
+          <tr><th>PactolusFeeRouterV2 (fee address)</th><td><code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code></td></tr>
+          <tr><th>PactolusFeeRouter (first router, no owner; being replaced)</th><td><code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code></td></tr>
           <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, safety settings and ownership</td></tr>
         </table>
         <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of its version's verified implementation, so each vault page shows the full code under "Read/Write as proxy". Earlier versions (factories V1 <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>, V3 <code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code>, V4 <code>0x404cDED4099020B772Be60C1353daBf40a3eFB38</code>, V5 launch <code>0x81eB20914796f83deFAf3970402a89AeF88e8413</code>, V6 <code>0xFFD65A99DA2e2bf198FcDf19E01f0a433C66588c</code>) and the first stop-loss contract <code>0x4d7108B347b05b3b4B329C13Efd78551F064d484</code> are retired; withdrawing from them stays possible on the explorer at any time. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
@@ -477,7 +481,7 @@
             <li><b>Your rewards stay yours.</b> Unstaking books what you have earned first; claim it before or after.</li>
             <li><b>No site needed.</b> If pactolus.fun is offline, call <code>unstake(amount)</code> on the staking contract on the explorer. Amounts have 18 decimals: 1 PCTLS = <code>1000000000000000000</code>.</li>
           </ul></div>
-        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> and the fee router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code> have <b>no owner and no admin keys</b>: nobody can change the split, pause them or take the funds. Anyone can trigger every step, and the keeper does so automatically.</p>
+        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> has <b>no owner and no admin keys</b>: nobody can change the split, pause it or take the funds. Fee router V2 <code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code> has an owner with one narrow power: it can <b>add a sale route</b> for a fee token (public, after a 24-hour wait) or <b>remove one</b> (instantly, which only stops selling that token). It cannot move funds, change where the HYPE and USDC go, or change the price guards; there is no sweep or rescue. Routes may use hookless pools or hooks that pass the same safety check as V8 vaults, and every swap must return at least the pool price minus the route's fee cap. Anyone can trigger every step, and the keeper does so automatically.</p>
         <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts were reviewed internally and are new: use amounts you can afford to lose.</p>
       </section>
 
@@ -517,10 +521,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261219v76"></script>
-  <script src="js/config.js?v=20261219v76"></script>
-  <script src="js/eth.js?v=20261219v76"></script>
-  <script src="js/poolmath.js?v=20261219v76"></script>
-  <script src="js/wallet.js?v=20261219v76"></script>
+  <script src="js/nav.js?v=20261219v77"></script>
+  <script src="js/config.js?v=20261219v77"></script>
+  <script src="js/eth.js?v=20261219v77"></script>
+  <script src="js/poolmath.js?v=20261219v77"></script>
+  <script src="js/wallet.js?v=20261219v77"></script>
 </body>
 </html>

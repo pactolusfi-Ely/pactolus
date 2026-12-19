@@ -9,6 +9,7 @@
   let DEPTH = null;      // depth.json via PM.loadDepth(): per-pool liquidity + in-range fee estimate
   let VAULTS = [];       // on-chain vault state
   let PERF = {};         // vault -> since-launch result from the indexer (data/stats.json)
+  let STATS = {};        // vault -> its full row in data/stats.json (realised yield, history)
   let sort = { k: "vol24h", asc: false };
 
   // ------------------------------------------------------------------ formatting
@@ -207,6 +208,7 @@
       try {   // since-launch result vs holding, computed by the indexer every ~3 min
         const d = await (await fetch("data/stats.json", { cache: "no-store" })).json();
         PERF = Object.fromEntries((d.vaults?.list || []).filter((x) => x.perf).map((x) => [x.vault.toLowerCase(), x.perf]));
+        STATS = Object.fromEntries((d.vaults?.list || []).map((x) => [x.vault.toLowerCase(), x]));
       } catch {}
     } catch (e) {
       // the public Elysium RPC sheds load in bursts: keep what we had and try again shortly
@@ -401,7 +403,20 @@
     });
   }
 
-  const aprTxt = (a) => (a == null ? "—" : a > 10 ? ">999%" : pct(a));
+  /** the 24h-fee estimate, capped: on a thin pool a few big trades make it swing into silly numbers */
+  const EST_TIP = "Estimate from the last 24h of pool fees at this vault's range width, after the performance fee. On a thin pool a few large trades make it swing a lot; it is not what depositors actually earned.";
+  const aprPlain = (a) => (a == null ? "—" : a > 3 ? "&gt;300%" : pct(a));
+  const aprTxt = (a) => (a == null ? "—" : `<span${a > 3 ? ` class="capped"` : ""} title="${EST_TIP}">${aprPlain(a)}</span>`);
+  /** realised: swap fees depositors actually earned over the last 7 days ÷ the average deposits, annualised (indexer) */
+  const REAL_TIP = "Fees this vault actually earned for depositors over the last 7 days (after the performance fee), divided by its average deposits over that time, annualised. Price moves (impermanent loss) not included.";
+  function yieldOf(v) {
+    const s = STATS[v.addr.toLowerCase()];
+    return { real: s && s.realised7d != null ? s.realised7d / 100 : null, real30: s && s.realised30d != null ? s.realised30d / 100 : null,
+      days: s ? s.realisedDays || 0 : 0, fees7: s ? s.fees7dUsd : null, hist: (s && s.hist) || [], est: estApr(v), tracked: !!(s && "realisedDays" in s) };
+  }
+  const realTxt = (r) => `<span title="${REAL_TIP}">${pct(r)}</span>`;
+  /** the headline yield for compact rows: realised when we have a week of it, else the capped estimate */
+  const headYield = (v) => { const y = yieldOf(v); return y.real != null ? [realTxt(y.real), "earned 7d", pct(y.real), REAL_TIP] : [aprTxt(y.est), "est. APR", aprPlain(y.est), EST_TIP]; };
   /** in the app's lists each card links to the vault's own view (#v/<address>); not on that view itself or in the embed */
   let LINK_DETAILS = false;
   const detailLink = (v) => (LINK_DETAILS ? ` · <a href="#v/${v.addr}">details</a>` : "");
@@ -417,7 +432,7 @@
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const inRange = v.tick >= v.lower && v.tick < v.upper;
     const pending = v.v4 && !v.retired && v.cap === 0n;   // community vault not approved yet (deposit cap 0)
-    const tvl = vaultValue(v), apr = estApr(v);
+    const tvl = vaultValue(v), y = yieldOf(v);
     const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
     const capLeft = v.cap > v.supply ? Number(v.cap - v.supply) / Number(v.cap || 1n) : 0;
     const perShare = v.supply > 0n && tvl != null ? tvl / Number(v.supply) : null;
@@ -437,7 +452,9 @@
         : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
       <div class="vstats">
         <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? "be the first" : capUsd != null ? `of ~${usd(capUsd)} cap` : ""}</small></div>
-        <div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(apr)}</dd><small>after fees, if in range</small></div>
+        ${y.real != null
+          ? `<div><dt>Earned 7d</dt><dd class="apr-hi">${realTxt(y.real)}</dd><small>APR, realised · est. ${aprTxt(y.est)}</small></div>`
+          : `<div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(y.est)}</dd><small>${y.tracked || PERF[v.addr.toLowerCase()] ? `Earned: new · tracking${y.days ? ` (${y.days.toFixed(1)}d)` : ""}` : "24h fees, if in range"}</small></div>`}
         <div><dt>You</dt><dd>${W.address ? (v.mine > 0n ? usd(tvl != null ? tvl * share : null) : "—") : "—"}</dd><small>${W.address ? (v.mine > 0n ? `${(share * 100).toFixed(share < 0.01 ? 4 : 2)}% of vault` : "no shares yet") : "connect wallet"}</small></div>
       </div>
       ${rangeBar(v)}
@@ -468,7 +485,7 @@
       const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
       // same words as the cards in the app; the type tells two vaults on one pair apart
       return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}</span>
-        <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span><span class="apr-hi">${v.launch ? "" : aprTxt(estApr(v))}</span><span class="go-arrow">${v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
+        <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span>${v.launch ? `<span class="apr-hi"></span>` : ((h) => `<span class="apr-hi" title="${h[3]}">${h[2]}${h[1] === "earned 7d" ? " 7d" : ""}</span>`)(headYield(v))}<span class="go-arrow">${v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
     }).join("");
   }
 
@@ -524,7 +541,7 @@
       <a class="vrow-main" href="#v/${v.addr}" aria-label="${esc(t0.sym)} / ${esc(t1.sym)} vault">
         <span class="pairdots" aria-hidden="true"><i>${ini(t0)}</i><i>${ini(t1)}</i></span>
         <span class="vrow-name"><b>${esc(t0.sym)} / ${esc(t1.sym)}</b><small>${feeLabel(v.fee)} · ${kind}</small></span>
-        <span class="vrow-apr">${v.launch ? `<b>${empty ? "New" : usd(tvl)}</b><small>deposits</small>` : `<b>${aprTxt(estApr(v))}</b><small>est. APR</small>`}</span>
+        <span class="vrow-apr">${v.launch ? `<b>${empty ? "New" : usd(tvl)}</b><small>deposits</small>` : `<b>${headYield(v)[0]}</b><small>${headYield(v)[1]}</small>`}</span>
       </a>
       <div class="vrow-foot">
         <span class="vrow-tvl"><small>TVL</small>${empty ? "—" : usd(tvl)}</span>
@@ -575,7 +592,7 @@
     else if (view === "mine") {
       const myUsd = lists.mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * (v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0), 0);
       html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
-        : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${lists.mine.length}</dd></div></div>` : "")
+        : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${lists.mine.length}</dd></div></div><div id="myPnl"></div>` : "")
           + grid(lists.mine, `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
     } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
     else if (view === "ranking") html = head(view) + `<div id="rankBox"><p class="muted">Reading…</p></div>`;
@@ -590,6 +607,7 @@
     });
     if (view === "stake" && window.V7) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
     if (view === "ranking") renderRanking($("#rankBox"));
+    if (view === "mine") renderMine($("#myPnl"));
     if (view === "swap" && window.SWAPR) window.SWAPR.render($("#swapBox"));
     el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
     $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
@@ -629,6 +647,71 @@
   const toolsIn = (v) => !!(v.v7 && window.V7 && !v.retired && W.address && v.mine > 0n);
   const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}">${window.V7.cached(v) || `<p class="muted small">Reading your income and stop-loss…</p>`}</div>` : "");
 
+  /** realised vs estimated yield, for the vault's own page */
+  function yieldRows(v, row) {
+    const y = yieldOf(v);
+    const r7 = y.real != null ? `<b>${realTxt(y.real)}</b> APR · ${usd(y.fees7)} in fees for depositors over the last 7 days`
+      : y.tracked ? `New · tracking (${y.days.toFixed(1)} days so far; shown from 2 days)` : "Not tracked yet";
+    const r30 = y.real30 != null ? `<b>${pct(y.real30)}</b> APR` : y.tracked ? "Shown from 10 days of tracking" : "—";
+    return row("Earned (7d)", r7) + row("Earned (30d)", r30)
+      + row("Est. APR", `${aprTxt(y.est)} <small class="muted">from the last 24h of pool fees, if in range${y.est > 3 ? "; thin pool, take with salt" : ""}</small>`);
+  }
+
+  /** a tiny SVG line: pts = [[t, value]]; zero = draw a baseline at 0 (for vs-hold) */
+  function spark(pts, fmt, zero) {
+    const W_ = 300, H = 56, P = 4;
+    const ts = pts.map((p) => p[0]), vs = pts.map((p) => p[1]);
+    let lo = Math.min(...vs, ...(zero ? [0] : [])), hi = Math.max(...vs, ...(zero ? [0] : []));
+    if (hi - lo < 1e-9) { hi += Math.abs(hi) * 0.05 || 1; lo -= Math.abs(lo) * 0.05 || 1; }
+    const t0 = ts[0], t1 = ts[ts.length - 1] || t0 + 1;
+    const x = (t) => P + (t - t0) / ((t1 - t0) || 1) * (W_ - 2 * P), y = (val) => H - P - (val - lo) / (hi - lo) * (H - 2 * P);
+    const line = pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
+    const last = vs[vs.length - 1], cls = zero ? (last >= 0 ? "up" : "down") : "";
+    const base = zero ? y(0) : H - P;
+    return `<svg class="spark-svg ${cls}" viewBox="0 0 ${W_} ${H}" preserveAspectRatio="none" role="img" aria-label="from ${fmt(vs[0])} to ${fmt(last)}">
+      ${zero ? `<line class="spark-zero" x1="${P}" x2="${W_ - P}" y1="${base.toFixed(1)}" y2="${base.toFixed(1)}"/>` : ""}
+      <polygon class="spark-area" points="${x(t0).toFixed(1)},${base.toFixed(1)} ${line} ${x(t1).toFixed(1)},${base.toFixed(1)}"/>
+      <polyline class="spark-line" points="${line}"/></svg>`;
+  }
+  const dayFmt = (t) => new Date(t * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const signPct = (r) => `${r >= 0 ? "+" : "−"}${Math.abs(r * 100).toFixed(Math.abs(r) < 0.01 ? 2 : 1)}%`;
+  function histBox(v) {
+    const h = yieldOf(v).hist;
+    const tvl = h.filter((p) => p.tvl != null).map((p) => [p.t, p.tvl]), vs = h.filter((p) => p.vs != null).map((p) => [p.t, p.vs]);
+    if (tvl.length < 2) return PERF[v.addr.toLowerCase()] ? `<p class="muted small">History chart appears after a few hours of tracking.</p>` : "";
+    const span = `${dayFmt(tvl[0][0])} – ${dayFmt(tvl[tvl.length - 1][0])}`;
+    return `<div class="vhist"><h3>History <small>${span}</small></h3>
+      <div class="spark"><header><i>Deposits</i><b>${usd(tvl[tvl.length - 1][1])}</b></header>${spark(tvl, usd)}</div>
+      ${vs.length >= 2 ? `<div class="spark"><header><i title="One share now vs simply holding the vault's launch tokens, at the prices of each moment. Includes fees, price moves and the performance fee.">vs just holding</i><b class="${vs[vs.length - 1][1] >= 0 ? "up" : "down"}">${signPct(vs[vs.length - 1][1])}</b></header>${spark(vs, signPct, true)}</div>` : ""}
+    </div>`;
+  }
+
+  /** My vaults: each position's value now vs holding the tokens deposited (data/positions.json, from the indexer) */
+  async function renderMine(box) {
+    const me = (W.address || "").toLowerCase();
+    if (!box || !me) return;
+    let d;
+    try { d = await (await fetch("data/positions.json", { cache: "no-store" })).json(); } catch { box.innerHTML = ""; return; }
+    if (!box.isConnected) return;
+    const list = ((d.wallets || {})[me] || []).filter((p) => VAULTS.some((v) => v.addr.toLowerCase() === p.vault));
+    if (!list.length) { box.innerHTML = `<p class="muted small">Profit vs holding shows up here a few minutes after your first deposit.</p>`; return; }
+    const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
+    const sgn = (x) => `<b class="${x >= 0 ? "up" : "down"}">${x >= 0 ? "+" : "−"}${usd(Math.abs(x))}</b>`;
+    let tot = 0;
+    const rows = list.map((p) => {
+      const v = VAULTS.find((x) => x.addr.toLowerCase() === p.vault), t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
+      const all = p.vsHoldUsd + p.realisedUsd;
+      tot += all;
+      return `<tr><td><a href="#v/${v.addr}">${esc(t0.sym)} / ${esc(t1.sym)}</a><small class="muted"> · deposited ${num(p.dep0)} ${esc(t0.sym)} + ${num(p.dep1)} ${esc(t1.sym)}</small></td>
+        <td class="num">${usd(p.usd)}</td><td class="num">${usd(p.holdUsd)}</td><td class="num">${sgn(p.vsHoldUsd)}</td>
+        <td class="num">${Math.abs(p.realisedUsd) >= 0.01 ? sgn(p.realisedUsd) : "—"}</td></tr>`;
+    }).join("");
+    box.innerHTML = `<div class="table-wrap mypnl"><table class="pools">
+        <thead><tr><th>Vault</th><th class="num">Now</th><th class="num">If held</th><th class="num">vs holding</th><th class="num" title="On shares you already withdrew: what you got out vs holding their deposited tokens">Withdrawn</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <p class="muted rank-note">Overall vs just holding the tokens you put in: ${sgn(tot)}. "If held" = the exact tokens you deposited, at today's prices; includes fees earned and price moves. Shares sent to another wallet (e.g. a stop-loss order) take their share of the basis with them. Updated ${ago < 1 ? "just now" : `${ago} min ago`}.</p>`;
+  }
+
   /** one vault on its own: the card plus everything worth checking before depositing */
   function vaultDetail([v, i], g) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], pool = poolFor(v);
@@ -645,8 +728,10 @@
           ${row("Vault contract", link(v.addr))}
           ${row("Reviewed", v.official ? "Yes, run by Pactolus" : "No, opened by " + link(v.launch ? v.launcher : v.creator))}
           ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal`)}
+          ${v.launch ? "" : yieldRows(v, row)}
           ${row("Withdraw", "Any time, even when paused")}
         </table>
+        ${histBox(v)}
         <p class="muted small">Unaudited and capped. <a href="#guide">How it works and the risks</a></p></div>
         ${window.V7 && !v.retired && !toolsIn(v) ? window.V7.tools(v) : ""}
       </div>`;

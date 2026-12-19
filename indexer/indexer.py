@@ -549,7 +549,8 @@ def _hours(st, p, hype_usd):
 # ---------------------------------------------------------------- Pactolus TVL (vaults + tagged direct positions)
 FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pools)
              "0xd3d4ca4bc6ec2c1220b1c0d7d594f309ac7ad27b",   # V8 (reviewed hooks: Montra)
-             "0x58e818697231845c458cf3fb69542d7808378aa2",   # community (permissionless, Montra pools)
+             "0x58e818697231845c458cf3fb69542d7808378aa2",   # first community factory (no vaults)
+             "0xf7581ddc5eb9a122585fd0f5c6ca1f3fe647c40b",   # community (permissionless, Montra pools; fees to router V2)
              "0x7f055ce3c20ca04e3c1f2b6bb91b5937e888bfda"]   # Nest (V8 vaults on Nest pools)
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
@@ -637,7 +638,112 @@ def vault_perf(e, tot0, tot1, supply, usd, a0, a1, pend=(0, 0), perf_bps=0):
     return {"since": f["ts"], "days": round((time.time() - f["ts"]) / 86400, 2),
             "vsHold": round(vault / hold - 1, 6),
             "feesUsd": round((usd(a0, net0) or 0) + (usd(a1, net1) or 0), 2),
-            "perfFeeUsd": round((usd(a0, e["perf0"]) or 0) + (usd(a1, e["perf1"]) or 0), 2)}
+            "perfFeeUsd": round((usd(a0, e["perf0"]) or 0) + (usd(a1, e["perf1"]) or 0), 2),
+            "_net": (net0, net1)}   # raw net fee amounts, for track_realised (popped before output)
+
+
+# ---------------------------------------------------------------- realised fee yield (per vault, from our own samples)
+REAL_EVERY = 3 * 3600          # one stored sample per vault every 3h
+REAL_KEEP = 61 * 86400         # keep ~2 months of samples
+REAL_MIN_TVL = 25.0            # below this average TVL an APR is noise
+
+
+def _seed_from_history(state_dir, vault):
+    """First time we track a vault: seed its samples from the hourly history files (tvl, feesUsd, vsHold)."""
+    pts = []
+    try:
+        hd = os.path.join(state_dir, "history")
+        for fn in sorted(os.listdir(hd))[-3:]:
+            if not fn.startswith("pools-") or not fn.endswith(".jsonl.gz"):
+                continue
+            with gzip.open(os.path.join(hd, fn), "rt") as f:
+                for line in f:
+                    try:
+                        snap = json.loads(line)
+                    except ValueError:
+                        continue
+                    for x in snap.get("vaults") or []:
+                        if (x.get("vault") or "").lower() == vault and x.get("feesUsd") is not None and x.get("tvl"):
+                            if not pts or snap["t"] - pts[-1][0] >= REAL_EVERY:
+                                pts.append([snap["t"], round(x["feesUsd"], 4), round(x["tvl"], 2),
+                                            x.get("vsHold")])
+    except (OSError, EOFError):
+        pass
+    # a fees counter that drops means the vault was emptied and restarted: keep only the run since then
+    for k in range(len(pts) - 1, 0, -1):
+        if pts[k][1] < pts[k - 1][1] - 0.01:
+            return pts[k:]
+    return pts
+
+
+def _window(pts, now, secs):
+    """Fees earned and time-weighted average TVL over the last `secs` (or as much of it as we have)."""
+    start = now - secs
+    i = 0
+    while i + 1 < len(pts) and pts[i + 1][0] <= start:
+        i += 1
+    seg = pts[i:]
+    if len(seg) < 2:
+        return None
+    t0 = seg[0][0]
+    span = seg[-1][0] - t0
+    if span <= 0:
+        return None
+    area = sum((b[0] - a[0]) * (a[2] + b[2]) / 2 for a, b in zip(seg, seg[1:]))
+    return {"fees": seg[-1][1] - seg[0][1], "avgTvl": area / span, "days": span / 86400}
+
+
+def _apr(w):
+    if not w or w["avgTvl"] < REAL_MIN_TVL:
+        return None
+    return round(w["fees"] / w["avgTvl"] / w["days"] * 365 * 100, 2)
+
+
+def track_realised(st, state_dir, v, perf, tvl, usd, a0, a1, now=None):
+    """Keep a rolling sample series per vault: [t, cumulative depositor fees USD, TVL USD, vsHold].
+    The fee counter only grows by each run's new net fees (valued at that run's prices), so a later price move
+    does not rewrite fees already earned. Returns the realised-APR fields for the stats row."""
+    now = int(now or time.time())
+    vr = st.setdefault("vreal", {})
+    e = vr.get(v)
+    n0, n1 = perf["_net"]
+    if e is None:
+        e = vr[v] = {"n0": n0, "n1": n1, "cum": perf["feesUsd"], "s": _seed_from_history(state_dir, v)}
+    else:
+        d = (usd(a0, n0 - e["n0"]) or 0) + (usd(a1, n1 - e["n1"]) or 0)
+        if d < -max(0.5, 0.01 * e["cum"]):   # counter went backwards: the vault restarted, start a new series
+            e.update({"n0": n0, "n1": n1, "cum": perf["feesUsd"], "s": []})
+        else:
+            e.update({"n0": n0, "n1": n1, "cum": round(e["cum"] + d, 6)})
+    live = [now, round(e["cum"], 4), round(tvl, 2), perf.get("vsHold")]
+    s = e["s"]
+    if not s or now - s[-1][0] >= REAL_EVERY:
+        s.append(live)
+    while s and s[0][0] < now - REAL_KEEP:
+        s.pop(0)
+    pts = s if s[-1][0] == now else s + [live]
+    out = {"realisedDays": round((pts[-1][0] - pts[0][0]) / 86400, 2) if len(pts) > 1 else 0}
+    w7, w30 = _window(pts, now, 7 * 86400), _window(pts, now, 30 * 86400)
+    out["realised7d"] = _apr(w7) if w7 and w7["days"] >= 2 else None
+    out["realised30d"] = _apr(w30) if w30 and w30["days"] >= 10 else None
+    if w7 and w7["days"] >= 2:
+        out["fees7dUsd"] = round(w7["fees"], 2)
+    # chart points: every 6h for the last 14 days, one per day before that (max 60 days)
+    hist, last = [], None
+    for p in pts:
+        step = 6 * 3600 if p[0] >= now - 14 * 86400 else 86400
+        b = p[0] - p[0] % step
+        pt = {"t": p[0], "tvl": p[2], "vs": p[3]}
+        if last == b:
+            hist[-1] = pt
+        else:
+            hist.append(pt)
+            last = b
+    out["hist"] = hist[-120:]
+    return out
+
+
+_CTX = {}   # per vault, filled by build_stats for build_positions: tokens, totals, supply, USD pricer
 
 
 def build_stats(st, data, state_dir):
@@ -649,6 +755,7 @@ def build_stats(st, data, state_dir):
             tok[p[t]["addr"]] = (p[t]["dec"], p[t]["hype"] * hu)
     tok[NATIVE] = (18, hu)
     usd = lambda a, raw: (raw / 10 ** tok[a][0]) * tok[a][1] if a in tok else None
+    _CTX.clear()
 
     # vaults
     res = multicall([(f, "0x063effeb") for f in FACTORIES])
@@ -675,7 +782,18 @@ def build_stats(st, data, state_dir):
                               (u(word(r[n * i + 5], 0)), u(word(r[n * i + 5], 1))) if r[n * i + 5] else (0, 0),
                               u(word(r[n * i + 6], 0)) if r[n * i + 6] else 0)
             if perf:
+                net = perf.pop("_net", None)
                 row["perf"] = perf
+                try:   # realised fee yield from our own samples; never blocks the row
+                    if net is not None:
+                        row.update(track_realised(st, state_dir, v.lower(), dict(perf, _net=net), val, usd, a0, a1))
+                except Exception as ex:
+                    print(f"realised {v}: {ex}", file=sys.stderr)
+            elif sup and u(word(sup, 0)) <= MIN_SHARES:
+                st.get("vreal", {}).pop(v.lower(), None)   # emptied: its series starts over with the next deposit
+            _CTX[v.lower()] = {"a0": a0, "a1": a1, "tot0": u(word(tot, 0)), "tot1": u(word(tot, 1)),
+                               "supply": u(word(sup, 0)) if sup else 0, "symbol": row["symbol"], "usd": usd,
+                               "dec0": tok.get(a0, (18,))[0], "dec1": tok.get(a1, (18,))[0]}
             vrows.append(row)
 
     # direct positions minted from the site (+ any listed by hand in extra_positions.json)
@@ -713,6 +831,72 @@ def build_stats(st, data, state_dir):
 
 
 DEAD = "0x000000000000000000000000000000000000dead"
+T_V_WITHDRAW = "0xebff2602b3f468259e1e99f613fed6691f3a6526effe6ef3e768ba7ae7a36c4f"    # Withdraw(from,to,shares,a0,a1)
+
+
+def scan_vault_positions(st, vaults, tip):
+    """Per vault and holder, the 'just hold' basis of their shares, from the vault's own events. Incremental.
+    Entry: [shares, b0, b1, o0, o1, ob0, ob1]: b = tokens deposited for the shares still held; on any share
+    move out (withdraw or transfer) the basis leaves pro rata. o = tokens received on withdrawals,
+    ob = basis of the shares withdrawn, so realised profit vs holding = o - ob (at today's prices)."""
+    ps = st.setdefault("pos", {})
+    start = st.get("pos_last") or VAULTS_FROM_BLOCK - 1
+    if not vaults or start >= tip:
+        return
+    logs = logs_range({"address": vaults, "topics": [[T_TRANSFER, T_V_DEPOSIT, T_V_WITHDRAW]]}, start + 1, tip)
+    for l in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
+        if len(l["topics"]) < 3:
+            continue
+        pv = ps.setdefault(l["address"].lower(), {})
+        get = lambda a: pv.setdefault(a, [0, 0, 0, 0, 0, 0, 0])
+        t0, a, b = l["topics"][0], addr(l["topics"][1]).lower(), addr(l["topics"][2]).lower()
+        d = l["data"]
+        if t0 == T_V_DEPOSIT:                    # shares arrive via the mint Transfer; the tokens are the basis
+            e = get(b)
+            e[1] += u(word(d, 1)); e[2] += u(word(d, 2))
+        elif t0 == T_V_WITHDRAW:                 # tokens paid out for burned shares (basis left at the burn)
+            e = get(a)
+            e[3] += u(word(d, 1)); e[4] += u(word(d, 2))
+        else:
+            v = u(word(d, 0))
+            if a == NATIVE:                      # mint
+                get(b)[0] += v
+                continue
+            e = get(a)
+            m0, m1 = (e[1] * v // e[0], e[2] * v // e[0]) if e[0] > 0 else (0, 0)
+            e[0] = max(0, e[0] - v); e[1] -= m0; e[2] -= m1
+            if b == NATIVE:                      # burn: basis of the withdrawn shares
+                e[5] += m0; e[6] += m1
+            else:                                # transfer: the basis travels with the shares
+                r = get(b)
+                r[0] += v; r[1] += m0; r[2] += m1
+    for pv in ps.values():                       # forget wallets that left and never withdrew anything
+        for h in [h for h, e in pv.items() if e[0] == 0 and e[3] == 0 and e[4] == 0]:
+            del pv[h]
+    st["pos_last"] = tip
+
+
+def build_positions(st):
+    """positions.json: per wallet (lowercase), each vault position's value now vs holding what it deposited."""
+    out = {}
+    for v, pv in st.get("pos", {}).items():
+        c = _CTX.get(v)
+        if not c or not c["supply"]:
+            continue
+        usd = c["usd"]
+        val = lambda r0, r1: (usd(c["a0"], r0) or 0) + (usd(c["a1"], r1) or 0)
+        for h, e in pv.items():
+            if h in (DEAD, NATIVE) or (e[0] == 0 and e[3] == 0 and e[4] == 0):
+                continue
+            now = val(c["tot0"] * e[0] / c["supply"], c["tot1"] * e[0] / c["supply"]) if e[0] else 0.0
+            hold = val(e[1], e[2])
+            real = val(e[3], e[4]) - val(e[5], e[6])
+            out.setdefault(h, []).append({
+                "vault": v, "symbol": c["symbol"], "shares": str(e[0]),
+                "usd": round(now, 2), "holdUsd": round(hold, 2), "vsHoldUsd": round(now - hold, 2),
+                "realisedUsd": round(real, 2),
+                "dep0": e[1] / 10 ** c["dec0"], "dep1": e[2] / 10 ** c["dec1"]})
+    return {"updated": int(time.time()), "wallets": out}
 
 
 def scan_vault_holders(st, vaults, tip):
@@ -794,7 +978,7 @@ def save_history(state_dir, data, stats=None, min_vol=1000.0):
         for v in (stats.get("vaults") or {}).get("list", []):
             pf = v.get("perf") or {}
             vaults.append({"vault": v.get("vault"), "sym": v.get("symbol"), "tvl": v.get("tvl"),
-                           "vsHold": pf.get("vsHold"), "feesUsd": pf.get("feesUsd")})
+                           "vsHold": pf.get("vsHold"), "feesUsd": pf.get("feesUsd"), "r7": v.get("realised7d")})
     path = os.path.join(hd, time.strftime("pools-%Y-%m.jsonl.gz", time.gmtime(hour)))
     with gzip.open(path, "at") as f:   # appended gzip members: read with gzip.open(path, "rt")
         f.write(json.dumps({"t": hour, "hypeUsd": data.get("hypeUsd"), "block": data.get("block"),
@@ -855,6 +1039,10 @@ def main():
             scan_vault_holders(st, vs, tip)
         except Exception as e:
             print(f"vault events failed: {e}", file=sys.stderr)
+        try:
+            scan_vault_positions(st, vs, tip)
+        except Exception as e:
+            print(f"vault positions failed: {e}", file=sys.stderr)
         stats = build_stats(st, data, args.state)
         save_json(sp, st)
         save_json(os.path.join(args.out, "stats.json"), stats)
@@ -864,6 +1052,12 @@ def main():
             print(f"leaderboard: {len(lb['wallets'])} wallets", file=sys.stderr)
         except Exception as e:
             print(f"leaderboard failed: {e}", file=sys.stderr)
+        try:
+            pos = build_positions(st)
+            save_json(os.path.join(args.out, "positions.json"), pos)
+            print(f"positions: {len(pos['wallets'])} wallets", file=sys.stderr)
+        except Exception as e:
+            print(f"positions failed: {e}", file=sys.stderr)
         print(f"stats: TVL ${stats['tvl']:.2f} (vaults ${stats['vaults']['tvl']:.2f}, {stats['direct']['positions']} direct positions)", file=sys.stderr)
     except Exception as e:
         print(f"stats failed: {e}", file=sys.stderr)

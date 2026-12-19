@@ -15,7 +15,7 @@ window.PACTOLUS = {
   factoryVersion: 7,                                                // 7 = v6 features + V7 tools (income, stop-loss)
   moreFactories: ["0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B"],  // v8: v7 on pools with a reviewed hook (Montra)
   // permissionless community vaults on Montra pools (PactolusCommunityFactory); null until deployed (UI hides it)
-  communityFactory: "0x58e818697231845C458cF3fB69542d7808378AA2",
+  communityFactory: "0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B",
   montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
   // Pactolus vaults on Nest's Uniswap v4 pools (PactolusFactoryNest); null until deployed (UI hides it)
   nestFactory: "0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA",
