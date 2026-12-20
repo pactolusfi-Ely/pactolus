@@ -480,7 +480,7 @@
     if (!el) return;
     if (!C.factory) { el.innerHTML = `<p class="muted">Vaults are opening soon.</p>`; return; }
     if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
-    el.innerHTML = VAULTS.filter((v) => !v.retired).map((v) => {
+    el.innerHTML = VAULTS.filter((v) => !v.retired && !hiddenCommunity(v)).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
       // same words as the cards in the app; the type tells two vaults on one pair apart
@@ -496,6 +496,8 @@
     ["launch", "Single-sided vaults", "One token only: a sell wall above the price or a buy wall below it. Nothing is swapped on deposit."],
     ["old", "Older versions", "Withdraw only. Take your funds out here and deposit into a current vault."],
   ];
+  // community vaults are hidden for now (official vaults only); holders still see theirs to withdraw
+  function hiddenCommunity(v) { return !C.communityFactory && v.v4 && !v.official && !v.retired; }
   const groupOf = (v) => (v.retired ? "old" : v.launch ? "launch" : v.v4 && !v.official ? "community" : "official");
   const cardOf = ([v, i]) => (v.launch ? launchCard(v, i) : pairCard(v, i));
   const groupBlock = (title, blurb, list) => `<div class="vgroup"><div class="vgroup-head"><h2>${title} <small>${list.length}</small></h2><p>${blurb}</p></div>
@@ -509,7 +511,7 @@
       ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
-    old: ["Withdraw only", "Older versions", "Earlier vault versions. Take your funds out here and deposit into a current vault.", null],
+    old: ["Withdraw only", "Older versions", "Earlier vault versions, closed to deposits. Every Pactolus vault now runs on V8: withdraw here and deposit into the same pair under Pactolus vaults.", null],
     mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees as income, or set a stop-loss / take-profit.", null],
     guide: ["Help", "How it works", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
@@ -571,13 +573,14 @@
       if (k === "old") a.hidden = !n.length;
       if (k === "stake") a.hidden = !C.staking;
       if (k === "single") a.hidden = !C.factoryV5;
+      if (k === "community") a.hidden = !C.communityFactory;
     });
 
     const head = (k) => {
       const [eb, t, p, mk] = VIEWS[k];
       const make = (c) => `<button type="button" class="btn gold" data-create="${c[0]}">${c[1]}</button><small>${c[2]}</small>`;
       const acts = mk ? `<div class="app-create">${make(mk)}</div>`
-        : k === "mine" ? `<div class="app-create">${make(VIEWS.community[3])}${make(VIEWS.single[3])}</div>` : "";
+        : k === "mine" && (C.communityFactory || C.factoryV5) ? `<div class="app-create">${C.communityFactory ? make(VIEWS.community[3]) : ""}${C.factoryV5 ? make(VIEWS.single[3]) : ""}</div>` : "";
       return `<div class="app-head"><div><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p class="app-desc">${p}</p>` : ""}</div>${acts}</div>`;
     };
     const grid = (list, empty) => (!list.length ? `<div class="app-empty">${empty}</div>`
@@ -756,7 +759,7 @@
       if ($("#appSide")) { if (viewNow() === "guide") return renderApp([], true); $(".app").dataset.view = "loading"; }
       el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return;
     }
-    const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)));
+    const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)) && !(hiddenCommunity(v) && !(v.mine > 0n)));
     if ($("#appSide")) { renderApp(shown); return; }
     el.innerHTML = GROUPS.map(([g, title, blurb]) => {
       const list = shown.filter(([v]) => groupOf(v) === g);

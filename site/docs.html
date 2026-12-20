@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261219v77">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261219v79">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -251,6 +251,7 @@
         </ul>
         <p>These vaults use <b>V8</b>, which is V7 with the pool's hook. Deposits, withdrawals, the keeper, income mode, stop-loss and fees all work exactly as on V7.</p>
         <h3>Community vaults (Montra)</h3>
+        <p><b>Paused for now:</b> the site currently shows official vaults only, and opening community vaults from the site is switched off. The factory below stays on-chain; this section describes how it works when it reopens.</p>
         <p>Anyone can open a community vault, with no approval from Pactolus, on a Uniswap v4 pool that uses Montra's hook and pairs a Montra-launched token with an allowed base token (HYPE, USDC or KNTQ for now; more can be added behind the 24-hour timelock). The factory itself owns these vaults and can only do what is written in its code:</p>
         <ul>
           <li><b>Warm-up.</b> A new vault takes no deposits for <b>2 hours</b>, and then only once the pool trades within about 6% of the vault's starting price. Anyone can then call <code>open()</code>. A price pushed just to open a vault at a fake level would have to be held for hours against arbitrage.</li>
@@ -368,7 +369,7 @@
           <li><b>Smart contract risk.</b> The contracts have not been audited. A bug could lose funds. Deposit caps limit how much is at risk while that holds.</li>
           <li><b>Impermanent loss.</b> As price moves, the vault ends up holding more of whichever token is falling. Re-centring makes that loss permanent, because it rebalances at the new price. A strongly trending market can cost more than the fees earned. Narrow ranges earn more fees but re-centre more often.</li>
           <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and the swap price. Because there is no on-chain price oracle, a compromised keeper working with a price manipulator could still drag the anchor by up to 5% a day and make the vault trade at slightly worse prices than the market. That is the bound, not the expected case, and the owner can remove a keeper instantly. The owner can pause deposits, change the cap and fee recipient and remove the keeper at once. Adding a new keeper, changing the performance fee (up to 20%), changing safety settings or handing over ownership each waits <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
-          <li><b>Community vaults.</b> Anyone can open a vault on a hookless pool, a pool with an allowlisted hook, or a Montra pool. Pactolus runs the keeper on every vault but has not reviewed the pool or its tokens. Vaults marked <b>official</b> are the ones Pactolus vouches for. If a pool is thin, the price at creation may have been pushed; the anchor then needs time (5% a day) to correct, and Montra community vaults wait for the warm-up before taking deposits.</li>
+          <li><b>Community vaults</b> (opening from the site is paused for now)<b>.</b> Anyone can open a vault on a hookless pool, a pool with an allowlisted hook, or a Montra pool. Pactolus runs the keeper on every vault but has not reviewed the pool or its tokens. Vaults marked <b>official</b> are the ones Pactolus vouches for. If a pool is thin, the price at creation may have been pushed; the anchor then needs time (5% a day) to correct, and Montra community vaults wait for the warm-up before taking deposits.</li>
           <li><b>Hooks.</b> A vault on a hooked pool also depends on that hook's code. Pactolus only allowlists hooks that cannot block or tax liquidity, and stops new vaults if the code changes, but cannot rule out every hook bug.</li>
           <li><b>Launch vaults.</b> A single-sided vault sells its token as the price moves through the range: a sell wall ends up in the other token, a buy wall in the project token. In Trail and Grow mode the range only moves up, so after a sharp drop the vault may sit above the price and stop earning until the price comes back. A pool with an allowlisted hook depends on that hook's code too.</li>
           <li><b>Keeper downtime.</b> If the keeper stops, the position stays where it is: price may leave the range and stop earning, and deposits stop once the reference goes stale. Withdrawals keep working.</li>
@@ -384,21 +385,29 @@
           <tr><th>Uniswap v4 PoolManager</th><td><code>0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1</code></td></tr>
           <tr><th>Uniswap v4 StateView</th><td><code>0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE</code></td></tr>
           <tr><th>$PCTLS token</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
-          <tr><th>PactolusFactoryV7</th><td><code>0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54</code></td></tr>
+          <tr><th>PactolusFactoryV7 (moved to V8; withdraw only)</th><td><code>0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54</code></td></tr>
           <tr><th>Vault implementation (V7)</th><td><code>0xFD10809FdEf9aea2955AeDdB2C9892515044dBa8</code></td></tr>
           <tr><th>Vault module (V7: income, fee-tier switch, admin)</th><td><code>0x0c96dEc8f650E4BB22980cf0FC458e3B849c258F</code></td></tr>
           <tr><th>PactolusMathV7 (deposit pricing)</th><td><code>0xFE5Cf62B1Df1b506871a73ADb60633029a1994A3</code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3% (official)</th><td><code>0x0C7f9Bdf3839f13f164DeDAF2cDDCFBe5eC0f7bC</code></td></tr>
-          <tr><th>Vault HYPE/KNTQ 0.3% (official)</th><td><code>0x5D6508a871568f7385207Fd13A681Ebea97B00Bf</code></td></tr>
-          <tr><th>Vault MONTRA/USDC (official)</th><td><code>0x3b0f1b4c3505967632A175124637Ac549D55C9Ac</code></td></tr>
-          <tr><th>Vault HYPE/EQTSLA (official)</th><td><code>0x662d2CD4E9D0e7996D33F505cD6b859C517b72Da</code></td></tr>
-          <tr><th>Vault HYPE/wSPYx (official)</th><td><code>0x30Aa41329f7Fbb709818eFFF9F92B58f071E7386</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3% (V7, closed to deposits, withdraw only)</th><td><code>0x0C7f9Bdf3839f13f164DeDAF2cDDCFBe5eC0f7bC</code></td></tr>
+          <tr><th>Vault HYPE/KNTQ 0.3% (V7, closed to deposits, withdraw only)</th><td><code>0x5D6508a871568f7385207Fd13A681Ebea97B00Bf</code></td></tr>
+          <tr><th>Vault MONTRA/USDC (V7, closed to deposits, withdraw only)</th><td><code>0x3b0f1b4c3505967632A175124637Ac549D55C9Ac</code></td></tr>
+          <tr><th>Vault HYPE/EQTSLA (V7, closed to deposits, withdraw only)</th><td><code>0x662d2CD4E9D0e7996D33F505cD6b859C517b72Da</code></td></tr>
+          <tr><th>Vault HYPE/wSPYx (V7, closed to deposits, withdraw only)</th><td><code>0x30Aa41329f7Fbb709818eFFF9F92B58f071E7386</code></td></tr>
           <tr><th>PactolusFactoryV8 (pools with an allowlisted hook)</th><td><code>0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B</code></td></tr>
           <tr><th>Vault implementation (V8)</th><td><code>0x1b26602B78080A3Df740F91786a4cb362b1584c8</code></td></tr>
-          <tr><th>PactolusCommunityFactory (Montra, permissionless)</th><td><code>0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B</code> (replaces <code>0x58e818697231845C458cF3fB69542d7808378AA2</code>, which never opened a vault)</td></tr>
+          <tr><th>PactolusCommunityFactory (Montra, permissionless; paused on the site)</th><td><code>0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B</code> (replaces <code>0x58e818697231845C458cF3fB69542d7808378AA2</code>, which never opened a vault)</td></tr>
           <tr><th>PactolusFactoryNest (vaults on Nest pools)</th><td><code>0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA</code></td></tr>
           <tr><th>Vault USDC/WHYPE on Nest (official)</th><td><code>0xE9DA027B3553855b85626F33FB8642f25DF5998d</code></td></tr>
-          <tr><th>Vault MONTRA/KNTQ (official)</th><td><code>0xa461857Fc13AA8124a3893115f41295bA63688d6</code></td></tr>
+          <tr><th>Vault WHYPE/EQTR on Nest (official)</th><td><code>0xD24F08662279a3BF4C443645911AE9a18b92c3d3</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3% (V8, official)</th><td><code>0x692E57aA5b4c9Cc35A71064811F4A5197124B460</code></td></tr>
+          <tr><th>Vault HYPE/KNTQ 0.3% (V8, official)</th><td><code>0x469845D056f5bEf776dCCB50d04a136BBe36B331</code></td></tr>
+          <tr><th>Vault MONTRA/USDC (V8, official)</th><td><code>0x1387fC5CAc107d995277Ec019aaeF53dA7D5D96C</code></td></tr>
+          <tr><th>Vault HYPE/EQTSLA (V8, official)</th><td><code>0xe600CB89EfB93E8014f0A0516b8A59c14a007E17</code></td></tr>
+          <tr><th>Vault HYPE/wSPYx (V8, official)</th><td><code>0x8b39E3e595193DF555E5430a5F9E28c3E1e4CbE4</code></td></tr>
+          <tr><th>Vault MONTRA/KNTQ (V8, official)</th><td><code>0xa461857Fc13AA8124a3893115f41295bA63688d6</code></td></tr>
+          <tr><th>Vault HYPE/EQTR (V8, official)</th><td><code>0x7FdC37659665f828e2fe6D030213eD9ff0F6De84</code></td></tr>
+          <tr><th>Vault BLOB/KNTQ (V8, official)</th><td><code>0xd82dF0CFEaB1D35ea9a2C84C5bfebee221dfD115</code></td></tr>
           <tr><th>PactolusExitsV8 (stop-loss / take-profit, V7 and V8 vaults)</th><td><code>0xA92d329108eE7aD45527Cff0aF9D5325117AD213</code></td></tr>
           <tr><th>PactolusStaking (PCTLS staking, no owner)</th><td><code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code></td></tr>
           <tr><th>PactolusFeeRouterV2 (fee address)</th><td><code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code></td></tr>
@@ -521,10 +530,10 @@
       <div id="dlgBody"></div>
     </form>
   </dialog>
-  <script src="js/nav.js?v=20261219v77"></script>
-  <script src="js/config.js?v=20261219v77"></script>
-  <script src="js/eth.js?v=20261219v77"></script>
-  <script src="js/poolmath.js?v=20261219v77"></script>
-  <script src="js/wallet.js?v=20261219v77"></script>
+  <script src="js/nav.js?v=20261219v79"></script>
+  <script src="js/config.js?v=20261219v79"></script>
+  <script src="js/eth.js?v=20261219v79"></script>
+  <script src="js/poolmath.js?v=20261219v79"></script>
+  <script src="js/wallet.js?v=20261219v79"></script>
 </body>
 </html>

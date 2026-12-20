@@ -11,16 +11,17 @@ window.PACTOLUS = {
   explorer: "https://elysium.kinetiq.xyz",
   // WalletConnect (Reown) project id: public by design, restricted to pactolus.fun in the Reown dashboard
   wcProjectId: "3991830909071d3127ea93359b67006e",
-  factory: "0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",            // v7: v6 + income mode, fee-tier switch, fees to PCTLS stakers
-  factoryVersion: 7,                                                // 7 = v6 features + V7 tools (income, stop-loss)
-  moreFactories: ["0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B"],  // v8: v7 on pools with a reviewed hook (Montra)
+  factory: "0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B",            // v8: the one current version (hookless pools + reviewed hooks)
+  factoryVersion: 8,                                                // 8 = v7 tools (income, stop-loss) + hooked pools
+  moreFactories: [],
   // permissionless community vaults on Montra pools (PactolusCommunityFactory); null until deployed (UI hides it)
-  communityFactory: "0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B",
+  communityFactory: null,                                           // hidden for now (official vaults only); was 0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B
   montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
   // Pactolus vaults on Nest's Uniswap v4 pools (PactolusFactoryNest); null until deployed (UI hides it)
   nestFactory: "0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA",
   whype: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",            // Nest pools use wrapped HYPE
-  legacyFactories: [],                                              // 2026-12-16: all older vaults withdrawn and retired
+  legacyFactories: ["0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",  // v7: moved to v8 (2026-12-19), withdraw only
+                    "0x404cded4099020b772be60c1353dabf40a3efb38"], // v4: withdraw only
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
   // V7 set: stop-loss / take-profit contract, PCTLS staking (null until deployed: the UI hides these tools)

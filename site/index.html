@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261219v77">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261219v79">
 </head>
 <body>
   <header class="top">
@@ -53,7 +53,6 @@
       <div class="ag-panel">
         <div class="ag-panel-h"><b>Live vaults</b><a href="/app">All vaults →</a></div>
         <div id="vaultMini" class="mini-list"><p class="muted">Reading the treasury…</p></div>
-        <p class="ag-panel-f">Have a pair that isn't here? <a href="/app#community">Open a community vault →</a></p>
       </div>
     </div>
     <dl class="tally ag-tally" id="tally">
@@ -106,16 +105,14 @@
       </article>
       <article class="vault way">
         <figure class="plate small"><img src="assets/plates/amphorae.jpg" alt="Amphorae pour gold into channels that join one basin"></figure>
-        <div class="pair"><h3>Open a vault · earn as creator</h3><span class="badge in">Live</span></div>
-        <p class="sub">Missing a pair? Open a vault for any hookless Uniswap v4 pool on Elysium, or for any Montra launch pool. It runs on the same keeper and safety limits as ours.</p>
+        <div class="pair"><h3>Stake PCTLS · earn from every vault</h3><span class="badge in">Live</span></div>
+        <p class="sub">Every vault pays a performance fee on the swap fees it earns. The fee router turns it into HYPE and USDC and pays it to PCTLS stakers.</p>
         <ul class="ticks">
-          <li>Costs gas only; the range starts centred on the current price</li>
-          <li>You earn 25% of the vault's performance fee as its creator, for as long as it runs</li>
-          <li>The other 75% goes to the fee router for PCTLS stakers (fee tokens it has no sale route for stay there)</li>
-          <li>Montra pools: no approval, deposits open by themselves after a 2-hour warm-up. Unreviewed tokens, so be cautious</li>
-          <li>Other pools: Pactolus reviews each new vault before deposits open</li>
+          <li>One stake earns from every Pactolus vault</li>
+          <li>Paid in HYPE and USDC</li>
+          <li>No owner on the staking contract; unstake any time</li>
         </ul>
-        <div class="acts"><a class="btn gold" href="/app#community">Open a vault</a></div>
+        <div class="acts"><a class="btn gold" href="/app#stake">Stake PCTLS</a></div>
       </article>
     </div>
   </section>
@@ -173,12 +170,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261219v77"></script>
-  <script src="js/config.js?v=20261219v77"></script>
-  <script src="js/eth.js?v=20261219v77"></script>
-  <script src="js/poolmath.js?v=20261219v77"></script>
-  <script src="js/wallet.js?v=20261219v77"></script>
-  <script src="js/app.js?v=20261219v77"></script>
+  <script src="js/nav.js?v=20261219v79"></script>
+  <script src="js/config.js?v=20261219v79"></script>
+  <script src="js/eth.js?v=20261219v79"></script>
+  <script src="js/poolmath.js?v=20261219v79"></script>
+  <script src="js/wallet.js?v=20261219v79"></script>
+  <script src="js/app.js?v=20261219v79"></script>
   <script>
     (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
       const el = document.getElementById("rankMini");
