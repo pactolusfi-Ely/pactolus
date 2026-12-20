@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter+Tight:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261220v87">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261220v89">
 </head>
 <body class="is-app">
   <header class="top">
@@ -44,7 +44,7 @@
       <p class="side-h">You</p>
       <a href="#mine" class="side-cat" data-cat="mine"><span class="side-ic">●</span>My vaults<em></em></a>
       <p class="side-h">Trade</p>
-      <a href="/orders" class="side-cat"><span class="side-ic">⇅</span>Range Orders</a>
+      <a href="#orders" class="side-cat" data-cat="orders"><span class="side-ic">⇅</span>Range Orders</a>
       <p class="side-h">Help</p>
       <a href="#guide" class="side-cat" data-cat="guide"><span class="side-ic">?</span>How it works</a>
       <a href="/docs" class="side-cat"><span class="side-ic">↗</span>Docs</a>
@@ -57,6 +57,67 @@
     <div class="drawer-scrim" hidden></div>
     <main class="app-main">
       <div id="vaultList" class="vgroups"><p class="muted">Loading vaults…</p></div>
+      <section id="viewOrders" class="ro-page app-orders">
+    <section class="ro-top">
+      <div class="ro-left">
+        <div class="ro-hero">
+          <span class="not-live" id="roStatus">Opening soon · no deposits yet</span>
+          <p class="eyebrow">Pactolus Range Orders · HYPE / USDC</p>
+          <h1>Limit orders that earn fees</h1>
+          <p class="lede">Set a price band. Your order waits there as Uniswap v4 liquidity, fills bit by bit as HYPE moves through it,
+            and every trade that crosses it pays you the swap fee.</p>
+          <ul class="ro-points">
+            <li><b>Buy Order</b><span>USDC below the price. Buy the dip.</span></li>
+            <li><b>Sell Order</b><span>HYPE above the price. Take profit.</span></li>
+            <li><b>Filled = more</b><span>The other token plus the fees, settled so it can't flip back.</span></li>
+          </ul>
+        </div>
+        <div class="ro-chart" id="dipBox">
+          <div class="ro-chart-head">
+            <p class="eyebrow">How your order fills</p>
+            <div class="zoom" role="group" id="dipPath" aria-label="Price path">
+              <button type="button" data-path="through" class="on">Moves through</button><button type="button" data-path="back">Comes back</button><button type="button" data-path="miss">Never gets there</button></div>
+          </div>
+          <svg class="dip-svg" id="dipSvg" viewBox="0 0 760 300" role="img" aria-label="Example price path and your order band"></svg>
+          <div class="dip-play"><button type="button" class="btn sm" id="dipPlay">Play</button><input type="range" id="dipT" min="0" max="1000" value="1000" aria-label="Time"></div>
+          <dl class="ro-sim-stats">
+            <div><dt>Filled</dt><dd id="dipFill">—</dd><small id="dipFillSub"></small></div>
+            <div><dt>Average price</dt><dd id="dipAvg">—</dd><small id="dipAvgSub"></small></div>
+          </dl>
+          <p class="ro-fine">The band follows the order form. Made-up price path: it shows how an order fills, not a forecast.</p>
+        </div>
+      </div>
+      <aside class="ro-ticket" id="roBox" aria-live="polite">
+        <p class="muted">Loading…</p>
+      </aside>
+    </section>
+
+    <section class="ro-sec" id="roMineSec" aria-labelledby="mine" hidden>
+      <div class="panel-head"><h2 id="mine">Your orders</h2><button type="button" class="btn sm" id="roReload">Refresh</button></div>
+      <div id="roMine" class="ro-orders"></div>
+    </section>
+
+    <section class="ro-sec" aria-labelledby="how">
+      <h2 id="how">How it works</h2>
+      <div class="ro-steps">
+        <article><span>1</span><h3>Pick a band</h3><p>"Buy HYPE between 5% and 10% below today." Your USDC waits in that band in the HYPE / USDC 0.3% pool. Nothing is bought yet.</p></article>
+        <article><span>2</span><h3>Price walks in</h3><p>As HYPE falls through the band, traders swap against your USDC, so it turns into HYPE step by step, like a ladder of small buys.</p></article>
+        <article><span>3</span><h3>Earn, then settle</h3><p>Every one of those trades pays your order the swap fee. Once fully filled it is taken out of the pool, so a bounce can't sell it back.</p></article>
+      </div>
+    </section>
+
+    <section class="ro-sec" aria-labelledby="faq">
+      <h2 id="faq">Good to know</h2>
+      <div class="ro-faq">
+        <details><summary>What if the price never gets there?</summary><p>You keep your tokens, plus whatever fees trades paid while passing through. Cancel any time.</p></details>
+        <details><summary>What is "Follow the price"?</summary><p>If HYPE runs away from an unfilled Buy Order, the keeper can move the band up behind it, keeping your gap, a bounded step at a time (about 5% a day at most) and never past the limit you set. Off by default.</p></details>
+        <details><summary>Can it fill only partly?</summary><p>Yes. If the price stops inside the band you hold a mix of both tokens until it moves on or you cancel.</p></details>
+        <details><summary>What are the risks?</summary><p>A filled Buy Order holds HYPE even if it keeps falling; a Sell Order can sell before a bigger rally. Fees depend on trading, so there is no promised return. The contract is new and unaudited, so open orders are capped while it beds in.</p></details>
+        <details><summary>What does Pactolus take?</summary><p>10% of the swap fees an order earns. Never any of your tokens, and no fee to place, cancel or claim.</p></details>
+        <details><summary>Can I always get my money out?</summary><p>Yes. Cancel and claim are never blocked by a pause, the keeper or the owner.</p></details>
+      </div>
+    </section>
+  </section>
       <section id="viewGuide" class="how app-guide">
         <div>
           <h2>How a vault works</h2>
@@ -91,14 +152,16 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261220v87"></script>
-  <script src="js/config.js?v=20261220v87"></script>
-  <script src="js/eth.js?v=20261220v87"></script>
-  <script src="js/lp.js?v=20261220v87"></script>
-  <script src="js/poolmath.js?v=20261220v87"></script>
-  <script src="js/wallet.js?v=20261220v87"></script>
-  <script src="js/v7.js?v=20261220v87"></script>
-  <script src="js/swap.js?v=20261220v87"></script>
-  <script src="js/app.js?v=20261220v87"></script>
+  <script src="js/nav.js?v=20261220v88"></script>
+  <script src="js/config.js?v=20261220v88"></script>
+  <script src="js/eth.js?v=20261220v88"></script>
+  <script src="js/lp.js?v=20261220v88"></script>
+  <script src="js/poolmath.js?v=20261220v88"></script>
+  <script src="js/wallet.js?v=20261220v88"></script>
+  <script src="js/v7.js?v=20261220v88"></script>
+  <script src="js/swap.js?v=20261220v88"></script>
+  <script src="js/app.js?v=20261220v88"></script>
+  <script src="js/orders-sim.js?v=20261220v88"></script>
+  <script src="js/orders.js?v=20261220v88"></script>
 </body>
 </html>

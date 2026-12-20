@@ -1792,3 +1792,11 @@ h2 { font-size: clamp(28px, 3vw, 40px); }
 .brand i { font-family: var(--caps-name); letter-spacing: .3em; font-size: 10.5px; }
 .toc a::before { content: counter(t, upper-roman) ". "; font-family: var(--caps-name); color: var(--gold-deep); }
 .ed-hero { padding-top: 14px; }
+/* Range Orders inside the dApp (#orders): stays in the app, no new page */
+.app #viewOrders { display: none; }
+.app[data-view=orders] #viewOrders { display: block; }
+.app[data-view=orders] #vaultList { display: none; }
+.app .app-orders { max-width: none; margin: 0; padding: 0; }
+.app .app-orders .ro-top { grid-template-columns: minmax(0, 1fr) 380px; }
+@media (max-width: 1100px) { .app .app-orders .ro-top { grid-template-columns: minmax(0, 1fr); } }
+.is-app .side-cat[data-cat="orders"] .side-ic::before { content: "⇅"; }

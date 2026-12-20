@@ -514,6 +514,7 @@
     old: ["Withdraw only", "Older versions", "Earlier vault versions, closed to deposits. Every Pactolus vault now runs on V8: withdraw here and deposit into the same pair under Pactolus vaults.", null],
     mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or set a stop-loss / take-profit.", null],
     guide: ["Help", "How it works", "", null],
+    orders: ["Trade", "Range Orders", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     swap: ["Trade · via the Troy Router", "Swap", "Swap any token on Elysium at the best price: every pool between the two is quoted live, and the swap takes the best one or splits across two.", null],
     stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and earn the Pactolus fee from every vault, paid in HYPE and USDC.", null],
@@ -600,6 +601,7 @@
     } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
     else if (view === "ranking") html = head(view) + `<div id="rankBox"><p class="muted">Reading…</p></div>`;
     else if (view === "swap") html = head(view) + `<div id="swapBox"><p class="muted">Loading…</p></div>`;
+    else if (view === "orders") html = "";
     else html = head(view);
     el.innerHTML = html;
     bindCards(el);
@@ -756,7 +758,7 @@
     }
     if (!VAULTS.length) {
       // the guide needs no chain data: show it right away, also while the vaults load or the RPC is busy
-      if ($("#appSide")) { if (viewNow() === "guide") return renderApp([], true); $(".app").dataset.view = "loading"; }
+      if ($("#appSide")) { if (viewNow() === "guide" || viewNow() === "orders") return renderApp([], true); $(".app").dataset.view = "loading"; }
       el.innerHTML = `<p class="muted">Loading vaults…</p>`; return;
     }
     const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)) && !(hiddenCommunity(v) && !(v.mine > 0n)));
