@@ -27,6 +27,8 @@ window.PACTOLUS = {
   // V7 set: stop-loss / take-profit contract, PCTLS staking (null until deployed: the UI hides these tools)
   exits: "0xA92d329108eE7aD45527Cff0aF9D5325117AD213",              // ExitsV8: works for v7 and v8 vaults
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
+  // Pactolus Range Orders (PactolusRangeOrders, HYPE / USDC 0.3% hookless pool); null = orders.html shows "Opening soon"
+  rangeOrders: "0x084a1ae4fd0ce89778dd52da4e9881539824ecc7",
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,
   swapFeeRecipient: "0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639",
@@ -56,6 +58,7 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("modes")) P.launchModes = q.get("modes") === "1";
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
+  if (q.get("ro")) P.rangeOrders = q.get("ro");
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
 }

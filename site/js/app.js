@@ -479,7 +479,7 @@
     const el = $("#vaultMini");
     if (!el) return;
     if (!C.factory) { el.innerHTML = `<p class="muted">Vaults are opening soon.</p>`; return; }
-    if (!VAULTS.length) { el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return; }
+    if (!VAULTS.length) { el.innerHTML = `<p class="muted">Loading vaults…</p>`; return; }
     el.innerHTML = VAULTS.filter((v) => !v.retired && !hiddenCommunity(v)).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
@@ -512,7 +512,7 @@
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
     old: ["Withdraw only", "Older versions", "Earlier vault versions, closed to deposits. Every Pactolus vault now runs on V8: withdraw here and deposit into the same pair under Pactolus vaults.", null],
-    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees as income, or set a stop-loss / take-profit.", null],
+    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or set a stop-loss / take-profit.", null],
     guide: ["Help", "How it works", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     swap: ["Trade · via the Troy Router", "Swap", "Swap any token on Elysium at the best price: every pool between the two is quoted live, and the swap takes the best one or splits across two.", null],
@@ -539,7 +539,7 @@
     const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
     const ini = (t) => esc(String(t.sym).slice(0, 1));
     return `<article class="vrow">
-      <div class="vrow-top"><span>Nº ${ROMAN[n] || n + 1}</span><span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span></div>
+      <div class="vrow-top"><span>#${n + 1}</span><span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span></div>
       <a class="vrow-main" href="#v/${v.addr}" aria-label="${esc(t0.sym)} / ${esc(t1.sym)} vault">
         <span class="pairdots" aria-hidden="true"><i>${ini(t0)}</i><i>${ini(t1)}</i></span>
         <span class="vrow-name"><b>${esc(t0.sym)} / ${esc(t1.sym)}</b><small>${feeLabel(v.fee)} · ${kind}</small></span>
@@ -628,7 +628,7 @@
     const mine = list.find((w) => w.addr === me);
     const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
     const rows = list.map((w) => `<tr class="${w.addr === me ? "you" : ""}">
-        <td class="rk">${w.rank <= 3 ? `<span class="medal m${w.rank}">${ROMAN[w.rank - 1]}</span>` : w.rank}</td>
+        <td class="rk">${w.rank <= 3 ? `<span class="medal m${w.rank}">${w.rank}</span>` : w.rank}</td>
         <td><a href="${C.explorer}/address/${w.addr}" target="_blank" rel="noopener">${NAMES[w.addr] ? `<b class="rk-name">${NAMES[w.addr]}</b>` : `<code>${window.UI.short(w.addr)}</code>`}</a>${w.addr === me ? ` <em class="you-tag">You</em>` : ""}</td>
         <td class="rk-v">${w.vaults.map((x) => `<span>${esc(x.symbol.replace(/^p/, "").replace("-", " / "))}</span>`).join("")}</td>
         <td class="num"><b>${usd(w.usd)}</b></td>
@@ -648,7 +648,7 @@
 
   /** income mode + stop-loss, shown in the card itself for every V7 vault you hold shares in */
   const toolsIn = (v) => !!(v.v7 && window.V7 && !v.retired && W.address && v.mine > 0n);
-  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}">${window.V7.cached(v) || `<p class="muted small">Reading your income and stop-loss…</p>`}</div>` : "");
+  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}">${window.V7.cached(v) || `<p class="muted small">Reading your Income and stop-loss…</p>`}</div>` : "");
 
   /** realised vs estimated yield, for the vault's own page */
   function yieldRows(v, row) {
@@ -757,7 +757,7 @@
     if (!VAULTS.length) {
       // the guide needs no chain data: show it right away, also while the vaults load or the RPC is busy
       if ($("#appSide")) { if (viewNow() === "guide") return renderApp([], true); $(".app").dataset.view = "loading"; }
-      el.innerHTML = `<p class="muted">Reading the treasury…</p>`; return;
+      el.innerHTML = `<p class="muted">Loading vaults…</p>`; return;
     }
     const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine > 0n)) && !(hiddenCommunity(v) && !(v.mine > 0n)));
     if ($("#appSide")) { renderApp(shown); return; }

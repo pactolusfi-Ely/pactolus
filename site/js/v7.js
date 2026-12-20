@@ -54,7 +54,7 @@
   async function mount(v, t0, t1, reload, el) {
     const box = el || $("#v7tools");
     if (!box || !v.v7) return;
-    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to take fees as income or set a stop-loss / take-profit.</p>`; return; }
+    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to use Pactolus Income or set a stop-loss / take-profit.</p>`; return; }
     const calls = [{ to: v.addr, data: S.incomeMode + enc.addr(W.address) }, { to: v.addr, data: S.incomeOf + enc.addr(W.address) }];
     if (C.exits) calls.push({ to: C.exits, data: S.ordersOf + enc.addr(W.address) });
     const r = await batchCall(calls);
@@ -74,12 +74,12 @@
     const pct = (s) => { const all = v.mine + parked; return all > 0n ? (Number(s * 10000n / all) / 100).toFixed(0) + "%" : "—"; };
     const priceNow = human(v.sqrtP, t0, t1);
     box.innerHTML = `${box.closest("dialog, .dlg, #dlg") || box.classList.contains("v7in") ? "" : "<h3>Your tools</h3>"}
-      <div class="v7row"><div><b>Income mode</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
+      <div class="v7row"><div><b>Pactolus Income</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
         <p class="muted small">${on ? "The fees your shares earn are paid out to you (the keeper sends them weekly, or take them now)." : "Fees compound into your position. Turn this on to have them paid out instead."}</p>
         ${on || e0 || e1 ? `<p class="small">Earned, not paid yet: <b>${fmt(units(e0, t0.dec))} ${esc(t0.sym)} + ${fmt(units(e1, t1.dec))} ${esc(t1.sym)}</b></p>` : ""}</div>
         <div class="v7acts"><button class="btn sm incToggle">${on ? "Turn off" : "Turn on"}</button>
         ${e0 || e1 ? `<button class="btn sm gold incClaim">Pay out now</button>` : ""}</div></div>
-      <div class="v7row"><div><b>Stop-loss / take-profit</b>
+      <div class="v7row"><div><b>Pactolus Stop-Loss / Take-Profit</b>
         <p class="muted small">Exit into one token when the price stays below or above your line. Now: ${fmt(priceNow)} ${esc(t1.sym)} per ${esc(t0.sym)}.</p>
         ${orders.map((o) => `<p class="small v7order">${o.lo ? `stop at ≤ <b>${fmt(human(o.lo, t0, t1))}</b>` : ""}${o.lo && o.hi ? " · " : ""}${o.hi ? `take at ≥ <b>${fmt(human(o.hi, t0, t1))}</b>` : ""}
           → ${esc((o.to1 ? t1 : t0).sym)} · ${pct(o.shares)} of your position${o.armed ? ` · <span class="badge">triggering</span>` : ""}
@@ -106,7 +106,7 @@
 
   function openExit(v, t0, t1, now, reload) {
     const stable = v.c1.toLowerCase() === USDC.toLowerCase() ? 1 : v.c0.toLowerCase() === USDC.toLowerCase() ? 0 : 1;
-    window.UI.show(`<h3>Stop-loss / take-profit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
+    window.UI.show(`<h3>Pactolus Stop-Loss / Take-Profit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
       <p class="sub">Price now: <b>${fmt(now)}</b> ${esc(t1.sym)} per ${esc(t0.sym)}. Set one line or both. When the keeper's slow reference price has stayed past
         a line for at least 5 minutes, the keeper withdraws your shares and swaps them into the token you pick, at no worse than the reference minus your slippage. Cancel any time.</p>
       <label class="field"><span>Stop-loss: exit if the price falls to</span><input id="xlo" inputmode="decimal" placeholder="e.g. ${fmt(now * 0.85)}"></label>
@@ -202,7 +202,7 @@
 
   /** the same tools in a popup, from the vault card */
   function open(v, t0, t1, reload) {
-    window.UI.show(`<h3>${esc(t0.sym)} / ${esc(t1.sym)} · stop-loss & income</h3>
+    window.UI.show(`<h3>${esc(t0.sym)} / ${esc(t1.sym)} · Stop-Loss & Income</h3>
       <div class="v7tools" id="v7tools"><p class="muted small">Reading…</p></div>`);
     mount(v, t0, t1, reload).catch(() => { $("#v7tools").innerHTML = `<p class="muted">The Elysium RPC is busy; try again in a moment.</p>`; });
   }

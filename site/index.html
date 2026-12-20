@@ -6,19 +6,19 @@
   <title>Pactolus · Earn on Elysium liquidity</title>
   <meta name="description" content="Earn trading fees on Elysium: deposit into a Pactolus vault that keeps your Uniswap v4 range centred on the price and compounds the fees.">
   <script>(function go() { const t = { "#agora": "/pools", "#vaults": "/app" }[location.hash]; if (t) location.replace(t); addEventListener("hashchange", go, { once: true }); })();</script>
-  <link rel="icon" href="assets/mark-32.png?v=3" type="image/png" sizes="32x32">
-  <link rel="icon" href="assets/mark-64.png?v=3" type="image/png" sizes="64x64">
-  <link rel="apple-touch-icon" href="assets/mark-apple-touch.png?v=3">
+  <link rel="icon" href="assets/mark-32.png?v=6" type="image/png" sizes="32x32">
+  <link rel="icon" href="assets/mark-64.png?v=6" type="image/png" sizes="64x64">
+  <link rel="apple-touch-icon" href="assets/mark-apple-touch.png?v=6">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261219v79">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter+Tight:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261220v87">
 </head>
 <body>
   <header class="top">
     <a class="brand" href="./">
-      <img src="assets/mark-128.png?v=3" alt="" width="38" height="38">
-      <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
+      <img src="assets/mark-128.png?v=6" alt="" width="38" height="38">
+      <span><b>Pactolus</b><i>ΠΑΚΤΩΛΟΣ</i></span>
     </a>
     <nav id="nav">
       <a href="/docs">Docs</a>
@@ -31,35 +31,33 @@
     </div>
   </header>
 
-  <section class="ag-hero">
-    <div class="ag-top">
-      <div class="ag-mark"><p><b>Η ΑΓΟΡΑ</b><span>the agora of liquidity</span></p></div>
-      <h1>Pick a vault. Deposit. It works while you don't.</h1>
-      <div class="ag-sub">
-        <p class="lede">Self-managing Uniswap v4 ranges on Elysium. Fees compound, the range re-centres, and you can exit any minute.</p>
+  <section class="ed-hero">
+    <div class="ed-strip"><span>Elysium mainnet · Uniswap v4</span><span id="edLive">Live vaults · no lock · exit any time</span><span>Unaudited · small caps</span></div>
+    <div class="ed-grid">
+      <div class="ed-main">
+        <h1>Liquidity that looks after itself.</h1>
+        <div class="ed-cols">
+          <p>Pactolus vaults hold a Uniswap v4 position for you, move it back onto the price when it drifts and fold the swap fees back in.</p>
+          <p>No deposit fee, no exit fee, no lock. We take 10% of fees earned, and up to three quarters of that goes to PCTLS stakers.</p>
+        </div>
         <div class="cta">
-        <a class="btn gold" href="/app">Deposit into a vault</a>
-        <a class="btn" href="/app#pactolus">See all vaults</a>
+          <a class="btn gold" href="/app">Deposit into a vault</a>
+          <a class="btn" href="/orders">Range Orders</a>
+        </div>
       </div>
-      </div>
+      <aside class="ed-index">
+        <div class="ed-index-h"><span>Index · live vaults</span><a href="/app">All →</a></div>
+        <div id="vaultMini" class="mini-list"><p class="muted">Loading vaults…</p></div>
+        <p class="ed-note">APR repeats the last 24 hours and will change.</p>
+      </aside>
     </div>
-    <div class="ag-row">
-      <dl class="ag-fees">
-        <div><dt>Deposit fee</dt><dd>0%</dd></div>
-        <div><dt>Exit fee</dt><dd>0%</dd></div>
-        <div><dt>Perf. fee</dt><dd>10%<small>of swap fees</small></dd></div>
-        <div><dt>To stakers</dt><dd class="hi">75%<small>at most</small></dd></div>
-      </dl>
-      <div class="ag-panel">
-        <div class="ag-panel-h"><b>Live vaults</b><a href="/app">All vaults →</a></div>
-        <div id="vaultMini" class="mini-list"><p class="muted">Reading the treasury…</p></div>
-      </div>
-    </div>
-    <dl class="tally ag-tally" id="tally">
-        <div><dt>V4 volume · 24h</dt><dd data-k="vol">—</dd></div>
-        <div><dt>LP fees paid · 24h</dt><dd data-k="fees">—</dd></div>
-        <div><dt>HYPE</dt><dd data-k="hype">—</dd></div>
-      </dl>
+    <dl class="tally ed-tally" id="tally">
+      <div><dt>Deposit / exit fee</dt><dd>0%</dd></div>
+      <div><dt>Perf. fee</dt><dd>10%</dd></div>
+      <div><dt>V4 volume · 24h</dt><dd data-k="vol">—</dd></div>
+      <div><dt>LP fees paid · 24h</dt><dd data-k="fees">—</dd></div>
+      <div><dt>HYPE</dt><dd data-k="hype">—</dd></div>
+    </dl>
   </section>
 
   <section class="token-strip" aria-label="$PCTLS token">
@@ -82,6 +80,7 @@
       <article><span>VI</span><h3>Honest numbers</h3><p>Every vault shows how it did against just holding, after fees, price moves and everything else.</p></article>
     </div>
   </section>
+
 
   <div class="meander" aria-hidden="true"></div>
 
@@ -142,6 +141,7 @@
     </div>
   </section>
 
+
   <div class="meander" aria-hidden="true"></div>
 
   <section id="how" class="section how">
@@ -170,12 +170,12 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261219v79"></script>
-  <script src="js/config.js?v=20261219v79"></script>
-  <script src="js/eth.js?v=20261219v79"></script>
-  <script src="js/poolmath.js?v=20261219v79"></script>
-  <script src="js/wallet.js?v=20261219v79"></script>
-  <script src="js/app.js?v=20261219v79"></script>
+  <script src="js/nav.js?v=20261220v87"></script>
+  <script src="js/config.js?v=20261220v87"></script>
+  <script src="js/eth.js?v=20261220v87"></script>
+  <script src="js/poolmath.js?v=20261220v87"></script>
+  <script src="js/wallet.js?v=20261220v87"></script>
+  <script src="js/app.js?v=20261220v87"></script>
   <script>
     (async () => {                       // TVL ranking preview (data/leaderboard.json, written by the indexer)
       const el = document.getElementById("rankMini");

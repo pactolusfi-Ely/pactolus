@@ -5,19 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pactolus dApp · Vaults on Elysium</title>
   <meta name="description" content="Pactolus vaults on Elysium: deposit once into a Uniswap v4 pool, and a keeper keeps the range centred and compounds the fees.">
-  <link rel="icon" href="assets/mark-32.png?v=3" type="image/png" sizes="32x32">
-  <link rel="icon" href="assets/mark-64.png?v=3" type="image/png" sizes="64x64">
-  <link rel="apple-touch-icon" href="assets/mark-apple-touch.png?v=3">
+  <link rel="icon" href="assets/mark-32.png?v=6" type="image/png" sizes="32x32">
+  <link rel="icon" href="assets/mark-64.png?v=6" type="image/png" sizes="64x64">
+  <link rel="apple-touch-icon" href="assets/mark-apple-touch.png?v=6">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261219v79">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter+Tight:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261220v87">
 </head>
 <body class="is-app">
   <header class="top">
     <a class="brand" href="./">
-      <img src="assets/mark-128.png?v=3" alt="" width="38" height="38">
-      <span><b>PACTOLUS</b><i>ΠΑΚΤΩΛΟΣ</i></span>
+      <img src="assets/mark-128.png?v=6" alt="" width="38" height="38">
+      <span><b>Pactolus</b><i>ΠΑΚΤΩΛΟΣ</i></span>
     </a>
     <span class="app-tag">dApp</span>
     <nav id="nav">
@@ -37,12 +37,14 @@
       <a href="#pactolus" class="side-cat" data-cat="pactolus"><span class="side-ic">◆</span>Pactolus vaults<em></em></a>
       <a href="#community" class="side-cat" data-cat="community" hidden><span class="side-ic">◇</span>Community vaults<em></em></a>
       <a href="#single" class="side-cat" data-cat="single" hidden><span class="side-ic">▲</span>Single-sided<em></em></a>
-      <a href="#stake" class="side-cat" data-cat="stake" hidden><span class="side-ic">Ψ</span>Stake PCTLS</a>
+      <a href="#stake" class="side-cat" data-cat="stake" hidden><span class="side-ic">$</span>Stake PCTLS</a>
       <a href="#old" class="side-cat" data-cat="old" hidden><span class="side-ic">↺</span>Older versions<em></em></a>
       <p class="side-h">Ranking</p>
-      <a href="#ranking" class="side-cat" data-cat="ranking"><span class="side-ic">Ω</span>TVL ranking</a>
+      <a href="#ranking" class="side-cat" data-cat="ranking"><span class="side-ic">≡</span>TVL ranking</a>
       <p class="side-h">You</p>
       <a href="#mine" class="side-cat" data-cat="mine"><span class="side-ic">●</span>My vaults<em></em></a>
+      <p class="side-h">Trade</p>
+      <a href="/orders" class="side-cat"><span class="side-ic">⇅</span>Range Orders</a>
       <p class="side-h">Help</p>
       <a href="#guide" class="side-cat" data-cat="guide"><span class="side-ic">?</span>How it works</a>
       <a href="/docs" class="side-cat"><span class="side-ic">↗</span>Docs</a>
@@ -54,9 +56,8 @@
     </aside>
     <div class="drawer-scrim" hidden></div>
     <main class="app-main">
-      <div id="vaultList" class="vgroups"><p class="muted">Reading the treasury…</p></div>
+      <div id="vaultList" class="vgroups"><p class="muted">Loading vaults…</p></div>
       <section id="viewGuide" class="how app-guide">
-        <figure class="plate"><img src="assets/plates/themis.jpg" alt="Themis weighs gold against a ship above a golden river"></figure>
         <div>
           <h2>How a vault works</h2>
           <ol class="steps">
@@ -90,14 +91,14 @@
     </form>
   </dialog>
 
-  <script src="js/nav.js?v=20261219v79"></script>
-  <script src="js/config.js?v=20261219v79"></script>
-  <script src="js/eth.js?v=20261219v79"></script>
-  <script src="js/lp.js?v=20261219v79"></script>
-  <script src="js/poolmath.js?v=20261219v79"></script>
-  <script src="js/wallet.js?v=20261219v79"></script>
-  <script src="js/v7.js?v=20261219v79"></script>
-  <script src="js/swap.js?v=20261219v79"></script>
-  <script src="js/app.js?v=20261219v79"></script>
+  <script src="js/nav.js?v=20261220v87"></script>
+  <script src="js/config.js?v=20261220v87"></script>
+  <script src="js/eth.js?v=20261220v87"></script>
+  <script src="js/lp.js?v=20261220v87"></script>
+  <script src="js/poolmath.js?v=20261220v87"></script>
+  <script src="js/wallet.js?v=20261220v87"></script>
+  <script src="js/v7.js?v=20261220v87"></script>
+  <script src="js/swap.js?v=20261220v87"></script>
+  <script src="js/app.js?v=20261220v87"></script>
 </body>
 </html>
