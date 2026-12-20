@@ -428,6 +428,8 @@
       : `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b> for the first deposit, then any mix with no swap.`;
     return `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b>, or one of them and the site swaps half for you.`;
   }
+  // main range out, but the reserve range (leftover tokens) is in range: still earning fees
+  const reserveIn = (v) => v.v4 && v.limitL > 0n && v.tick >= v.limitLower && v.tick < v.limitUpper;
   function pairCard(v, i) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const inRange = v.tick >= v.lower && v.tick < v.upper;
@@ -444,7 +446,7 @@
     const opensIn = warming ? Math.max(0, v.cvOpensAt - Date.now() / 1000) : 0;
     const status = v.retired ? ["soon", "Retired"] : warming ? ["soon", opensIn > 60 ? `Opens in ${opensIn >= 3600 ? Math.floor(opensIn / 3600) + "h " : ""}${Math.ceil(opensIn % 3600 / 60)}m` : "Opening"]
       : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
-      : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
+      : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
       <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
@@ -535,7 +537,7 @@
     const pending = !v.retired && v.cap === 0n && !(v.launch && W.address && v.launcher && W.address === v.launcher.toLowerCase());
     const inRange = v.tick >= v.lower && v.tick < v.upper;
     const st = v.retired ? ["soon", "Retired"] : pending ? ["soon", "In review"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
-      : v.launch ? ["in", "Live"] : inRange ? ["in", "Earning"] : ["out", "Re-centring"];
+      : v.launch ? ["in", "Live"] : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     const kind = v.launch ? (MODE_BADGE[v.mode] || "Single-sided") : v.anyRatio ? "Any mix" : "Two tokens";
     const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
     const ini = (t) => esc(String(t.sym).slice(0, 1));
