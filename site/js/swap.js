@@ -4,7 +4,10 @@
 //    swap, hooks included: Hermes capture, Montra fees…), then also a split across the two best pools.
 //  - The swap is one Troy Router transaction: exact-in, reverts below the minimum, refunds anything unspent.
 //  - Pactolus takes a small integrator fee (C.swapFeeBps) from the output, paid by the router in the same tx.
-// The vault deposit flow (app.js) reuses encodeSwap + ROUTER for its one-token deposits.
+//  - KyberSwap's aggregator is quoted at the same time (through our own relay, C.kyber.base, which adds the API key
+//    server-side). Whichever gives the user more after fees wins. Kyber's calldata is only sent to the router
+//    address in config (C.kyber.router), and every swap is dry-run first.
+// The vault deposit flow (app.js) reuses encodeSwap + ROUTER, and bestSwap() for the same Troy-vs-Kyber choice.
 (() => {
   const C = window.PACTOLUS;
   const { batchCall, enc, dec, W, sendTx, rpc } = window.ETH;
@@ -18,6 +21,42 @@
   const REF_BPS = Math.min(Number(C.swapFeeBps || 0), 100);
   const REF = C.swapFeeRecipient || NATIVE;
   const SLIP_BPS = 100; // 1%
+
+  // ---- KyberSwap aggregator (off until C.kyber is set in config)
+  const KY = C.kyber && C.kyber.base && /^0x[0-9a-fA-F]{40}$/.test(C.kyber.router || "") ? C.kyber : null;
+  const KNATIVE = "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE";
+  const kAddr = (x) => (lc(x) === NATIVE ? KNATIVE : x);
+  const kFee = () => (KY && KY.feeBps > 0 && REF !== NATIVE ? Math.min(Number(KY.feeBps), 100) : 0);
+  async function kfetch(path, opts = {}) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 5000);
+    try {
+      const r = await fetch(KY.base + path, { ...opts, signal: ctl.signal });
+      const j = await r.json();
+      if (!r.ok || j.code !== 0 || !j.data) throw new Error(j.message || "Kyber " + r.status);
+      return j.data;
+    } finally { clearTimeout(t); }
+  }
+  /** Kyber quote: what the user receives (after our fee, if one is set) or null if Kyber has no route / is down */
+  async function kyberQuote(from, to, amountIn) {
+    if (!KY || amountIn <= 0n) return null;
+    try {
+      const f = kFee(), q = new URLSearchParams({ tokenIn: kAddr(from), tokenOut: kAddr(to), amountIn: amountIn.toString() });
+      if (f) { q.set("feeAmount", String(f)); q.set("isInBps", "true"); q.set("chargeFeeBy", "currency_out"); q.set("feeReceiver", REF); }
+      const d = await kfetch("/routes?" + q);
+      if (lc(d.routerAddress) !== lc(KY.router)) return null;          // never trust a router we didn't pin
+      const out = BigInt(d.routeSummary.amountOut || 0);
+      return out > 0n ? { out, summary: d.routeSummary } : null;
+    } catch { return null; }
+  }
+  /** Kyber build: the exact transaction for a quote, checked against the pinned router and the minimum */
+  async function kyberBuild(k, slipBps, deadline) {
+    const d = await kfetch("/route/build", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ routeSummary: k.summary, sender: W.address, recipient: W.address, slippageTolerance: slipBps,
+        deadline: Number(deadline), source: "pactolus" }) });
+    if (lc(d.routerAddress) !== lc(KY.router)) throw new Error("Unexpected swap router from Kyber. Not sent.");
+    if (!/^0x[0-9a-fA-F]+$/.test(d.data || "")) throw new Error("Kyber returned no transaction. Try again.");
+    return { to: KY.router, data: d.data, value: BigInt(d.transactionValue || 0), out: BigInt(d.amountOut || 0) };
+  }
 
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -86,6 +125,13 @@
   };
 
   async function quote(from, to, amountIn) {
+    const [q, k] = await Promise.all([troyQuote(from, to, amountIn), kyberQuote(from, to, amountIn)]);
+    const troyNet = q.best ? q.best.out * BigInt(10_000 - REF_BPS) / 10_000n : 0n;
+    if (k && k.out > troyNet) return { ...q, none: false, routes: q.routes || [], kyber: k, troyNet };
+    return { ...q, troyNet };
+  }
+
+  async function troyQuote(from, to, amountIn) {
     const cands = poolsFor(from, to).sort((x, y) => (y.p.depth2 || 0) - (x.p.depth2 || 0)).slice(0, 8);
     if (!cands.length) return { none: true };
     const r = await batchCall(cands.map((c) => ({ to: QUOTER, data: quoteData(c.key, c.z, amountIn) })));
@@ -134,27 +180,28 @@
 
   function paint(el) {
     const tf = tok(S.from), tt = tok(S.to), q = S.q;
-    const net = q?.best ? toNum(q.best.out, tt.dec) * (1 - REF_BPS / 1e4) : 0;
+    const K = q?.kyber, ok = !!(q?.best || K);
+    const net = K ? toNum(K.out, tt.dec) : q?.best ? toNum(q.best.out, tt.dec) * (1 - REF_BPS / 1e4) : 0;
     const bf = S.bal[S.from], bt = S.bal[S.to];
-    const routeRow = (r) => { const on = q.best.legs.some((l) => l.c === r);
+    const routeRow = (r) => { const on = !K && q.best.legs.some((l) => l.c === r);
       return `<div class="sw-route${on ? " best" : ""}"><span>${esc(poolName(r.p))}</span><b class="num">${fmt(toNum(r.out, tt.dec))} ${esc(tt.sym)}</b>${on ? `<em>${q.best.legs.length > 1 ? "split" : "best"}</em>` : ""}</div>`; };
-    const via = q?.best ? (q.best.legs.length > 1 ? `${q.best.legs.map((l) => `${Math.round(Number(l.amountIn * 100n / fromUnits(S.amt, tf.dec)))}% ${esc(poolName(l.c.p))}`).join(" + ")}` : esc(poolName(q.best.legs[0].c.p))) : "";
+    const via = K ? "KyberSwap aggregator (beat every direct pool)" : q?.best ? (q.best.legs.length > 1 ? `${q.best.legs.map((l) => `${Math.round(Number(l.amountIn * 100n / fromUnits(S.amt, tf.dec)))}% ${esc(poolName(l.c.p))}`).join(" + ")}` : esc(poolName(q.best.legs[0].c.p))) : "";
     el.innerHTML = `<div class="sw-wrap">
       <div class="vfacts-box sw-box">
         <label class="field"><span>You pay${bf != null ? ` <button type="button" id="swMax">Max</button> <small class="muted">wallet ${fmt(toNum(bf, tf.dec))}</small>` : ""}</span>
           <div class="sw-line"><input id="swAmt" inputmode="decimal" placeholder="0" value="${esc(S.amt)}">${tokenBtn("from")}</div></label>
         <button type="button" class="sw-flip" id="swFlip" aria-label="Swap direction">⇅</button>
         <label class="field"><span>You get${bt != null && tt ? ` <small class="muted">wallet ${fmt(toNum(bt, tt.dec))}</small>` : ""}</span>
-          <div class="sw-line"><input readonly tabindex="-1" value="${q?.best ? fmt(net) : ""}" placeholder="0">${tokenBtn("to")}</div></label>
+          <div class="sw-line"><input readonly tabindex="-1" value="${ok ? fmt(net) : ""}" placeholder="0">${tokenBtn("to")}</div></label>
         ${S.pick ? picker(S.pick) : ""}
-        <div class="sw-routes">${q?.none ? `<p class="muted small">No direct pool between ${esc(tf.sym)} and ${esc(tt.sym)}. Swap to HYPE first, then from HYPE.</p>`
+        <div class="sw-routes">${K ? `<div class="sw-route best"><span>KyberSwap aggregator</span><b class="num">${fmt(net)} ${esc(tt.sym)}</b><em>best</em></div>` : ""}${K && !q.best ? "" : q?.none ? `<p class="muted small">No direct pool between ${esc(tf.sym)} and ${esc(tt.sym)}. Swap to HYPE first, then from HYPE.</p>`
           : q?.best ? q.routes.slice(0, 4).map(routeRow).join("") : q && !q.best ? `<p class="muted small">No pool can fill this amount right now.</p>`
           : `<p class="muted small">${S.busy ? "Quoting every pool…" : "Enter an amount."}</p>`}</div>
-        ${q?.best ? `<dl class="sw-sum">
+        ${ok ? `<dl class="sw-sum">
           <div><dt>Minimum</dt><dd class="num">${fmt(net * (1 - SLIP_BPS / 1e4))} ${esc(tt.sym)} <small class="muted">1% slippage max</small></dd></div>
           <div><dt>Route</dt><dd>${via}</dd></div>
-          ${REF_BPS ? `<div><dt>Pactolus fee</dt><dd>${(REF_BPS / 100).toFixed(2)}% of the output</dd></div>` : ""}</dl>` : ""}
-        <button class="btn gold sw-go" id="swGo" ${q?.best && !S.busy ? "" : W.address ? "disabled" : ""}>${!W.address ? "Connect wallet" : q?.best ? `Swap ${esc(tf.sym)} → ${esc(tt.sym)}` : "Swap"}</button>
+          ${K ? (kFee() ? `<div><dt>Pactolus fee</dt><dd>${(kFee() / 100).toFixed(2)}% of the output</dd></div>` : "") : REF_BPS ? `<div><dt>Pactolus fee</dt><dd>${(REF_BPS / 100).toFixed(2)}% of the output</dd></div>` : ""}</dl>` : ""}
+        <button class="btn gold sw-go" id="swGo" ${ok && !S.busy ? "" : W.address ? "disabled" : ""}>${!W.address ? "Connect wallet" : ok ? `Swap ${esc(tf.sym)} → ${esc(tt.sym)}` : "Swap"}</button>
         <p class="err small" id="swMsg">${esc(S.msg)}</p>
       </div>
       <div class="unstake-note sw-why"><b>How it works</b>
@@ -215,6 +262,17 @@
       if (amountIn > have) throw new Error("More than your wallet holds.");
       say("Checking the latest price…");
       const q = await quote(S.from, S.to, amountIn); S.q = q;
+      if (q.kyber) {
+        const tx = await kyberBuild(q.kyber, SLIP_BPS, Math.floor(Date.now() / 1000) + 300);
+        if (tx.out < q.kyber.out * BigInt(10_000 - SLIP_BPS) / 10_000n) throw new Error("The price moved. Get a new quote and try again.");
+        await approveFor(S.from, tx.to, amountIn, `Approve ${tf.sym} for the KyberSwap router in your wallet (this amount only)…`, say);
+        await rpc("eth_call", [{ from: W.address, to: tx.to, data: tx.data, value: "0x" + tx.value.toString(16) }, "latest"]);
+        say("Confirm the swap in your wallet…");
+        const h = await sendTx(tx);
+        S.amt = ""; S.q = null; S.msg = ""; await refreshBal(); paint(el);
+        $("#swMsg").innerHTML = `<span class="ok">Swapped ${esc(tf.sym)} → ${esc(tt.sym)} via KyberSwap. ${window.UI.txLink ? window.UI.txLink(h) : ""}</span>`;
+        return;
+      }
       if (!q.best) throw new Error("No pool can fill this amount right now.");
       const net = q.best.out * BigInt(10_000 - REF_BPS) / 10_000n;
       const p = { tokenIn: S.from, tokenOut: S.to, amountIn, minOut: net * BigInt(10_000 - SLIP_BPS) / 10_000n, recipient: W.address,
@@ -235,6 +293,23 @@
     } catch (e) { say(err(e)); btn.disabled = false; }
   }
 
+  async function approveFor(token, spender, amount, msg, say) {
+    if (lc(token) === NATIVE) return;
+    const [r] = await batchCall([{ to: token, data: "0xdd62ed3e" + enc.addr(W.address) + enc.addr(spender) }]);
+    if (!r || dec.uint(r) < amount) { say(msg); await sendTx({ to: token, data: "0x095ea7b3" + enc.addr(spender) + enc.uint(amount) }); }
+  }
+
+  /** For the vault deposit: Kyber's transaction if it gives more than `troyOut` (raw units, after our fee), else null */
+  async function kyberIfBetter(from, to, amountIn, troyOut, slipBps, say) {
+    const k = await kyberQuote(from, to, amountIn);
+    if (!k || k.out <= troyOut) return null;
+    const tx = await kyberBuild(k, slipBps, Math.floor(Date.now() / 1000) + 1200);
+    if (tx.out <= troyOut) return null;
+    await approveFor(from, tx.to, amountIn, "Approve the swap in your wallet…", say);
+    await rpc("eth_call", [{ from: W.address, to: tx.to, data: tx.data, value: "0x" + tx.value.toString(16) }, "latest"]);
+    return tx;
+  }
+
   async function render(el) {
     el.innerHTML = `<p class="muted">Loading pools…</p>`;
     try { await load(); } catch { el.innerHTML = `<div class="app-empty">The pool list isn't available right now. Reload in a moment.</div>`; return; }
@@ -243,5 +318,5 @@
     requote(el);
   }
 
-  window.SWAPR = { render, encodeSwap, ROUTER };
+  window.SWAPR = { render, encodeSwap, ROUTER, kyberIfBetter, kyberOn: !!KY };
 })();

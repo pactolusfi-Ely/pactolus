@@ -1020,13 +1020,21 @@
           const t = C2[p.i], o = 1 - p.i;
           let k = 0;
           const TR = window.SWAPR.ROUTER;                                  // the swap goes through the Troy Router, on this vault's pool
+          const before = [...S.bal];
+          // KyberSwap gets a say too: if it gives more of the other token than the Troy swap (after our fee), use it
+          const ky = window.SWAPR.kyberOn ? await window.SWAPR.kyberIfBetter(t, C2[o], p.swapIn, BigInt(Math.floor(p.out)), 100, say).catch(() => null) : null;
+          if (ky) {
+            if (t !== NATIVE) mark(k++, "done");                           // its approval already happened inside kyberIfBetter
+            mark(k, "now"); say(`Confirm the swap (${T[p.i].sym} → ${T[o].sym}, via KyberSwap) in your wallet…`);
+            await sendTx(ky);
+            mark(k++, "done");
+          } else {
           if (t !== NATIVE) {                                              // ERC-20 in: a plain approval of this amount
             mark(k, "now");
             const [al] = await batchCall([{ to: t, data: SEL.allowance + enc.addr(W.address) + enc.addr(TR) }]);
             if (dec.uint(al) < p.swapIn) { say(`Approve ${T[p.i].sym} for the swap in your wallet…`); await sendTx({ to: t, data: SEL.approve + enc.addr(TR) + enc.uint(p.swapIn) }); }
             mark(k++, "done");
           }
-          const before = [...S.bal];
           mark(k, "now"); say(`Confirm the swap (${T[p.i].sym} → ${T[o].sym}) in your wallet…`);
           const rBps = feeTo ? Math.min(feeBps, 100) : 0;
           const data = window.SWAPR.encodeSwap({ tokenIn: t, tokenOut: C2[o], amountIn: p.swapIn, minOut: p.minOut * BigInt(10_000 - rBps) / 10_000n,
@@ -1034,6 +1042,7 @@
             legs: [{ kind: 0, amountIn: p.swapIn, key: { ...key, hooks: key.hooks || NATIVE } }] });
           await sendTx({ to: TR, data, value: t === NATIVE ? p.swapIn : 0n });
           mark(k++, "done");
+          }
           await readBal();
           const got = S.bal[o] - before[o] > 0n ? S.bal[o] - before[o] : 0n;
           let left = p.have - p.swapIn;

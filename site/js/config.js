@@ -32,6 +32,10 @@ window.PACTOLUS = {
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,
   swapFeeRecipient: "0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639",
+  // KyberSwap aggregator, quoted next to the Troy Router; the better one wins. null = off.
+  // base: our relay (adds the API key server-side), router: the only address Kyber transactions may go to,
+  // feeBps: our fee on Kyber swaps (Kyber takes it off amountOut, so the comparison with Troy is like for like).
+  kyber: { base: "/api/kyber", router: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5", feeBps: 15 },
   poolsUrl: "data/pools.json",
   keeperUrl: "data/keeper.json",
 };
