@@ -183,9 +183,10 @@
     const K = q?.kyber, ok = !!(q?.best || K);
     const net = K ? toNum(K.out, tt.dec) : q?.best ? toNum(q.best.out, tt.dec) * (1 - REF_BPS / 1e4) : 0;
     const bf = S.bal[S.from], bt = S.bal[S.to];
+    // every row shows what you receive after our fee, like Kyber's quote, so the rows compare one to one
     const routeRow = (r) => { const on = !K && q.best.legs.some((l) => l.c === r);
-      return `<div class="sw-route${on ? " best" : ""}"><span>${esc(poolName(r.p))}</span><b class="num">${fmt(toNum(r.out, tt.dec))} ${esc(tt.sym)}</b>${on ? `<em>${q.best.legs.length > 1 ? "split" : "best"}</em>` : ""}</div>`; };
-    const via = K ? "KyberSwap aggregator (beat every direct pool)" : q?.best ? (q.best.legs.length > 1 ? `${q.best.legs.map((l) => `${Math.round(Number(l.amountIn * 100n / fromUnits(S.amt, tf.dec)))}% ${esc(poolName(l.c.p))}`).join(" + ")}` : esc(poolName(q.best.legs[0].c.p))) : "";
+      return `<div class="sw-route${on ? " best" : ""}"><span>${esc(poolName(r.p))}</span><b class="num">${fmt(toNum(r.out, tt.dec) * (1 - REF_BPS / 1e4))} ${esc(tt.sym)}</b>${on ? `<em>${q.best.legs.length > 1 ? "split" : "best"}</em>` : ""}</div>`; };
+    const via = K ? "KyberSwap (beat every direct pool)" : q?.best ? (q.best.legs.length > 1 ? `${q.best.legs.map((l) => `${Math.round(Number(l.amountIn * 100n / fromUnits(S.amt, tf.dec)))}% ${esc(poolName(l.c.p))}`).join(" + ")}` : esc(poolName(q.best.legs[0].c.p))) : "";
     el.innerHTML = `<div class="sw-wrap">
       <div class="vfacts-box sw-box">
         <label class="field"><span>You pay${bf != null ? ` <button type="button" id="swMax">Max</button> <small class="muted">wallet ${fmt(toNum(bf, tf.dec))}</small>` : ""}</span>
@@ -194,21 +195,22 @@
         <label class="field"><span>You get${bt != null && tt ? ` <small class="muted">wallet ${fmt(toNum(bt, tt.dec))}</small>` : ""}</span>
           <div class="sw-line"><input readonly tabindex="-1" value="${ok ? fmt(net) : ""}" placeholder="0">${tokenBtn("to")}</div></label>
         ${S.pick ? picker(S.pick) : ""}
-        <div class="sw-routes">${K ? `<div class="sw-route best"><span>KyberSwap aggregator</span><b class="num">${fmt(net)} ${esc(tt.sym)}</b><em>best</em></div>` : ""}${K && !q.best ? "" : q?.none ? `<p class="muted small">No direct pool between ${esc(tf.sym)} and ${esc(tt.sym)}. Swap to HYPE first, then from HYPE.</p>`
+        <div class="sw-routes">${K ? `<div class="sw-route best"><span>KyberSwap</span><b class="num">${fmt(net)} ${esc(tt.sym)}</b><em>best</em></div>` : ""}${K && !q.best ? "" : q?.none ? `<p class="muted small">No direct pool between ${esc(tf.sym)} and ${esc(tt.sym)}. Swap to HYPE first, then from HYPE.</p>`
           : q?.best ? q.routes.slice(0, 4).map(routeRow).join("") : q && !q.best ? `<p class="muted small">No pool can fill this amount right now.</p>`
           : `<p class="muted small">${S.busy ? "Quoting every pool…" : "Enter an amount."}</p>`}</div>
         ${ok ? `<dl class="sw-sum">
           <div><dt>Minimum</dt><dd class="num">${fmt(net * (1 - SLIP_BPS / 1e4))} ${esc(tt.sym)} <small class="muted">1% slippage max</small></dd></div>
           <div><dt>Route</dt><dd>${via}</dd></div>
-          ${K ? (kFee() ? `<div><dt>Pactolus fee</dt><dd>${(kFee() / 100).toFixed(2)}% of the output</dd></div>` : "") : REF_BPS ? `<div><dt>Pactolus fee</dt><dd>${(REF_BPS / 100).toFixed(2)}% of the output</dd></div>` : ""}</dl>` : ""}
+          ${K ? (kFee() ? `<div><dt>Pactolus fee</dt><dd>${(kFee() / 100).toFixed(2)}%, already included</dd></div>` : "") : REF_BPS ? `<div><dt>Pactolus fee</dt><dd>${(REF_BPS / 100).toFixed(2)}%, already included</dd></div>` : ""}</dl>` : ""}
         <button class="btn gold sw-go" id="swGo" ${ok && !S.busy ? "" : W.address ? "disabled" : ""}>${!W.address ? "Connect wallet" : ok ? `Swap ${esc(tf.sym)} → ${esc(tt.sym)}` : "Swap"}</button>
         <p class="err small" id="swMsg">${esc(S.msg)}</p>
       </div>
       <div class="unstake-note sw-why"><b>How it works</b>
-        <ul><li>Any token with a pool on Elysium: every direct pool between the two is quoted live with Uniswap's own quoter, hooks included, and your swap takes the best one or splits across the two best.</li>
+        <ul><li>We ask every direct pool between the two tokens${KY ? " and KyberSwap's aggregator" : ""} for a live price. Your swap takes whichever pays you most, or splits across the two best pools.</li>
+          <li>All prices shown are what you get after our fee.</li>
           <li>Troy coins also trade in a Hermes pool next to their launch pool; when the Hermes pool pays more, the swap goes there, and the Hermes cashback goes to the wallet that signs: yours.</li>
-          <li>Everything runs through the <a href="${C.explorer}/address/${ROUTER}" target="_blank" rel="noopener">Troy Router</a> in one transaction. If the price moves more than 1% before it lands, it reverts and you keep your funds.</li>
-          <li>The router never holds funds between transactions, and anything it doesn't spend is refunded.</li></ul></div>
+          <li>Direct pool swaps go through the <a href="${C.explorer}/address/${ROUTER}" target="_blank" rel="noopener">Troy Router</a>${KY ? `, KyberSwap swaps through the <a href="${C.explorer}/address/${KY.router}" target="_blank" rel="noopener">KyberSwap router</a>` : ""}, in one transaction. If the price moves more than 1% before it lands, it reverts and you keep your funds.</li>
+          <li>The Troy Router never holds funds between transactions, and anything it doesn't spend is refunded.</li></ul></div>
     </div>`;
     bind(el);
   }
