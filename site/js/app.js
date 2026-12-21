@@ -519,7 +519,7 @@
     orders: ["Trade", "Range Orders", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     swap: ["Trade · via the Troy Router", "Swap", "Swap any token on Elysium at the best price: every pool between the two is quoted live, and the swap takes the best one or splits across two.", null],
-    stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and earn the Pactolus fee from every vault, paid in HYPE and USDC.", null],
+    stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and share the Pactolus vault fees, paid in HYPE and USDC. Fees from vaults on Nest pools don't reach stakers yet.", null],
   };
   // the creator's cut comes from the factory, so the header never disagrees with the contract
   if ($("#appSide") && C.factory) batchCall([{ to: C.factory, data: SEL.creatorShareBps }]).then(([r]) => {
