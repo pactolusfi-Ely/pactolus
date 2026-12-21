@@ -1813,4 +1813,5 @@ h2 { font-size: clamp(28px, 3vw, 40px); }
 .app .app-orders { max-width: none; margin: 0; padding: 0; }
 .app .app-orders .ro-top { grid-template-columns: minmax(0, 1fr) 380px; }
 @media (max-width: 1100px) { .app .app-orders .ro-top { grid-template-columns: minmax(0, 1fr); } }
+.is-app .side-cat[data-cat="swap"] .side-ic::before { content: "⇄"; }
 .is-app .side-cat[data-cat="orders"] .side-ic::before { content: "⇅"; }
