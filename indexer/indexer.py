@@ -793,7 +793,10 @@ def build_stats(st, data, state_dir):
                 st.get("vreal", {}).pop(v.lower(), None)   # emptied: its series starts over with the next deposit
             _CTX[v.lower()] = {"a0": a0, "a1": a1, "tot0": u(word(tot, 0)), "tot1": u(word(tot, 1)),
                                "supply": u(word(sup, 0)) if sup else 0, "symbol": row["symbol"], "usd": usd,
-                               "dec0": tok.get(a0, (18,))[0], "dec1": tok.get(a1, (18,))[0]}
+                               "dec0": tok.get(a0, (18,))[0], "dec1": tok.get(a1, (18,))[0],
+                               # fees waiting in the position (gross) and the performance fee, for wallet fees
+                               "pend": (u(word(r[n * i + 5], 0)), u(word(r[n * i + 5], 1))) if r[n * i + 5] else (0, 0),
+                               "perfBps": u(word(r[n * i + 6], 0)) if r[n * i + 6] else 0}
             vrows.append(row)
 
     # direct positions minted from the site (+ any listed by hand in extra_positions.json)
@@ -916,8 +919,94 @@ def scan_vault_holders(st, vaults, tip):
     st["holders_last"] = tip
 
 
+WF_ACC = 10 ** 36
+
+
+def scan_wallet_fees(st, vaults, tip):
+    """Fees earned per wallet and vault, replayed from the vault's own events. Incremental (cursor wfees_last).
+
+    Method: the same per-share accumulator the V7/V8 vaults keep on chain (accFee0/1). Events are replayed in
+    block/log order per vault:
+      * Transfer (mint / burn / transfer) moves share balances and the tracked totalSupply. Before a balance
+        changes, the holder is settled: earned += balance * (acc - snapshot) / 1e36, snapshot = acc.
+      * FeesEarned(fees, fees1, perf0, perf1): the depositors' part, net = fees - perf (the performance fee
+        never reaches holders), is spread over the shares outstanding: acc += net * 1e36 / supply.
+        A withdrawal burns the shares first and then collects fees with the supply from before the burn
+        (the withdrawer is paid their slice in the same transaction), so a FeesEarned right after a burn in
+        the same transaction uses supply + burned shares and credits the burned slice to the withdrawer.
+    The result is exact token amounts per wallet for current AND past holdings, back to each vault's first
+    block (the 1000 dead shares of the first deposit earn a dust slice that belongs to nobody). Fees still
+    sitting uncollected in the position are added for current holders in build_leaderboard.
+    Entry per holder: [shares, snap0, snap1, earned0, earned1]."""
+    wf = st.setdefault("wfees", {})
+    start = st.get("wfees_last") or VAULTS_FROM_BLOCK - 1
+    if not vaults or start >= tip:
+        return
+    logs = logs_range({"address": vaults, "topics": [[T_TRANSFER, T_V_FEES]]}, start + 1, tip)
+    for l in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
+        v = wf.setdefault(l["address"].lower(), {"sup": 0, "acc0": 0, "acc1": 0, "h": {}, "burn": None})
+        hs = v["h"]
+
+        def settle(a):
+            e = hs.setdefault(a, [0, v["acc0"], v["acc1"], 0, 0])
+            if e[0]:
+                e[3] += e[0] * (v["acc0"] - e[1]) // WF_ACC
+                e[4] += e[0] * (v["acc1"] - e[2]) // WF_ACC
+            e[1], e[2] = v["acc0"], v["acc1"]
+            return e
+
+        d, tx = l["data"], l["transactionHash"]
+        if l["topics"][0] == T_V_FEES:
+            n0 = u(word(d, 0)) - u(word(d, 2))
+            n1 = u(word(d, 1)) - u(word(d, 3))
+            sup, b = v["sup"], v["burn"]
+            if b and b[0] == tx:                  # fees of a withdrawal: the burned shares still count
+                tot = sup + b[2]
+                if tot:
+                    e = hs.setdefault(b[1], [0, v["acc0"], v["acc1"], 0, 0])
+                    e[3] += n0 * b[2] // tot
+                    e[4] += n1 * b[2] // tot
+                    v["acc0"] += n0 * WF_ACC // tot
+                    v["acc1"] += n1 * WF_ACC // tot
+            elif sup:
+                v["acc0"] += n0 * WF_ACC // sup
+                v["acc1"] += n1 * WF_ACC // sup
+            continue
+        if len(l["topics"]) < 3:
+            continue
+        a, b, n = addr(l["topics"][1]).lower(), addr(l["topics"][2]).lower(), u(word(d, 0))
+        if a != NATIVE:
+            settle(a)[0] -= n
+        else:
+            v["sup"] += n
+        if b != NATIVE:
+            settle(b)[0] += n
+        else:
+            v["sup"] -= n
+            v["burn"] = [tx, a, n]
+    st["wfees_last"] = tip
+
+
+def wallet_fees(st):
+    """{wallet: {vault: (earned0, earned1)}} raw token amounts settled up to the last scanned block, incl. fees
+    collected since the holder's last balance change (dead and zero addresses dropped)."""
+    out = {}
+    for vv, v in st.get("wfees", {}).items():
+        for h, e in v["h"].items():
+            if h in (DEAD, NATIVE):
+                continue
+            f0 = e[3] + e[0] * (v["acc0"] - e[1]) // WF_ACC
+            f1 = e[4] + e[0] * (v["acc1"] - e[2]) // WF_ACC
+            if f0 or f1:
+                out.setdefault(h, {})[vv] = (f0, f1)
+    return out
+
+
 def build_leaderboard(st, stats):
-    """leaderboard.json: wallets ranked by the USD value they hold in Pactolus vaults right now."""
+    """leaderboard.json: wallets ranked by the USD value they hold in Pactolus vaults right now.
+    feesUsd per wallet: all fees it has earned in Pactolus vaults (current and past holdings, net of the
+    performance fee; see scan_wallet_fees), plus its slice of fees still uncollected in the position.
+    Token amounts are valued at today's prices."""
     rows = {v["vault"].lower(): v for v in stats["vaults"]["list"]}
     pairs = [(v, h) for v, hs in st.get("holders", {}).items() if v in rows for h in hs]
     if not pairs:
@@ -925,22 +1014,47 @@ def build_leaderboard(st, stats):
     vs = sorted({v for v, _ in pairs})
     sup = dict(zip(vs, multicall([(v, "0x18160ddd") for v in vs])))
     bal = multicall([(v, "0x70a08231" + h[2:].rjust(64, "0")) for v, h in pairs])
+    have = bool(st.get("wfees_last"))          # fee replay done at least once (else no fee fields at all)
+    earned = wallet_fees(st) if have else {}
+
+    def fee_usd(v, raw0, raw1):
+        c = _CTX.get(v)
+        if not c:
+            return 0.0
+        return (c["usd"](c["a0"], raw0) or 0) + (c["usd"](c["a1"], raw1) or 0)
+
+    fees = {}                                   # wallet -> {vault: usd}, settled fees (current + past holdings)
+    for h, per in earned.items():
+        for v, (f0, f1) in per.items():
+            fees.setdefault(h, {})[v] = fee_usd(v, f0, f1)
     by = {}
     for (v, h), b in zip(pairs, bal):
         n, tot = (u(word(b, 0)) if b else 0), (u(word(sup[v], 0)) if sup.get(v) else 0)
         if n == 0 or tot == 0:
             continue
         val = rows[v]["tvl"] * n / tot
+        c = _CTX.get(v)
+        if have and c and any(c["pend"]):               # their slice of fees not yet collected, after the performance fee
+            k = n / tot * (1 - c["perfBps"] / 10_000)
+            fv = fees.setdefault(h, {})
+            fv[v] = fv.get(v, 0.0) + fee_usd(v, c["pend"][0] * k, c["pend"][1] * k)
         w = by.setdefault(h, {"addr": h, "usd": 0.0, "vaults": []})
         w["usd"] += val
         w["vaults"].append({"vault": v, "symbol": rows[v]["symbol"], "usd": round(val, 2)})
+        if have:
+            w["vaults"][-1]["feesUsd"] = round(fees.get(h, {}).get(v, 0.0), 2)
     total = stats["vaults"]["tvl"] or 0
     out = sorted(by.values(), key=lambda w: -w["usd"])
     for i, w in enumerate(out):
         w["rank"], w["usd"] = i + 1, round(w["usd"], 2)
         w["share"] = round(w["usd"] / total, 6) if total else 0
+        if have:
+            w["feesUsd"] = round(sum(fees.get(w["addr"], {}).values()), 2)   # incl. vaults it has since left
         w["vaults"].sort(key=lambda x: -x["usd"])
-    return {"updated": int(time.time()), "tvl": total, "wallets": out[:200], "holders": len(out)}
+    lb = {"updated": int(time.time()), "tvl": total, "wallets": out[:200], "holders": len(out)}
+    if have:
+        lb["feesUsd"] = round(sum(x for per in fees.values() for x in per.values()), 2)   # every wallet, ever
+    return lb
 
 
 def hype_usd():
@@ -1043,6 +1157,10 @@ def main():
             scan_vault_positions(st, vs, tip)
         except Exception as e:
             print(f"vault positions failed: {e}", file=sys.stderr)
+        try:
+            scan_wallet_fees(st, vs, tip)
+        except Exception as e:
+            print(f"wallet fees failed: {e}", file=sys.stderr)
         stats = build_stats(st, data, args.state)
         save_json(sp, st)
         save_json(os.path.join(args.out, "stats.json"), stats)

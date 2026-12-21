@@ -631,11 +631,13 @@
     if (!list.length) { box.innerHTML = `<div class="app-empty">No deposits yet. <a href="#pactolus">Be the first</a>.</div>`; return; }
     const mine = list.find((w) => w.addr === me);
     const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
+    const fee = (v) => (v == null ? "—" : v < 100 ? "$" + v.toFixed(2) : usd(v));   // fees are small: keep the cents
     const rows = list.map((w) => `<tr class="${w.addr === me ? "you" : ""}">
         <td class="rk">${w.rank <= 3 ? `<span class="medal m${w.rank}">${w.rank}</span>` : w.rank}</td>
         <td><a href="${C.explorer}/address/${w.addr}" target="_blank" rel="noopener">${NAMES[w.addr] ? `<b class="rk-name">${NAMES[w.addr]}</b>` : `<code>${window.UI.short(w.addr)}</code>`}</a>${w.addr === me ? ` <em class="you-tag">You</em>` : ""}</td>
         <td class="rk-v">${w.vaults.map((x) => `<span>${esc(x.symbol.replace(/^p/, "").replace("-", " / "))}</span>`).join("")}</td>
         <td class="num"><b>${usd(w.usd)}</b></td>
+        <td class="num rk-fee"${w.vaults.some((x) => x.feesUsd) ? ` title="${esc(w.vaults.filter((x) => x.feesUsd).map((x) => `${x.symbol.replace(/^p/, "")}: ${fee(x.feesUsd)}`).join(" · "))}"` : ""}>${fee(w.feesUsd)}</td>
         <td class="num rk-sh"><span class="shbar"><i style="width:${Math.max(2, w.share * 100).toFixed(1)}%"></i></span>${(w.share * 100).toFixed(1)}%</td>
       </tr>`).join("");
     box.innerHTML = `<div class="app-tiles">
@@ -644,9 +646,9 @@
         <div><dt>Your rank</dt><dd>${mine ? `#${mine.rank}` : me ? "—" : `<button type="button" class="rank-cta" id="rankConnect">Connect</button>`}</dd></div>
       </div>
       <div class="table-wrap rank-wrap"><table class="pools rank">
-        <thead><tr><th>#</th><th>Wallet</th><th>Vaults</th><th class="num">Value</th><th class="num">Share</th></tr></thead>
+        <thead><tr><th>#</th><th>Wallet</th><th>Vaults</th><th class="num">Value</th><th class="num">Fees earned</th><th class="num">Share</th></tr></thead>
         <tbody>${rows}</tbody></table></div>
-      <p class="muted rank-note">Value = your share of each vault's tokens at today's prices. Updated ${ago < 1 ? "just now" : `${ago} min ago`}.</p>`;
+      <p class="muted rank-note">Value = your share of each vault's tokens at today's prices. Fees earned = all the swap fees this wallet's shares have earned in Pactolus vaults since it first deposited, including vaults it has since left, after the performance fee, at today's prices.${d.feesUsd != null ? ` All depositors together: ${fee(d.feesUsd)}.` : ""} Updated ${ago < 1 ? "just now" : `${ago} min ago`}.</p>`;
     $("#rankConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
 

@@ -691,7 +691,7 @@ body.embed { background: var(--paper, #f1f5f9); }
 .wraprow input { flex: 1; min-width: 0; }
 
 /* ---- vaults page v2: grouped sections, clear cards */
-.vgroups { display: grid; gap: 34px; }
+.vgroups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; }
 .vgroup-head { display: flex; align-items: baseline; gap: 6px 18px; flex-wrap: wrap; margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .vgroup-head h2 { margin: 0; font-size: 24px; letter-spacing: .04em; }
 .vgroup-head h2 small { font-family: var(--mono); font-size: 13px; color: var(--muted); letter-spacing: 0; margin-left: 4px; vertical-align: middle; }
@@ -1124,14 +1124,26 @@ html.drawer-lock { overflow: hidden; overscroll-behavior: none; }   /* on the ro
 .rank .medal { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-family: var(--caps); font-size: 12px; font-weight: 700; color: var(--ink); border: 1px solid var(--gold-deep); background: rgba(181, 134, 43, .35); }
 .rank .medal.m1 { background: var(--gold); }
 .rank .medal.m3 { background: rgba(181, 134, 43, .18); }
-.rank .rk-v span { display: inline-block; margin: 0 6px 2px 0; padding: 1px 8px; font-size: 13px; border: 1px solid var(--line); background: var(--card); }
+.rank .rk-v { white-space: normal; }
+.rank .rk-v span { display: inline-block; white-space: nowrap; margin: 0 6px 2px 0; padding: 1px 8px; font-size: 13px; border: 1px solid var(--line); background: var(--card); }
 .rank .rk-sh { width: 150px; }
 .rank .shbar { display: inline-block; width: 70px; height: 6px; margin-right: 8px; vertical-align: middle; background: rgba(255, 255, 255, .02); }
 .rank .shbar i { display: block; height: 100%; background: var(--gold-deep); }
 .rank tr.you { background: rgba(181, 134, 43, .2) !important; box-shadow: inset 3px 0 0 var(--gold-deep); }
 .rank .you-tag { font-style: normal; font-family: var(--caps); font-size: 10px; letter-spacing: .12em; padding: 1px 6px; background: var(--ink); color: var(--paper, #ffffff); }
 .rank-note { margin-top: 10px; font-size: 14px; }
+.rank .rk-fee { white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+@media (max-width: 1100px) { .rank .shbar { display: none; } .rank .rk-sh { width: auto; } }
 @media (max-width: 760px) { .rank .rk-v, .rank th:nth-child(3) { display: none; } .rank .shbar { display: none; } .rank .rk-sh { width: auto; } }
+@media (max-width: 520px) {   /* phones: # · wallet · value · fees · share fit without sideways scrolling */
+  .rank th, .rank td { padding-left: 5px; padding-right: 5px; }
+  .rank th { white-space: normal; line-height: 1.25; }
+  .rank .rk { width: 30px; }
+  .rank .medal { width: 24px; height: 24px; font-size: 11px; }
+  .rank td { font-size: 14px; }
+  .rank td:nth-child(2) { white-space: normal; }
+  .rank .rk-name, .rank code { font-size: 13px; }
+}
 .rank-cta { border: 0; padding: 0; background: none; font: inherit; font-size: 18px; color: var(--gold-deep); text-decoration: underline; cursor: pointer; }
 
 /* ======================================================================
@@ -1222,6 +1234,8 @@ h1, h2 { letter-spacing: .01em; }
 .rank-row:last-child { border-bottom: 0; }
 .rank-row .g { font-family: var(--caps); font-weight: 700; color: var(--gold-deep); }
 .rank-row span:last-child { text-align: right; color: var(--muted); }
+.rank-row b { text-align: right; }
+.rank-row b small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .splitbar { display: flex; gap: 3px; height: 12px; margin: 14px 0 10px; }
 .splitbar i { background: #0f172a; } .splitbar i:first-child { border-radius: 4px 0 0 4px; }
 .splitbar i:nth-child(2) { background: var(--gold); } .splitbar i:last-child { background: var(--muted); border-radius: 0 4px 4px 0; }
