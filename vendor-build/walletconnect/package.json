@@ -1,0 +1,21 @@
+{
+  "name": "pactolus-walletconnect-bundle",
+  "private": true,
+  "description": "Builds site/js/vendor/walletconnect.js. See README.md.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@walletconnect/ethereum-provider": "2.26.2",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "semver": "7.8.6",
+    "@reown/appkit-wallet": {
+      "zod": "4.6.7"
+    }
+  }
+}
