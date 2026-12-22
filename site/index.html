@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500..700&family=Commissioner:FLAR,wght@0..100,400..700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/home.css?v=20261221v93">
+  <link rel="stylesheet" href="css/home.css?v=20261222v97">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -35,11 +35,14 @@
     </div>
   </header>
 
+  <aside class="pause-note" data-deposits="paused" aria-label="Notice"><p>Vault deposits are paused while we do a full security review, followed by an external audit. Withdrawals stay open. $PCTLS staking keeps running.</p></aside>
+
   <main id="main">
   <section class="hero">
     <div class="hero-text">
       <h1><span>The price moves.</span> <span>Your liquidity follows.</span></h1>
-      <p>Deposit one token. Pactolus keeps it working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
+      <p data-deposits="paused">Pactolus keeps your tokens working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
+      <p data-deposits="open" hidden>Deposit one token. Pactolus keeps it working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
       <div class="cta">
         <a class="btn ink" href="/app">Choose a vault</a>
         <a class="btn line" href="/app#orders">Place a Range Order</a>
@@ -57,7 +60,7 @@
       <g><path d="M0 48C160 18 300 24 470 48S820 81 1010 55 1310 20 1440 40"/><path d="M0 58C170 30 300 36 470 58S830 87 1010 66 1310 32 1440 52"/><path d="M0 66C180 44 310 48 480 64S840 88 1020 74 1310 46 1440 62"/></g>
     </svg>
     <div class="wrap gold-in">
-      <h2 id="h-vaults">Open vaults</h2>
+      <h2 id="h-vaults"><span data-deposits="paused">The vaults</span><span data-deposits="open" hidden>Open vaults</span></h2>
       <div class="v-head" aria-hidden="true"><span>Pair</span><span>Pool fee</span><span>Deposits</span><span>APR</span></div>
       <div id="vaultMini" class="v-list"><p class="note">Reading the vaults…</p></div>
       <div class="v-foot">
@@ -190,11 +193,11 @@
   </dialog>
 
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261221v91"></script>
-  <script src="js/eth.js?v=20261220v88"></script>
+  <script src="js/config.js?v=20261222v97"></script>
+  <script src="js/eth.js?v=20261222v97"></script>
   <script src="js/poolmath.js?v=20261220v88"></script>
   <script src="js/wallet.js?v=20261220v88"></script>
-  <script src="js/app.js?v=20261221v96"></script>
+  <script src="js/app.js?v=20261222v97"></script>
   <script src="js/home.js?v=20261221v93"></script>
 </body>
 </html>

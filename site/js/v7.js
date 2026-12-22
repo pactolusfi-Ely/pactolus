@@ -15,6 +15,7 @@
   const PCTLS = "0xdcF07e937fc04aC32CA58d5C580753497451e4c0";
   const USDC = "0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65";
   const Q96 = 2 ** 96;
+  const PAUSED = !!C.depositsPaused;   // config.js switch: no new stop-loss / take-profit; cancelling, income and staking stay on
 
   const words = (hex) => (hex || "0x").slice(2).match(/.{64}/g) || [];
   const W256 = (hex, i) => BigInt("0x" + (words(hex)[i] || "0"));
@@ -54,7 +55,7 @@
   async function mount(v, t0, t1, reload, el) {
     const box = el || $("#v7tools");
     if (!box || !v.v7) return;
-    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to use Pactolus Income or set a stop-loss / take-profit.</p>`; return; }
+    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to use Pactolus Income or ${PAUSED ? "cancel" : "set"} a stop-loss / take-profit.</p>`; return; }
     const calls = [{ to: v.addr, data: S.incomeMode + enc.addr(W.address) }, { to: v.addr, data: S.incomeOf + enc.addr(W.address) }];
     if (C.exits) calls.push({ to: C.exits, data: S.ordersOf + enc.addr(W.address) });
     const r = await batchCall(calls);
@@ -80,11 +81,11 @@
         <div class="v7acts"><button class="btn sm incToggle">${on ? "Turn off" : "Turn on"}</button>
         ${e0 || e1 ? `<button class="btn sm gold incClaim">Pay out now</button>` : ""}</div></div>
       <div class="v7row"><div><b>Pactolus Stop-Loss / Take-Profit</b>
-        <p class="muted small">Exit into one token when the price stays below or above your line. Now: ${fmt(priceNow)} ${esc(t1.sym)} per ${esc(t0.sym)}.</p>
+        <p class="muted small">Exit into one token when the price stays below or above your line. Now: ${fmt(priceNow)} ${esc(t1.sym)} per ${esc(t0.sym)}.${PAUSED ? " New orders are paused; you can cancel an existing one any time." : ""}</p>
         ${orders.map((o) => `<p class="small v7order">${o.lo ? `stop at ≤ <b>${fmt(human(o.lo, t0, t1))}</b>` : ""}${o.lo && o.hi ? " · " : ""}${o.hi ? `take at ≥ <b>${fmt(human(o.hi, t0, t1))}</b>` : ""}
           → ${esc((o.to1 ? t1 : t0).sym)} · ${pct(o.shares)} of your position${o.armed ? ` · <span class="badge">triggering</span>` : ""}
           <button class="btn sm" data-cancel="${o.id}">Cancel</button></p>`).join("")}</div>
-        <div class="v7acts"><button class="btn sm gold exitNew" ${v.mine > 0n && C.exits ? "" : "disabled"}>Add</button></div></div>
+        <div class="v7acts">${PAUSED ? `<button class="btn sm dep-off exitNew" disabled>Paused</button>` : `<button class="btn sm gold exitNew" ${v.mine > 0n && C.exits ? "" : "disabled"}>Add</button>`}</div></div>
       <p class="err small v7st"></p>`;
     if (box.dataset.v7box) LAST[v.addr] = box.innerHTML;
     const st = (m) => { box.querySelector(".v7st").textContent = m; };
@@ -105,6 +106,7 @@
   }
 
   function openExit(v, t0, t1, now, reload) {
+    if (PAUSED) return;
     const stable = v.c1.toLowerCase() === USDC.toLowerCase() ? 1 : v.c0.toLowerCase() === USDC.toLowerCase() ? 0 : 1;
     window.UI.show(`<h3>Pactolus Stop-Loss / Take-Profit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
       <p class="sub">Price now: <b>${fmt(now)}</b> ${esc(t1.sym)} per ${esc(t0.sym)}. Set one line or both. When the keeper's slow reference price has stayed past

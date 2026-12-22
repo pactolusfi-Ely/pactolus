@@ -4,6 +4,7 @@
   const { batchCall, enc, dec, SEL, W, wallets, connect, sendTx } = window.ETH;
   const NATIVE = "0x0000000000000000000000000000000000000000";
   const $ = (s, r = document) => r.querySelector(s);
+  const PAUSED = !!C.depositsPaused;     // config.js switch: every way into a vault is off, every way out stays on
 
   let POOLS = null;      // pools.json
   let DEPTH = null;      // depth.json via PM.loadDepth(): per-pool liquidity + in-range fee estimate
@@ -311,6 +312,12 @@
     const p = (t) => tickPrice(t, t0.dec, t1.dec);              // currency1 per currency0
     return v.side === 0 ? [p(v.lower), p(v.upper), p(v.tick)] : [1 / p(v.upper), 1 / p(v.lower), 1 / p(v.tick)];
   }
+  const pausedWord = PAUSED ? "Deposits paused" : "Paused";
+  /** the Deposit button on cards, rows and the vault page: off with the reason while deposits are paused */
+  const depBtn = (i, off, label = "Deposit") => (PAUSED ? `<button class="btn dep-off" type="button" disabled>Deposits paused</button>`
+    : `<button class="btn gold" data-dep="${i}" ${off ? "disabled" : ""}>${label}</button>`);
+  const showPaused = () => show(`<h3>Deposits paused</h3><p class="sub">Vault deposits are paused while we do a full security review, followed by an external audit. Withdrawals stay open.</p>
+    <button class="btn full" type="button" onclick="UI.close()">Close</button>`);
   function launchCard(v, i) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const { held, other } = launchTokens(v);
@@ -328,24 +335,24 @@
         + (v.mode === 1 ? (v.closed ? `. Sold out and locked in: the proceeds stay put` : `; once sold out, the proceeds are locked in`)
           : v.mode === 2 ? `; the range moves up with the price and never back down`
           : v.mode === 3 ? `; it moves up with the price and puts the proceeds to work just below it, like a pool` : "");
-    const state = pending ? ["soon", "Awaiting approval"] : v.closed ? ["in", "Locked in"] : v.paused ? ["out", "Paused"]
+    const state = pending ? ["soon", "Awaiting approval"] : v.closed ? ["in", "Locked in"] : v.paused ? ["out", pausedWord]
       : inRange ? ["in", "Trading"] : reached ? ["in", "Fully converted"] : ["soon", "Waiting for price"];
     return `<article class="vault${v.supply === 0n ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)}${v.hooks !== NATIVE ? " · reviewed hook" : ""}${detailLink(v)}</span></div>
       <span class="badges"><span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>${MODE_BADGE[v.mode] ? `<span class="badge anymix">${MODE_BADGE[v.mode]}</span>` : ""}<span class="badge ${state[0]}"><i class="dot"></i>${state[1]}</span></span>
-      <p class="depwith"><span>Deposit with</span><b>${esc(held.sym)}</b> only. No swap.</p>
+      ${PAUSED ? "" : `<p class="depwith"><span>Deposit with</span><b>${esc(held.sym)}</b> only. No swap.</p>`}
       <div class="vstats">
-        <div><dt>Deposits</dt><dd>${v.supply === 0n ? "New" : usd(tvl)}</dd><small>${v.supply === 0n ? "be the first" : `${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}`}</small></div>
+        <div><dt>Deposits</dt><dd>${v.supply === 0n ? "New" : usd(tvl)}</dd><small>${v.supply === 0n ? (PAUSED ? "no deposits yet" : "be the first") : `${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}`}</small></div>
         <div><dt>Now</dt><dd>${num(now)}</dd><small>${esc(other.sym)} per ${esc(held.sym)}</small></div>
         <div><dt>You</dt><dd>${W.address && v.mine > 0n ? usd(tvl != null ? tvl * share : null) : "—"}</dd><small>${W.address ? (v.mine > 0n ? `${(share * 100).toFixed(share < 0.01 ? 4 : 2)}% of vault` : mineLauncher ? "you opened it" : "no shares yet") : "connect wallet"}</small></div>
       </div>
       ${rangeBar(v)}
       <p class="range-cap">${what}.</p>
       ${v.official ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.launcher}" target="_blank" rel="noopener">${window.UI.short(v.launcher)}</a>. Not reviewed by Pactolus.</p>`}
-      ${pending ? `<p class="warn-line">Others can deposit once Pactolus has reviewed it.</p>` : ""}
+      ${pending && !PAUSED ? `<p class="warn-line">Others can deposit once Pactolus has reviewed it.</p>` : ""}
       ${toolsBox(v, i)}
       <div class="acts">
-        <button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>
+        ${depBtn(i, v.paused || pending, pending ? "Not open yet" : "Deposit")}
         <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : ""}
       </div>
     </article>`;
@@ -353,6 +360,7 @@
 
   /** deposit into a single-sided vault: the held token alone while nothing traded, both in ratio after */
   async function openLaunchDeposit(v) {
+    if (PAUSED) return showPaused();
     if (!W.address) return window.UI.openWallets(() => openLaunchDeposit(v));
     const T = [tokenCache[v.c0], tokenCache[v.c1]], C2 = [v.c0, v.c1];
     const k = v.side;                                                   // the held token's index
@@ -445,15 +453,15 @@
     const warming = v.cv && !v.cvOpened;
     const opensIn = warming ? Math.max(0, v.cvOpensAt - Date.now() / 1000) : 0;
     const status = v.retired ? ["soon", "Retired"] : warming ? ["soon", opensIn > 60 ? `Opens in ${opensIn >= 3600 ? Math.floor(opensIn / 3600) + "h " : ""}${Math.ceil(opensIn % 3600 / 60)}m` : "Opening"]
-      : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
+      : pending ? ["soon", "Awaiting approval"] : v.paused ? ["out", pausedWord] : empty ? ["soon", "New"]
       : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
       <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
       <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
-        : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
+        : PAUSED ? "" : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
       <div class="vstats">
-        <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? "be the first" : capUsd != null ? `of ~${usd(capUsd)} cap` : ""}</small></div>
+        <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? (PAUSED ? "no deposits yet" : "be the first") : capUsd != null && !PAUSED ? `of ~${usd(capUsd)} cap` : ""}</small></div>
         ${y.real != null
           ? `<div><dt>Earned 7d</dt><dd class="apr-hi">${realTxt(y.real)}</dd><small>APR, realised · est. ${aprTxt(y.est)}</small></div>`
           : `<div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(y.est)}</dd><small>${y.tracked || PERF[v.addr.toLowerCase()] ? `Earned: new · tracking${y.days ? ` (${y.days.toFixed(1)}d)` : ""}` : "24h fees, if in range"}</small></div>`}
@@ -462,15 +470,15 @@
       ${rangeBar(v)}
       <p class="range-cap">Range ${px(v.lower)} – ${px(v.upper)} ${esc(t1.sym)} per ${esc(t0.sym)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
       ${perfLine(v)}
-      ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
-      ${v.nest && v.paused ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
-      ${pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
+      ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming && !PAUSED ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
+      ${v.nest && v.paused && !PAUSED ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
+      ${PAUSED ? "" : pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
       ${v.retired ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
         <p class="calc-out" id="calc${i}"></p></details>`}
       ${toolsBox(v, i)}
       <div class="acts">
-        ${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Not open yet" : "Deposit"}</button>`}
+        ${v.retired ? "" : `${depBtn(i, v.paused || pending, pending ? "Not open yet" : "Deposit")}`}
         <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : ""}
       </div>
     </article>`;
@@ -487,7 +495,7 @@
       const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
       // same words as the cards in the app; the type tells two vaults on one pair apart
       return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}</span>
-        <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span>${v.launch ? `<span class="apr-hi"></span>` : ((h) => `<span class="apr-hi" title="${h[3]}">${h[2]}${h[1] === "earned 7d" ? " 7d" : ""}</span>`)(headYield(v))}<span class="go-arrow">${v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
+        <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span>${v.launch ? `<span class="apr-hi"></span>` : ((h) => `<span class="apr-hi" title="${h[3]}">${h[2]}${h[1] === "earned 7d" ? " 7d" : ""}</span>`)(headYield(v))}<span class="go-arrow">${PAUSED ? "deposits paused" : v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
     }).join("");
   }
 
@@ -496,7 +504,7 @@
     ["official", "Pactolus vaults", "Run and reviewed by Pactolus. Two tokens, one auto-managed range; fees are folded back in."],
     ["community", "Community vaults", "Opened by other users. Same keeper and safety limits as ours, but the pool and tokens are not reviewed by us."],
     ["launch", "Single-sided vaults", "One token only: a sell wall above the price or a buy wall below it. Nothing is swapped on deposit."],
-    ["old", "Older versions", "Withdraw only. Take your funds out here and deposit into a current vault."],
+    ["old", "Older versions", PAUSED ? "Withdraw only. Take your funds out here any time." : "Withdraw only. Take your funds out here and deposit into a current vault."],
   ];
   // community vaults are hidden for now (official vaults only); holders still see theirs to withdraw
   function hiddenCommunity(v) { return !C.communityFactory && v.v4 && !v.official && !v.retired; }
@@ -513,8 +521,8 @@
       ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
-    old: ["Withdraw only", "Older versions", "Earlier vault versions, closed to deposits. Every Pactolus vault now runs on V8: withdraw here and deposit into the same pair under Pactolus vaults.", null],
-    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or set a stop-loss / take-profit.", null],
+    old: ["Withdraw only", "Older versions", "Earlier vault versions, closed to deposits. Every Pactolus vault now runs on V8: withdraw here" + (PAUSED ? " any time." : " and deposit into the same pair under Pactolus vaults."), null],
+    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or " + (PAUSED ? "cancel a stop-loss / take-profit. New ones are paused." : "set a stop-loss / take-profit."), null],
     guide: ["Help", "How it works", "", null],
     orders: ["Trade", "Range Orders", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
@@ -536,7 +544,7 @@
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], tvl = vaultValue(v), empty = v.supply === 0n;
     const pending = !v.retired && v.cap === 0n && !(v.launch && W.address && v.launcher && W.address === v.launcher.toLowerCase());
     const inRange = v.tick >= v.lower && v.tick < v.upper;
-    const st = v.retired ? ["soon", "Retired"] : pending ? ["soon", "In review"] : v.paused ? ["out", "Paused"] : empty ? ["soon", "New"]
+    const st = v.retired ? ["soon", "Retired"] : pending ? ["soon", "In review"] : v.paused ? ["out", pausedWord] : empty ? ["soon", "New"]
       : v.launch ? ["in", "Live"] : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     const kind = v.launch ? (MODE_BADGE[v.mode] || "Single-sided") : v.anyRatio ? "Any mix" : "Two tokens";
     const share = v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0;
@@ -552,7 +560,7 @@
         <span class="vrow-tvl"><small>TVL</small>${empty ? "—" : usd(tvl)}</span>
         ${v.mine > 0n ? `<span class="vrow-mine">You ${usd(tvl != null ? tvl * share : null)}</span>` : ""}
         ${v.retired ? `<button class="btn" data-wd="${i}">Withdraw</button>`
-          : `${v.mine > 0n ? `<button class="btn" data-wd="${i}">Withdraw</button>` : ""}<button class="btn gold" data-dep="${i}" ${v.paused || pending ? "disabled" : ""}>${pending ? "Soon" : "Deposit"}</button>`}
+          : `${v.mine > 0n ? `<button class="btn" data-wd="${i}">Withdraw</button>` : ""}${depBtn(i, v.paused || pending, pending ? "Soon" : "Deposit")}`}
       </div>
       ${v.retired || v.launch ? "" : `<details class="calc vrow-calc"><summary>Estimate earnings</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
@@ -581,7 +589,8 @@
 
     const head = (k) => {
       const [eb, t, p, mk] = VIEWS[k];
-      const make = (c) => `<button type="button" class="btn gold" data-create="${c[0]}">${c[1]}</button><small>${c[2]}</small>`;
+      const make = (c) => (PAUSED ? `<button type="button" class="btn dep-off" disabled>Deposits paused</button><small>New vaults can't be opened for now</small>`
+        : `<button type="button" class="btn gold" data-create="${c[0]}">${c[1]}</button><small>${c[2]}</small>`);
       const acts = mk ? `<div class="app-create">${make(mk)}</div>`
         : k === "mine" && (C.communityFactory || C.factoryV5) ? `<div class="app-create">${C.communityFactory ? make(VIEWS.community[3]) : ""}${C.factoryV5 ? make(VIEWS.single[3]) : ""}</div>` : "";
       return `<div class="app-head"><div><p class="eyebrow">${eb}</p><h1>${t}</h1>${p ? `<p class="app-desc">${p}</p>` : ""}</div>${acts}</div>`;
@@ -592,8 +601,8 @@
     LINK_DETAILS = !view.startsWith("v/");
     if (view.startsWith("v/")) html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
     else if (view === "pactolus") html = head(view) + grid(lists.pactolus, "No Pactolus vaults yet.");
-    else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet. Open the first one with the button above.");
-    else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet. Create the first one with the button above: one token, no swap.");
+    else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet." + (PAUSED ? "" : " Open the first one with the button above."));
+    else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet." + (PAUSED ? "" : " Create the first one with the button above: one token, no swap."));
     else if (view === "old") html = head(view) + grid(lists.old, "Nothing to withdraw from older versions.");
     else if (view === "mine") {
       const myUsd = lists.mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * (v.supply > 0n ? Number(v.mine) / Number(v.supply) : 0), 0);
@@ -628,7 +637,7 @@
     catch { box.innerHTML = `<div class="app-empty">The ranking isn't available right now. Try again in a minute.</div>`; return; }
     if (!box.isConnected) return;
     const me = (W.address || "").toLowerCase(), list = d.wallets || [];
-    if (!list.length) { box.innerHTML = `<div class="app-empty">No deposits yet. <a href="#pactolus">Be the first</a>.</div>`; return; }
+    if (!list.length) { box.innerHTML = `<div class="app-empty">No deposits yet.${PAUSED ? "" : ` <a href="#pactolus">Be the first</a>.`}</div>`; return; }
     const mine = list.find((w) => w.addr === me);
     const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
     const fee = (v) => (v == null ? "—" : v < 100 ? "$" + v.toFixed(2) : usd(v));   // fees are small: keep the cents
@@ -728,7 +737,7 @@
     const row = (k, val) => `<tr><th>${k}</th><td>${val}</td></tr>`;
     const link = (a) => `<a href="${C.explorer}/address/${a}" target="_blank" rel="noopener"><code>${window.UI.short(a)}</code></a>`;
     return `<p class="crumb"><a href="#${back}">← ${VIEWS[back][1]}</a></p>
-      <div class="vd-bar">${v.retired ? "" : `<button class="btn gold" data-dep="${i}" ${v.paused || (v.cap === 0n && !v.launch) ? "disabled" : ""}>Deposit</button>`}
+      <div class="vd-bar">${v.retired ? "" : depBtn(i, v.paused || (v.cap === 0n && !v.launch))}
         <button class="btn" data-wd="${i}" ${v.mine > 0n ? "" : "disabled"}>Withdraw</button>${v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : ""}</div>
       <div class="vdetail">${cardOf([v, i])}
         <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
@@ -818,6 +827,7 @@
    *  — the Troy Router buys the part of the other token the vault needs (0.15% Pactolus fee on
    *  that swap, see config), approvals happen as needed, then both go into the vault at its ratio. */
   async function openDeposit(v) {
+    if (PAUSED) return showPaused();
     if (v.launch) return openLaunchDeposit(v);
     if (!W.address) return window.UI.openWallets(() => openDeposit(v));
     const LP = window.LP, CFG = window.PACTOLUS;
@@ -877,7 +887,7 @@
         <p class="err" id="st"></p>
         <button class="btn gold full" type="button" id="go">Deposit</button>
         <p class="note muted">${one && S.noswap
-          ? `Nothing is swapped. The vault takes your ${esc(T[i].sym)} as it is and its keeper puts it to work; the shares are priced at the worse of the pool price and the keeper's reference price, so moving the price around your deposit can't win you anything.`
+          ? `Nothing is swapped. The vault takes your ${esc(T[i].sym)} as it is and its keeper puts it to work; the shares are priced at the worse of the pool price and the keeper's reference price.`
           : one
           ? `One click does it all: the Troy Router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
           : mix ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.3% to its other holders.`
@@ -1151,9 +1161,9 @@
     box.dataset.ready = "1";
     box.innerHTML = (C.factoryV5 ? `<article class="create-card" id="cLaunch"><div><h3>Add single-sided liquidity</h3>
       <p class="sub">Provide just one token, with no swap and no sell pressure on deposit. Launching a token? Put it above the price and it is sold only into buyers. Holding HYPE or USDC? Put it below and it buys the dips. You can fund it right away.</p></div>
-      <button class="btn gold" type="button" id="openLaunch">Add single-sided</button></article>` : "") + `<article class="create-card" id="cPair"><div><h3>Open a vault for any pair</h3>
+      <button class="btn gold" type="button" id="openLaunch" ${PAUSED ? "disabled" : ""}>${PAUSED ? "Deposits paused" : "Add single-sided"}</button></article>` : "") + `<article class="create-card" id="cPair"><div><h3>Open a vault for any pair</h3>
       <p class="sub">Pick a Uniswap v4 pool without a hook, or any Montra launch pool, and a range width. The vault gets the same keeper and safety limits as ours; you receive a share of its performance fee as the creator. Montra vaults open by themselves after a 2-hour warm-up; others wait for our review.</p></div>
-      <button class="btn gold" type="button" id="openCreate">Open a vault</button></article>`;
+      <button class="btn ${PAUSED ? "dep-off" : "gold"}" type="button" id="openCreate" ${PAUSED ? "disabled" : ""}>${PAUSED ? "Deposits paused" : "Open a vault"}</button></article>`;
     $("#openCreate").addEventListener("click", openCreate);
     $("#openLaunch")?.addEventListener("click", openLaunchCreate);
   }
@@ -1167,6 +1177,7 @@
     [0, "Stay put", "A fixed range. If the price comes back through it, it trades back."],
   ];
   async function openLaunchCreate() {
+    if (PAUSED) return showPaused();
     if (!W.address) return window.UI.openWallets(openLaunchCreate);
     let pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && p.tickSpacing > 0).sort((a, b) => (b.vol24h || 0) - (a.vol24h || 0)).slice(0, 200);
     // hookless pools, or hooks Pactolus has reviewed (allowlisted in the factory)
@@ -1248,6 +1259,7 @@
   }
 
   async function openCreate() {
+    if (PAUSED) return showPaused();
     if (!W.address) return window.UI.openWallets(openCreate);
     const montra = (p) => !!C.communityFactory && (p.hooks || "").toLowerCase() === C.montraHook;
     const pools = POOLS.pools.filter((p) => /v4/.test(p.venue) && p.tickSpacing > 0

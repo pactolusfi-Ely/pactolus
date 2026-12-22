@@ -254,7 +254,18 @@
     }
   }
 
+  /** while deposits are paused, no page can send a vault deposit, a new vault or a new stop-loss order, whatever button started it */
+  const PAUSED_CALLS = new Set([SEL.deposit, SEL.createVault, SEL.createVaultFor, SEL.createLaunchVault, SEL.createLaunchVault52].filter(Boolean));
+  const EXIT_PLACE = "0x2a3a5718";
+  function checkPaused(to, data) {
+    if (!C.depositsPaused) return;
+    const sel = String(data || "").slice(0, 10).toLowerCase();
+    if (PAUSED_CALLS.has(sel)) throw new Error("Deposits paused.");
+    if (sel === EXIT_PLACE && C.exits && String(to).toLowerCase() === C.exits.toLowerCase()) throw new Error("New stop-loss / take-profit orders are paused.");
+  }
+
   async function sendTx({ to, data, value = 0n }) {
+    checkPaused(to, data);
     if (!W.provider) throw new Error("Connect a wallet first.");
     await ensureChain();
     const hash = await W.provider.request({

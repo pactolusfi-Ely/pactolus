@@ -1,6 +1,9 @@
 // Pactolus site config. FACTORY stays null until the vault factory is deployed;
 // the Vaults section then shows the planned vaults as "opening soon".
 window.PACTOLUS = {
+  // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
+  // To reopen: set it to false and raise config.js?v= on every page. Withdrawals, cancels, staking and swap never depend on it.
+  depositsPaused: true,
   chainId: 99901,
   chainHex: "0x1863d",
   chainName: "Elysium",
@@ -65,4 +68,7 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("ro")) P.rangeOrders = q.get("ro");
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
+  if (q.has("paused")) P.depositsPaused = q.get("paused") !== "0";
 }
+// The HTML is written for the paused state, so the notice never flashes in; once reopened, swap to the normal texts.
+if (!window.PACTOLUS.depositsPaused) document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = el.dataset.deposits === "paused"; });

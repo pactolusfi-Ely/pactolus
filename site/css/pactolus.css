@@ -1815,3 +1815,12 @@ h2 { font-size: clamp(28px, 3vw, 40px); }
 @media (max-width: 1100px) { .app .app-orders .ro-top { grid-template-columns: minmax(0, 1fr); } }
 .is-app .side-cat[data-cat="swap"] .side-ic::before { content: "⇄"; }
 .is-app .side-cat[data-cat="orders"] .side-ic::before { content: "⇅"; }
+
+/* Deposits paused (config.js: depositsPaused): the notice, and the switched-off deposit buttons with their reason readable */
+.pause-note { margin: 0 0 24px; padding: 14px 18px; background: var(--paper-2); border: 1px solid var(--line); border-left: 4px solid var(--gold); color: var(--ink); }
+.pause-note[hidden] { display: none; }
+.pause-note p { margin: 0; font-size: 16px; line-height: 1.5; font-weight: 500; text-wrap: pretty; }
+.btn.dep-off:disabled { opacity: 1; color: var(--muted); background: none; border: 1px dashed var(--muted); box-shadow: none; }
+.vault .acts:has(.dep-off) { flex-wrap: wrap; }
+.vault .acts .dep-off { flex: 1 0 100%; }
+@media (max-width: 760px) { .pause-note { margin-bottom: 16px; padding: 12px 14px; } .pause-note p { font-size: 15px; } }

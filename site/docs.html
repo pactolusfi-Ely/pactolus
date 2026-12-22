@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter+Tight:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261221v95">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261222v97">
 </head>
 <body class="docs-page">
   <header class="top">
@@ -144,7 +144,7 @@
         <p><b>Every current vault (V7 and V8) takes any mix.</b> You can deposit only USDC, only HYPE, or any split of the two. Nothing is swapped and nothing is sold: the whole amount goes into the vault, and the keeper puts the extra token into the reserve range next to the price within minutes. Your shares are worked out like this:</p>
         <ul>
           <li>The part of your deposit that matches the vault's current mix gets shares exactly pro-rata, like any balanced deposit.</li>
-          <li>The rest is valued twice, at the pool price and at the keeper's reference price, and you get the <b>lower</b> of the two. Pushing the pool price around your own deposit therefore wins nothing.</li>
+          <li>The rest is valued twice, at the pool price and at the keeper's reference price, and you get the <b>lower</b> of the two.</li>
           <li>That extra part pays a <b>0.3% fee to the people already in the vault</b>, which covers the cost of fitting it into the position.</li>
           <li>One deposit can add at most <b>20% of the vault's shares</b> through its uneven part. A larger one is refused ("too uneven for this vault"); split it, or bring some of the other token.</li>
         </ul>
@@ -153,7 +153,7 @@
         <p>A deposit is refused if:</p>
         <ul>
           <li>the vault is <b>paused</b>;</li>
-          <li>the <b>reference price</b> is stale or the pool price is too far from it (see <a href="#reference">below</a>). This protects you from depositing into a manipulated price;</li>
+          <li>the <b>reference price</b> is stale or the pool price is too far from it (see <a href="#reference">below</a>);</li>
           <li>it would push total shares past the vault's <b>deposit cap</b>;</li>
           <li>you would receive fewer shares than the minimum you set (slippage protection).</li>
         </ul>
@@ -315,7 +315,6 @@
           <li><b>Reference price.</b> Follows the market within minutes. Deposits, compounds and re-centres revert unless it is at most <b>15 minutes</b> old and the pool price is within <b>1.5%</b> of it.</li>
           <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>5% per day</b>. The vault centres every new range on the anchor and only swaps near it.</li>
         </ul>
-        <p>So even a keeper working with someone who moves the pool price cannot make the vault buy high and sell low in a hurry. In tests that replayed the attacks found in earlier reviews (repeated sandwiches, walking the reference up step by step), the vault lost nothing.</p>
         <figure class="diagram">
           <svg viewBox="0 0 640 210" role="img" aria-label="Chart: one big trade spikes the pool price, the reference price barely moves; during a real move the reference follows within minutes and the anchor follows slowly">
             <line x1="40" y1="170" x2="620" y2="170" class="ax"/>
@@ -328,7 +327,7 @@
             <line x1="190" y1="192" x2="214" y2="192" class="pr ref"/><text x="220" y="196" class="tx l sm">reference (minutes)</text>
             <line x1="360" y1="192" x2="384" y2="192" class="pr anc"/><text x="390" y="196" class="tx l sm">anchor (max 5% a day)</text>
           </svg>
-          <figcaption>Pushing the pool price for one block cannot move the vault: it only acts when the pool and the slow reference agree.</figcaption>
+          <figcaption>The vault only acts when the pool and the slow reference agree.</figcaption>
         </figure>
         <p><b>The trade-off:</b> after a large, genuine move, the vault waits for the anchor to catch up before re-centring all the way. Meanwhile the main position may sit near or outside its range and earn less, while the reserve position keeps the leftover token working next to the price. Deposits pause for a few minutes after sharp moves. Withdrawals are never affected.</p>
       </section>
@@ -548,8 +547,8 @@
     </form>
   </dialog>
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261221v91"></script>
-  <script src="js/eth.js?v=20261220v88"></script>
+  <script src="js/config.js?v=20261222v97"></script>
+  <script src="js/eth.js?v=20261222v97"></script>
   <script src="js/poolmath.js?v=20261220v88"></script>
   <script src="js/wallet.js?v=20261220v88"></script>
 </body>

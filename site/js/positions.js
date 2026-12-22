@@ -214,7 +214,7 @@
     const { t0, t1 } = v, share = Number(v.mine) / Number(v.supply || 1n);
     return `<article class="vault pos">
       <div class="pair"><h3>${esc(t0.sym)}/${esc(t1.sym)}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
-      <p class="sub">${v.retired ? "Older vault version, withdraw only. Take your funds out in the app and deposit into a current vault."
+      <p class="sub">${v.retired ? "Older vault version, withdraw only. Take your funds out in the app" + (window.PACTOLUS.depositsPaused ? " any time." : " and deposit into a current vault.")
         : v.single ? `Pactolus single-sided vault · Uniswap v4 ${feeLabel(v.fee)}`
         : `Pactolus vault · Uniswap v4 ${feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
       ${vaultRange(v)}
@@ -226,7 +226,7 @@
       </dl>
       ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${amt(human(v.fees.f0, t0.dec))} ${esc(t0.sym)} + ${amt(human(v.fees.f1, t1.dec))} ${esc(t1.sym)}.
         They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : ""}
-      <div class="acts">${v.retired ? "" : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
+      <div class="acts">${v.retired ? "" : window.PACTOLUS.depositsPaused ? `<button type="button" class="btn dep-off" disabled>Deposits paused</button>` : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
     </article>`;
   }
 

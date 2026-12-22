@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter+Tight:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261221v95">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261222v97">
 </head>
 <body class="embed">
   <!-- White-label page for launchpads. Everything is set from the URL:
@@ -24,10 +24,11 @@
   </header>
 
   <main class="embed-main">
-    <p class="embed-lede" id="embedLede">Add liquidity with one token. Nothing is swapped or sold when you deposit; your vault earns trading fees and you can withdraw any time.</p>
+    <aside class="pause-note" data-deposits="paused" aria-label="Notice"><p>Vault deposits are paused while we do a full security review, followed by an external audit. Withdrawals stay open. $PCTLS staking keeps running.</p></aside>
+    <p class="embed-lede" id="embedLede" data-deposits="open" hidden>Add liquidity with one token. Nothing is swapped or sold when you deposit; your vault earns trading fees and you can withdraw any time.</p>
     <div id="createBox"></div>
     <div id="vaultList" class="vgroups"><p class="muted">Loading vaults…</p></div>
-    <p class="embed-foot">Pactolus vaults on Uniswap v4, Elysium. Unaudited; deposits from others open after review. <a href="https://pactolus.fun/docs" target="_blank" rel="noopener">How it works</a></p>
+    <p class="embed-foot">Pactolus vaults on Uniswap v4, Elysium. Unaudited<span data-deposits="open" hidden>; deposits from others open after review</span>. <a href="https://pactolus.fun/docs" target="_blank" rel="noopener">How it works</a></p>
   </main>
 
   <dialog id="dlg">
@@ -37,11 +38,11 @@
     </form>
   </dialog>
 
-  <script src="js/config.js?v=20261221v91"></script>
-  <script src="js/eth.js?v=20261220v88"></script>
+  <script src="js/config.js?v=20261222v97"></script>
+  <script src="js/eth.js?v=20261222v97"></script>
   <script src="js/lp.js?v=20261220v88"></script>
   <script src="js/poolmath.js?v=20261220v88"></script>
   <script src="js/wallet.js?v=20261220v88"></script>
-  <script src="js/app.js?v=20261221v96"></script>
+  <script src="js/app.js?v=20261222v97"></script>
 </body>
 </html>
