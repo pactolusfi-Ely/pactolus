@@ -15,6 +15,22 @@
   const QUOTER = "0x379F556c5a748BD7Cc9baF0F7A344094Ac1814f5";   // Uniswap V4Quoter on Elysium
   const NATIVE = "0x0000000000000000000000000000000000000000";
   const WHYPE = "0xba876237b0f021a6c6d852d6c26e107997cc5e81";
+  const TROY = "0x597e37295e8ee74d55969def5007dd5afb3a6b2a";
+  // Known tokens, by address: anyone can deploy a token with the same name.
+  const KNOWN = new Map(Object.entries({
+    [NATIVE]: "HYPE", [WHYPE]: "WHYPE", [TROY]: "TROY",
+    "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65": "USDC",
+    "0xdcf07e937fc04ac32ca58d5c580753497451e4c0": "PCTLS",
+    "0xe45a355d9e9cad2ad85f2d03e3ee3102a036acf0": "KNTQ",
+    "0x063f7cc5339f92a5fd7baf3d22233044fda1f327": "MONTRA",
+    "0x248888d396a546a69a188f3deb476964e581e9d0": "kHYPE",
+    "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9": "HERMES",
+    "0xbf9bbdcca34ff3edf640ced2d78cc1b02b2382a9": "EQTR",
+    "0x7559191f12413d122493fe43de6d0b4544c6579f": "EQTSLA",
+    "0x437c847644ff22cbcf0ea56896aa25504aad93b4": "wSPYx",
+  }));
+  const plain = (x) => String(x || "").normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").toUpperCase();
+  const KNOWN_NAMES = new Set([...KNOWN.values()].map(plain));
   const HOOK_NAMES = { "0x2378c8f9c005c3f46545779e6219f37a4f9220c0": "Hermes", "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec": "Montra" };
   const SWAP = "0xadbf6dd0"; // swap((address,address,uint256,uint256,address,uint40,address,uint16,(uint8,uint256,(address,address,uint24,int24,address),bytes,address)[]))
   const QUOTE = "0xaa9d21cb"; // quoteExactInputSingle(((address,address,uint24,int24,address),bool,uint128,bytes))
@@ -100,16 +116,22 @@
   async function load() {
     const d = await (await fetch("data/pools.json", { cache: "no-store" })).json();
     const pools = (d.pools || []).filter((p) => p.venue === "Uniswap v4" && BigInt(p.liquidity || "0") > 0n);
-    const tokens = new Map(), vol = new Map();
+    const tokens = new Map(), order = new Map(Object.keys(d.tokens || {}).map((k, i) => [lc(k), i]));
     for (const p of pools) for (const t of [p.t0, p.t1]) {
       const addr = isHype(t.addr) ? NATIVE : lc(t.addr);
       if (!tokens.has(addr)) tokens.set(addr, { addr, sym: addr === NATIVE ? "HYPE" : t.sym, name: addr === NATIVE ? "Hyperliquid" : (t.name || t.sym), dec: t.dec });
-      vol.set(addr, (vol.get(addr) || 0) + (p.vol24h || 0) + (p.depth2 || 0));
     }
-    for (const [k, t] of tokens) t.rank = vol.get(k) || 0;
+    // known tokens first, then tokens the indexer could price (deepest first), then the rest: never by volume, which can be made up
+    const names = new Map();
+    for (const t of tokens.values()) names.set(plain(t.sym), (names.get(plain(t.sym)) || 0) + 1);
+    for (const [k, t] of tokens) {
+      t.tier = KNOWN.has(k) ? 0 : order.has(k) ? 1 : 2;
+      t.rank = order.has(k) ? order.get(k) : 1e9;
+      t.copy = t.tier > 0 && KNOWN_NAMES.has(plain(t.sym));
+      t.shared = !t.copy && t.tier > 0 && names.get(plain(t.sym)) > 1;
+    }
     S.pools = pools; S.tokens = tokens;
-    if (!S.to) S.to = [...tokens.values()].filter((t) => t.addr !== NATIVE).sort((x, y) => y.rank - x.rank)[0]?.addr;
-    const troy = [...tokens.values()].find((t) => String(t.sym).toUpperCase() === "TROY"); if (troy && S.to !== troy.addr && !S.touched) S.to = troy.addr;
+    if (!S.touched) S.to = tokens.has(TROY) ? TROY : [...tokens.values()].filter((t) => t.addr !== NATIVE && t.tier === 0).sort((x, y) => x.rank - y.rank)[0]?.addr || null;
   }
 
   /** every direct pool between the two tokens, HYPE and WHYPE treated as one (the router wraps for you) */
@@ -172,10 +194,15 @@
   function picker(which) {
     const other = which === "from" ? S.to : S.from;
     const direct = new Set([...S.tokens.values()].filter((t) => other && poolsFor(t.addr, other).length).map((t) => t.addr));
-    const list = [...S.tokens.values()].filter((t) => t.addr !== other).sort((x, y) => (direct.has(y.addr) - direct.has(x.addr)) || y.rank - x.rank);
+    const list = [...S.tokens.values()].filter((t) => t.addr !== other).sort((x, y) => x.tier - y.tier || (direct.has(y.addr) - direct.has(x.addr)) || x.rank - y.rank);
     return `<div class="sw-pick"><input id="swFind" placeholder="Search a name or paste an address" autocomplete="off">
-      <div class="sw-list" id="swList">${list.slice(0, 400).map((t) => `<button type="button" data-tok="${t.addr}"><b>${esc(t.sym)}</b><span>${esc(t.name)}</span><small>${t.addr === NATIVE ? "native" : t.addr.slice(0, 6) + "…" + t.addr.slice(-4)}</small></button>`).join("")}</div>
-      <p class="muted small">Tokens with a direct pool to ${esc(tok(other || NATIVE)?.sym || "HYPE")} come first.</p></div>`;
+      <div class="sw-list" id="swList">${list.slice(0, 400).map((t) => `<button type="button" data-tok="${t.addr}"><b>${esc(t.sym)}</b><span>${t.copy ? `Not the official ${esc(t.sym)}` : esc(t.name)}</span><small>${t.addr === NATIVE ? "native" : t.addr.slice(0, 6) + "…" + t.addr.slice(-4)}</small></button>`).join("")}</div>
+      <p class="muted small">Tokens with a direct pool to ${esc(tok(other || NATIVE)?.sym || "HYPE")} come first within each group. Anyone can create a token with any name: check the address.</p></div>`;
+  }
+  /** a line under the form when a picked token only shares its name with another one */
+  function nameNote() {
+    return [S.from, S.to].map((a) => tok(a)).filter((t) => t && (t.copy || t.shared)).map((t) =>
+      `<p class="err small">${t.copy ? `This is not the official ${esc(t.sym)}.` : `Several tokens are called ${esc(t.sym)}.`} Check the address before you swap: <a href="${C.explorer}/address/${t.addr}" target="_blank" rel="noopener">${t.addr.slice(0, 6)}…${t.addr.slice(-4)}</a></p>`).join("");
   }
 
   function paint(el) {
@@ -202,6 +229,7 @@
           <div><dt>Minimum</dt><dd class="num">${fmt(net * (1 - SLIP_BPS / 1e4))} ${esc(tt.sym)} <small class="muted">1% slippage max</small></dd></div>
           <div><dt>Route</dt><dd>${via}</dd></div>
           ${K ? (kFee() ? `<div><dt>Pactolus fee</dt><dd>${(kFee() / 100).toFixed(2)}%, already included</dd></div>` : "") : REF_BPS ? `<div><dt>Pactolus fee</dt><dd>${(REF_BPS / 100).toFixed(2)}%, already included</dd></div>` : ""}</dl>` : ""}
+        ${nameNote()}
         <button class="btn gold sw-go" id="swGo" ${ok && !S.busy ? "" : W.address ? "disabled" : ""}>${!W.address ? "Connect wallet" : ok ? `Swap ${esc(tf.sym)} → ${esc(tt.sym)}` : "Swap"}</button>
         <p class="err small" id="swMsg">${esc(S.msg)}</p>
       </div>
@@ -222,7 +250,7 @@
       const f = e.target.value.trim().toLowerCase();
       el.querySelectorAll("#swList [data-tok]").forEach((b) => { b.hidden = !!f && !b.textContent.toLowerCase().includes(f) && !b.dataset.tok.includes(f); });
     });
-    $("#swFlip").addEventListener("click", () => { [S.from, S.to] = [S.to, S.from]; S.amt = ""; S.q = null; refreshBal().then(() => paint(el)); });
+    $("#swFlip").addEventListener("click", () => { S.touched = true; [S.from, S.to] = [S.to, S.from]; S.amt = ""; S.q = null; refreshBal().then(() => paint(el)); });
     let t = null;
     $("#swAmt").addEventListener("input", (e) => { S.amt = e.target.value; clearTimeout(t); t = setTimeout(() => requote(el), 450); });
     $("#swMax")?.addEventListener("click", () => {
