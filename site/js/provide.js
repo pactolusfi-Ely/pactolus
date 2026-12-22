@@ -25,7 +25,7 @@
     if (LP.poolId(key) !== q.id) { UI.show(`<h3>Can't add here</h3><p class="err">This pool's key doesn't match its id. Nothing was sent.</p>`); return; }
     UI.show(`<h3>Add liquidity</h3><p class="sub">${esc(q.pair)} · Uniswap v4 · ${feeLabel(q.fee)}</p><p class="muted">Reading the pool…</p>`);
     try {
-      A = { q, key, w, amountUsd, mode: null, zapDone: null };
+      A = { q, key, w, amountUsd, me: E.W.address, mode: null, zapDone: null };
       await readPool();
       await readWallet();
       // one-sided by default when the wallet only holds one of the two tokens
@@ -44,7 +44,7 @@
   }
 
   async function readWallet() {
-    const { q } = A, me = E.W.address, toks = [q.t0.addr, q.t1.addr];
+    const { q, me } = A, toks = [q.t0.addr, q.t1.addr];
     const pairs = [];
     toks.forEach((t) => { if (t !== NATIVE) pairs.push(LP.callData.balance(t, me), LP.callData.erc20Allowance(t, me), LP.callData.p2Allowance(t, me), LP.callData.p2Allowance(t, me, LP.ROUTER)); });
     pairs.push(["0xca11bde05977b3631167028862be2a173976ca11", "0x4d2301cc" + me.slice(2).padStart(64, "0")]); // Multicall3.getEthBalance
@@ -154,7 +154,7 @@
       }
       steps.push({ done: false, label: `Swap ${amt(human(swapIn, t.dec))} ${t.sym} → ${tok(1 - i).sym}`, hint: "through Uniswap's Universal Router, same pool",
         tx: LP.swapTx({ key: A.key, zeroForOne: i === 0, amountIn: swapIn, amountOutMin: minOut, deadline: BigInt(now() + 1200),
-          to: E.W.address, feeBps: FEE_TO ? FEE_BPS : 0, feeRecipient: FEE_TO }), swap: { i, have, swapIn } });
+          to: A.me, feeBps: FEE_TO ? FEE_BPS : 0, feeRecipient: FEE_TO }), swap: { i, have, swapIn } });
       steps.push({ done: false, label: "Approve & add liquidity", hint: "next: the usual Permit2 steps, then your position NFT" });
       return { steps, info };
     }
@@ -207,14 +207,14 @@
   }
 
   async function run(s) {
-    const b = $("go"), st = $("st");
+    const b = $("go"), st = $("st"), me = A.me;           // every step belongs to the account that opened this
     b.disabled = true; st.className = "err"; st.textContent = "Confirm in your wallet…";
     try {
       if (s.mint) {
         const s0 = LP.dec.slot0(await call1(LP.callData.slot0(A.q.id)));   // size for the pool as it is now
         const tx = LP.mintTx({ key: A.key, tickLower: A.lo, tickUpper: A.hi, sqrtPriceX96: s0.sqrtPriceX96,
-          amount0Max: s.mint[0], amount1Max: s.mint[1], owner: E.W.address, deadline: BigInt(now() + 1200) });
-        const h = await E.sendTx(tx);
+          amount0Max: s.mint[0], amount1Max: s.mint[1], owner: me, deadline: BigInt(now() + 1200) });
+        const h = await E.sendTx({ ...tx, from: me });
         UI.show(`<h3>Liquidity added</h3><p class="sub">${esc(A.q.pair)} · ±${(A.w * 100).toFixed(0)}%</p>
           <p class="ok">Your Uniswap position NFT is in your wallet. Transaction ${UI.txLink(h)}.</p>
           <p class="note muted">It earns fees while the price stays inside your range. Collect fees or remove it any time from Your positions.</p>
@@ -225,7 +225,7 @@
       }
       if (s.swap) {
         const other = 1 - s.swap.i, before = A.bal[other];
-        const h = await E.sendTx(s.tx);
+        const h = await E.sendTx({ ...s.tx, from: me });
         await readWallet();
         let got = A.bal[other] - before;
         if (tok(other).addr === NATIVE) got = got > 0n ? got : 0n;           // gas was paid in HYPE too
@@ -238,7 +238,7 @@
         $("st").className = "ok"; $("st").innerHTML = `Swapped · ${UI.txLink(h)}. ` + (A.auto ? "Continuing…" : "Now add both to your position.");
         return next();
       }
-      const h = await E.sendTx(s.tx);
+      const h = await E.sendTx({ ...s.tx, from: me });
       await readWallet();
       update();
       st.className = "ok"; st.innerHTML = `${esc(s.what)} · ${UI.txLink(h)}`;

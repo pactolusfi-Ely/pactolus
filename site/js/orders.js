@@ -248,7 +248,7 @@
 
   // ---- transactions
   async function simulate(tx) {
-    await E.rpc("eth_call", [{ from: E.W.address, to: tx.to, data: tx.data, value: "0x" + BigInt(tx.value || 0).toString(16) }, "latest"]);
+    await E.rpc("eth_call", [{ from: tx.from, to: tx.to, data: tx.data, value: "0x" + BigInt(tx.value || 0).toString(16) }, "latest"]);
   }
 
   function progress(title, sub) {
@@ -259,6 +259,7 @@
 
   async function place() {
     if (S.busy) return;
+    const me = E.W.address;
     try { await load(); } catch {}
     update();
     if (!K || !U) return;
@@ -271,11 +272,11 @@
     try {
       if (!p.sell && U.allow < p.amt) {
         ui.step("Step 1 of 2: approve this USDC amount in your wallet…");
-        const h = await E.sendTx({ to: K.usdc, data: SEL.approve + enc.addr(RO) + enc.uint(p.amt) });
+        const h = await E.sendTx({ to: K.usdc, data: SEL.approve + enc.addr(RO) + enc.uint(p.amt), from: me });
         ui.step(`Approved (${UI.txLink(h)}). Step 2 of 2: place the order in your wallet…`);
       } else ui.step("Confirm the order in your wallet…");
       const tx = { to: RO, data: SEL.place + enc.bool(p.sell) + i24(p.lower) + i24(p.upper) + enc.uint(p.amt) + enc.bool(S.trail) + i24(p.cap),
-        value: p.sell ? p.amt : 0n };
+        value: p.sell ? p.amt : 0n, from: me };
       await simulate(tx);
       const h = await E.sendTx(tx);
       ui.step(`<span class="ok">${esc(sideName)} placed.</span> ${UI.txLink(h)}`);
@@ -303,8 +304,8 @@
       try {
         const data = how === "claim" ? SEL.claim + enc.uint(o.id) + enc.addr(me)
           : SEL.cancel + enc.uint(o.id) + enc.addr(me) + enc.uint((o.v0 * 99n) / 100n) + enc.uint((o.v1 * 99n) / 100n);
-        await simulate({ to: RO, data });
-        const h = await E.sendTx({ to: RO, data });
+        await simulate({ to: RO, data, from: me });
+        const h = await E.sendTx({ to: RO, data, from: me });
         step.innerHTML = `<span class="ok">Done.</span> ${UI.txLink(h)}`;
         go.hidden = true;
         document.dispatchEvent(new CustomEvent("pactolus:stats"));

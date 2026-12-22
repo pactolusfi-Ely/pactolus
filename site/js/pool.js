@@ -150,7 +150,7 @@
       renderHead(); renderChart(); renderDepth(); renderPlan();
       window.POSITIONS.mount($("myPos"), {
         poolId: cur.id,
-        signedOut: `<p class="muted">Connect a wallet to see your positions in this pool. <button type="button" class="btn sm" onclick="UI.openWallets()">Connect wallet</button></p>`,
+        signedOut: `<p class="muted">Connect a wallet to see your positions in this pool. <button type="button" class="btn sm" data-ui="wallets">Connect wallet</button></p>`,
         empty: `<p class="muted">You have no position in this pool yet. Use the panel above to add one.</p>`,
       });
     } catch (e) {

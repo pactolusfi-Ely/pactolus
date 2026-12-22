@@ -147,9 +147,12 @@
   const store = { get: () => { try { return localStorage.getItem(KEY); } catch { return null; } },
     set: (v) => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch {} } };
 
+  const listening = new WeakSet();
   function adopt(w, address) {
     Object.assign(W, { provider: w.provider, address: address.toLowerCase(), name: w.info.name });
-    w.provider.on?.("accountsChanged", (a) => {
+    // one listener per wallet, and only the wallet in use may change the page's account
+    if (!listening.has(w.provider)) listening.add(w.provider) && w.provider.on?.("accountsChanged", (a) => {
+      if (W.provider !== w.provider) return;
       W.address = a[0]?.toLowerCase() || null;
       if (!W.address) store.set(null);
       document.dispatchEvent(new CustomEvent("pactolus:account"));
@@ -160,9 +163,11 @@
   async function connect(uuid) {
     const w = wallets.get(uuid) || (window.ethereum && { info: { name: "Browser wallet", rdns: "injected" }, provider: window.ethereum });
     if (!w) throw new Error("No browser wallet found. Install one (Rabby, MetaMask…) and reload.");
-    const [address] = await w.provider.request({ method: "eth_requestAccounts" });
+    let [address] = await w.provider.request({ method: "eth_requestAccounts" });
     store.set(w.info.rdns || "injected");
     await ensureChain(w.provider);
+    try { address = (await w.provider.request({ method: "eth_accounts" }))[0] || address; } catch {}   // it may have changed meanwhile
+    if (!address) throw new Error("The wallet did not share an account.");
     adopt(w, address);
   }
 
@@ -172,7 +177,7 @@
   function loadWC() {
     if (!wcLib) wcLib = new Promise((res, rej) => {
       const s = document.createElement("script");
-      s.src = "js/vendor/walletconnect.js?v=2.26.0";
+      s.src = "js/vendor/walletconnect.js?v=2.26.2";
       s.onload = () => (window.WCKit ? res(window.WCKit) : rej(new Error("WalletConnect failed to load.")));
       s.onerror = () => { wcLib = null; rej(new Error("WalletConnect failed to load. Check your connection.")); };
       document.head.appendChild(s);
@@ -237,13 +242,23 @@
     document.dispatchEvent(new CustomEvent("pactolus:account"));
   }
 
+  // ---- the right network and the right account, asked from the wallet itself, never assumed
+  const isWC = (p) => !!wcProv && p === wcProv;
+  /** the wallet's current chain id. Browser wallets answer in hex, WalletConnect with a plain number. */
+  async function readChain(p) {
+    const id = await p.request({ method: "eth_chainId" });
+    try { return Number(BigInt(id)); } catch { return NaN; }
+  }
+  const wrongChain = () => Object.assign(new Error(`Your wallet is on another network. Switch it to ${C.chainName} (chain ${C.chainId}) and try again. This step was not sent.`), { guard: "chain" });
+  const wrongAccount = () => Object.assign(new Error("Your wallet's active account is not the one this was prepared for. Check the account shown on the page and start again. This step was not sent."), { guard: "account" });
+
+  /** switch the wallet to Elysium if needed (adding it when unknown), then ask it again where it really is */
   async function ensureChain(provider = W.provider) {
-    const id = await provider.request({ method: "eth_chainId" });
-    if (id.toLowerCase() === C.chainHex) return;
+    if (await readChain(provider) === C.chainId) return;
     try {
       await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: C.chainHex }] });
     } catch (e) {
-      if (e.code !== 4902) throw e;
+      if (e?.code !== 4902 && e?.data?.originalError?.code !== 4902) throw e;
       await provider.request({
         method: "wallet_addEthereumChain",
         params: [{
@@ -252,6 +267,26 @@
         }],
       });
     }
+    // some wallets confirm the switch a moment before it takes effect
+    for (let i = 0; i < 8; i++) { if (await readChain(provider) === C.chainId) return; await sleep(250); }
+    throw wrongChain();
+  }
+
+  /** the account the wallet would use now. A WalletConnect session lists its accounts per chain: it must be approved for Elysium. */
+  async function readAccount(p) {
+    if (isWC(p)) {
+      const a = String(p.accounts?.[0] || "").toLowerCase();
+      const ok = Object.values(p.session?.namespaces || {}).some((n) => (n.accounts || []).some((x) => x.toLowerCase() === `eip155:${C.chainId}:${a}`));
+      return ok ? a : null;
+    }
+    return (await p.request({ method: "eth_accounts" }))?.[0]?.toLowerCase() || null;
+  }
+
+  /** Call right before anything the wallet is asked to send or sign: `me` is still the active account, on Elysium. */
+  async function ready(provider, me) {
+    if (!me || W.provider !== provider || W.address !== me || await readAccount(provider) !== me) throw wrongAccount();
+    if (await readChain(provider) !== C.chainId) throw wrongChain();
+    if (W.provider !== provider || W.address !== me) throw wrongAccount();       // changed while we were asking
   }
 
   /** while deposits are paused, no page can send a vault deposit, a new vault or a new stop-loss order, whatever button started it */
@@ -264,20 +299,26 @@
     if (sel === EXIT_PLACE && C.exits && String(to).toLowerCase() === C.exits.toLowerCase()) throw new Error("New stop-loss / take-profit orders are paused.");
   }
 
-  async function sendTx({ to, data, value = 0n }) {
+  /** Send one transaction and wait for it. `from`: the account it was prepared for. Flows with several steps pass the one
+   *  they started with, so a change of account half-way stops them. */
+  async function sendTx(tx) {
+    const { to, data, value = 0n, from } = tx, provider = W.provider, me = (from || W.address || "").toLowerCase();
     checkPaused(to, data);
-    if (!W.provider) throw new Error("Connect a wallet first.");
-    await ensureChain();
-    const hash = await W.provider.request({
+    if (C.kyber && String(to).toLowerCase() === C.kyber.router.toLowerCase() && !window.KYBER?.isChecked(tx)) throw new Error("This swap was not checked. Nothing was sent.");
+    if (!provider) throw new Error("Connect a wallet first.");
+    if (W.address !== me) throw wrongAccount();
+    await ensureChain(provider);
+    await ready(provider, me);
+    const hash = await provider.request({
       method: "eth_sendTransaction",
-      params: [{ from: W.address, to, data, value: "0x" + BigInt(value).toString(16) }],
+      params: [{ from: me, to, data, value: "0x" + BigInt(value).toString(16), chainId: C.chainHex }],   // wallets refuse a chain id that isn't theirs
     });
     const deadline = Date.now() + 180_000;
     for (let i = 0; Date.now() < deadline; i++) {
       await sleep(i < 5 ? 1200 : 2500);
       let rc = null;
-      try { rc = await W.provider.request({ method: "eth_getTransactionReceipt", params: [hash] }); }
-      catch { try { rc = await rpc("eth_getTransactionReceipt", [hash]); } catch {} }
+      try { rc = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] }); } catch {}
+      if (!rc && i % 3 === 2) try { rc = await rpc("eth_getTransactionReceipt", [hash]); } catch {}      // the wallet may have moved to another network
       if (rc) {
         if (rc.status !== "0x1") throw new Error("Transaction reverted.");
         return hash;

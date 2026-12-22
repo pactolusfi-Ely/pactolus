@@ -34,11 +34,11 @@
     if (/0x84a3d11a|StaleReference|0x94e8dec3|PriceDeviation/.test(m)) return "The price is moving right now; try again in a few minutes.";
     return m.slice(0, 160);
   };
-  async function allow(token, spender, amount, st) {
-    const [r] = await batchCall([{ to: token, data: S.allowance + enc.addr(W.address) + enc.addr(spender) }]);
+  async function allow(token, spender, amount, st, me) {
+    const [r] = await batchCall([{ to: token, data: S.allowance + enc.addr(me) + enc.addr(spender) }]);
     if (dec.uint(r) >= amount) return;
     st("Approve in your wallet…");
-    await sendTx({ to: token, data: S.approve + enc.addr(spender) + enc.uint(amount) });
+    await sendTx({ to: token, data: S.approve + enc.addr(spender) + enc.uint(amount), from: me });
   }
 
   // price helpers: human price = token1 per token0 in whole units
@@ -135,10 +135,11 @@
         if (shares === 0n) throw new Error("Nothing to protect.");
         const slip = Math.round(Math.max(0.01, Math.min(5, parseFloat($("#xsl").value) || 1)) * 100);
         go.disabled = true;
-        await allow(v.addr, C.exits, shares, st);
+        const me = W.address;
+        await allow(v.addr, C.exits, shares, st, me);
         st("Confirm in your wallet…");
         await sendTx({ to: C.exits, data: S.place + enc.addr(v.addr) + enc.uint(shares) + enc.uint(loS) + enc.uint(hiS)
-          + enc.uint($("#xto").value === "1" ? 1n : 0n) + enc.uint(BigInt(slip)) });
+          + enc.uint($("#xto").value === "1" ? 1n : 0n) + enc.uint(BigInt(slip)), from: me });
         $("#xst").innerHTML = `<span class="ok">Set. Your shares are parked with the stop-loss contract until it fires or you cancel.</span>`;
         done = true; go.textContent = "Done"; reload();
       } catch (e) { st(err(e)); } finally { go.disabled = false; }
@@ -189,17 +190,17 @@
     $("#stIn").addEventListener("click", run(async () => {
       const a = maxFor && maxFor === wallet ? wallet : amt();
       if (a > wallet) throw new Error("More than your wallet holds.");
-      await allow(PCTLS, C.staking, a, st);
+      await allow(PCTLS, C.staking, a, st, me);
       st("Confirm in your wallet…");
-      await sendTx({ to: C.staking, data: S.stake + enc.uint(a) });
+      await sendTx({ to: C.staking, data: S.stake + enc.uint(a), from: me });
     }));
     $("#stOut").addEventListener("click", run(async () => {
       let a = maxFor && maxFor === mine ? mine : amt();
       if (a > mine) a = mine;
       st("Confirm in your wallet…");
-      await sendTx({ to: C.staking, data: S.unstake + enc.uint(a) });
+      await sendTx({ to: C.staking, data: S.unstake + enc.uint(a), from: me });
     }));
-    $("#stClaim").addEventListener("click", run(async () => { st("Confirm in your wallet…"); await sendTx({ to: C.staking, data: S.claim }); }));
+    $("#stClaim").addEventListener("click", run(async () => { st("Confirm in your wallet…"); await sendTx({ to: C.staking, data: S.claim, from: me }); }));
   }
 
   /** the same tools in a popup, from the vault card */

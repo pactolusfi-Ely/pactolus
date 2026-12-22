@@ -317,7 +317,7 @@
   const depBtn = (i, off, label = "Deposit") => (PAUSED ? `<button class="btn dep-off" type="button" disabled>Deposits paused</button>`
     : `<button class="btn gold" data-dep="${i}" ${off ? "disabled" : ""}>${label}</button>`);
   const showPaused = () => show(`<h3>Deposits paused</h3><p class="sub">Vault deposits are paused while we do a full security review, followed by an external audit. Withdrawals stay open.</p>
-    <button class="btn full" type="button" onclick="UI.close()">Close</button>`);
+    <button class="btn full" type="button" data-ui="close">Close</button>`);
   function launchCard(v, i) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const { held, other } = launchTokens(v);
@@ -364,7 +364,8 @@
     if (!W.address) return window.UI.openWallets(() => openLaunchDeposit(v));
     const T = [tokenCache[v.c0], tokenCache[v.c1]], C2 = [v.c0, v.c1];
     const k = v.side;                                                   // the held token's index
-    const bal = await Promise.all([balanceOf(v.c0, W.address), balanceOf(v.c1, W.address)]);
+    const me = W.address;                                              // the account these balances belong to
+    const bal = await Promise.all([balanceOf(v.c0, me), balanceOf(v.c1, me)]);
     const GAS = 5n * 10n ** 16n;
     const spend = (i) => C2[i] === NATIVE ? (bal[i] > GAS ? bal[i] - GAS : 0n) : bal[i];
     const single = v.supply === 0n || (k === 0 ? v.total1 === 0n : v.total0 === 0n);
@@ -397,9 +398,9 @@
         if (m[0] === 0n && m[1] === 0n) throw new Error("Enter an amount.");
         if (m[0] > bal[0] || m[1] > bal[1]) throw new Error("Amount is above your balance.");
         go.disabled = true;
-        for (const i of [0, 1]) if (C2[i] !== NATIVE && m[i] > 0n) await ensureAllowance(C2[i], v.addr, m[i], (t) => (st.textContent = t));
+        for (const i of [0, 1]) if (C2[i] !== NATIVE && m[i] > 0n) await ensureAllowance(C2[i], v.addr, m[i], (t) => (st.textContent = t), me);
         st.textContent = "Confirm the deposit in your wallet…";
-        await sendTx({ to: v.addr, value: v.c0 === NATIVE ? m[0] : 0n, data: SEL.deposit + enc.uint(m[0]) + enc.uint(m[1]) + enc.uint(0n) + enc.addr(W.address) });
+        await sendTx({ to: v.addr, value: v.c0 === NATIVE ? m[0] : 0n, data: SEL.deposit + enc.uint(m[0]) + enc.uint(m[1]) + enc.uint(0n) + enc.addr(me), from: me });
         st.innerHTML = `<span class="ok">Deposited. Nothing was swapped; your ${esc(T[k].sym)} waits in the range.</span>`;
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
       } catch (e) {
@@ -816,12 +817,12 @@
     return dec.uint(r);
   }
 
-  async function ensureAllowance(token, spender, amount, status) {
+  async function ensureAllowance(token, spender, amount, status, me = W.address) {
     if (token === NATIVE) return;
-    const [r] = await batchCall([{ to: token, data: SEL.allowance + enc.addr(W.address) + enc.addr(spender) }]);
+    const [r] = await batchCall([{ to: token, data: SEL.allowance + enc.addr(me) + enc.addr(spender) }]);
     if (dec.uint(r) >= amount) return;
     status(`Approve ${tokenCache[token].sym} in your wallet…`);
-    await sendTx({ to: token, data: SEL.approve + enc.addr(spender) + enc.uint(amount) });
+    await sendTx({ to: token, data: SEL.approve + enc.addr(spender) + enc.uint(amount), from: me });
   }
 
   /** Vault deposit. Pay with both tokens, or with only one: type a dollar amount, and one click runs it all
@@ -853,9 +854,10 @@
     if (v.supply > 0n && v.total0 > 0n) ratio = Number(v.total1) / Number(v.total0);
     else { const sa = Math.pow(1.0001, v.lower / 2), sb = Math.pow(1.0001, v.upper / 2); const x0 = 1 / sp - 1 / sb, x1 = sp - sa; ratio = x0 > 0 ? x1 / x0 : Infinity; }
     const WH = (CFG.whype || "").toLowerCase(), wi = C2.findIndex((c) => c.toLowerCase() === WH);
+    const me = W.address;                                               // every step belongs to this account; a change stops the flow
     const readBal = async () => {
-      S.bal = await Promise.all([balanceOf(v.c0, W.address), balanceOf(v.c1, W.address)]);
-      if (wi >= 0) S.hype = await balanceOf(NATIVE, W.address);
+      S.bal = await Promise.all([balanceOf(v.c0, me), balanceOf(v.c1, me)]);
+      if (wi >= 0) S.hype = await balanceOf(NATIVE, me);
     };
     await readBal();
     const GAS = 5n * 10n ** 16n;                                         // keep 0.05 HYPE for gas
@@ -901,7 +903,7 @@
           if (amt <= 0n) throw new Error("Enter how much HYPE to wrap.");
           if (amt + GAS > (S.hype || 0n)) throw new Error("Keep a little HYPE for gas: that's more than you can wrap.");
           b.disabled = true; ws.textContent = "Confirm the wrap in your wallet…";
-          await sendTx({ to: CFG.whype, data: "0xd0e30db0", value: amt });   // WHYPE.deposit()
+          await sendTx({ to: CFG.whype, data: "0xd0e30db0", value: amt, from: me });   // WHYPE.deposit()
           await readBal(); render();
           $("#wrapSt").innerHTML = `<span class="ok">Wrapped. Your WHYPE is ready to deposit.</span>`;
         } catch (e) { ws.textContent = friendly(e); b.disabled = false; }
@@ -997,12 +999,12 @@
         minShares = (s0 < s1 ? s0 : s1) * 99n / 100n;   // 1%: caps what a sandwich inside the price band can take
       }
       let k = stepBase;
-      for (const [c, m] of [[v.c0, max0], [v.c1, max1]]) if (c !== NATIVE) { mark(k, "now"); await ensureAllowance(c, v.addr, m, say); mark(k++, "done"); }
-      const depData = SEL.deposit + enc.uint(max0) + enc.uint(max1) + enc.uint(minShares) + enc.addr(W.address), depValue = v.c0 === NATIVE ? max0 : 0n;
+      for (const [c, m] of [[v.c0, max0], [v.c1, max1]]) if (c !== NATIVE) { mark(k, "now"); await ensureAllowance(c, v.addr, m, say, me); mark(k++, "done"); }
+      const depData = SEL.deposit + enc.uint(max0) + enc.uint(max1) + enc.uint(minShares) + enc.addr(me), depValue = v.c0 === NATIVE ? max0 : 0n;
       // dry-run first: a deposit the vault would refuse fails here with a clear message, not as a wallet gas warning
-      await window.ETH.rpc("eth_call", [{ from: W.address, to: v.addr, data: depData, value: "0x" + depValue.toString(16) }, "latest"]);
+      await window.ETH.rpc("eth_call", [{ from: me, to: v.addr, data: depData, value: "0x" + depValue.toString(16) }, "latest"]);
       mark(k, "now"); say("Confirm the deposit in your wallet…");
-      await sendTx({ to: v.addr, value: depValue, data: depData });
+      await sendTx({ to: v.addr, value: depValue, data: depData, from: me });
       mark(k, "done");
     }
 
@@ -1035,7 +1037,7 @@
           const TR = window.SWAPR.ROUTER;                                  // the swap goes through the Troy Router, on this vault's pool
           const before = [...S.bal];
           // KyberSwap gets a say too: if it gives more of the other token than the Troy swap (after our fee), use it
-          const ky = window.SWAPR.kyberOn ? await window.SWAPR.kyberIfBetter(t, C2[o], p.swapIn, BigInt(Math.floor(p.out)), 100, say).catch(() => null) : null;
+          const ky = window.SWAPR.kyberOn ? await window.SWAPR.kyberIfBetter(t, C2[o], p.swapIn, BigInt(Math.floor(p.out)), say, me) : null;
           if (ky) {
             if (t !== NATIVE) mark(k++, "done");                           // its approval already happened inside kyberIfBetter
             mark(k, "now"); say(`Confirm the swap (${T[p.i].sym} → ${T[o].sym}, via KyberSwap) in your wallet…`);
@@ -1044,16 +1046,16 @@
           } else {
           if (t !== NATIVE) {                                              // ERC-20 in: a plain approval of this amount
             mark(k, "now");
-            const [al] = await batchCall([{ to: t, data: SEL.allowance + enc.addr(W.address) + enc.addr(TR) }]);
-            if (dec.uint(al) < p.swapIn) { say(`Approve ${T[p.i].sym} for the swap in your wallet…`); await sendTx({ to: t, data: SEL.approve + enc.addr(TR) + enc.uint(p.swapIn) }); }
+            const [al] = await batchCall([{ to: t, data: SEL.allowance + enc.addr(me) + enc.addr(TR) }]);
+            if (dec.uint(al) < p.swapIn) { say(`Approve ${T[p.i].sym} for the swap in your wallet…`); await sendTx({ to: t, data: SEL.approve + enc.addr(TR) + enc.uint(p.swapIn), from: me }); }
             mark(k++, "done");
           }
           mark(k, "now"); say(`Confirm the swap (${T[p.i].sym} → ${T[o].sym}) in your wallet…`);
           const rBps = feeTo ? Math.min(feeBps, 100) : 0;
           const data = window.SWAPR.encodeSwap({ tokenIn: t, tokenOut: C2[o], amountIn: p.swapIn, minOut: p.minOut * BigInt(10_000 - rBps) / 10_000n,
-            recipient: W.address, deadline: BigInt(Math.floor(Date.now() / 1000) + 1200), ref: feeTo || NATIVE, refBps: rBps,
+            recipient: me, deadline: BigInt(Math.floor(Date.now() / 1000) + 1200), ref: feeTo || NATIVE, refBps: rBps,
             legs: [{ kind: 0, amountIn: p.swapIn, key: { ...key, hooks: key.hooks || NATIVE } }] });
-          await sendTx({ to: TR, data, value: t === NATIVE ? p.swapIn : 0n });
+          await sendTx({ to: TR, data, value: t === NATIVE ? p.swapIn : 0n, from: me });
           mark(k++, "done");
           }
           await readBal();
@@ -1123,17 +1125,17 @@
         go.disabled = true;
         st.textContent = "Confirm the withdrawal in your wallet…";
         const WH = (C.whype || "").toLowerCase(), hasWh = [v.c0, v.c1].some((c) => c.toLowerCase() === WH);
-        const whBefore = hasWh ? await balanceOf(C.whype, W.address) : 0n;
-        await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(W.address) });
+        const me = W.address, whBefore = hasWh ? await balanceOf(C.whype, me) : 0n;
+        await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(me), from: me });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
         done = true; go.textContent = "Done"; w0.disabled = w1.disabled = true;
         if (hasWh) {
-          const after = await balanceOf(C.whype, W.address), wb = after > whBefore ? after - whBefore : 0n;   // only what came out
+          const after = await balanceOf(C.whype, me), wb = after > whBefore ? after - whBefore : 0n;   // only what came out
           if (wb > 0n) {
             st.insertAdjacentHTML("afterend", `<p class="note">You got WHYPE (wrapped HYPE). <button type="button" class="btn sm" id="unwrap">Unwrap ${num(toUnits(wb, 18))} WHYPE to HYPE</button> <small class="muted" id="unSt"></small></p>`);
             $("#unwrap").addEventListener("click", async () => {
               try { $("#unwrap").disabled = true; $("#unSt").textContent = "Confirm in your wallet…";
-                await sendTx({ to: C.whype, data: "0x2e1a7d4d" + enc.uint(wb) });   // WHYPE.withdraw(amount)
+                await sendTx({ to: C.whype, data: "0x2e1a7d4d" + enc.uint(wb), from: me });   // WHYPE.withdraw(amount)
                 $("#unSt").innerHTML = `<span class="ok">Unwrapped to HYPE.</span>`;
               } catch (e) { $("#unSt").textContent = friendly(e); $("#unwrap").disabled = false; }
             });

@@ -125,6 +125,11 @@
     btn.classList.toggle("on", !!E.W.address);
   });
   document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
+  // buttons inside generated HTML (inline handlers are blocked by the site's content policy)
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest?.("[data-ui]");
+    if (b?.dataset.ui === "close") close(); else if (b?.dataset.ui === "wallets") openWallets();
+  });
 
   // ---- Pactolus TVL bar above the header on every page (data/stats.json from the indexer, every ~3 min);
   // refreshed every minute and shortly after a deposit / withdrawal on this page

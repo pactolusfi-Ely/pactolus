@@ -4,11 +4,7 @@
   <meta charset="utf-8">
   <title>Pactolus</title>
   <meta name="robots" content="noindex">
-  <script>
-    // The Depth page became the pool page; keep old links (/depth#0xabc…) working.
-    const h = location.hash.slice(1);
-    location.replace(h && h.startsWith("0x") ? "/pool?id=" + encodeURIComponent(h) : "/app");
-  </script>
+  <script src="js/moved.js?v=20261222v100" data-hash="pool"></script>
 </head>
 <body><p><a href="/app">Pactolus</a></p></body>
 </html>

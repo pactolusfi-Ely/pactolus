@@ -95,10 +95,11 @@
       $("rmGo").onclick = async () => {
         const st = $("st"); $("rmGo").disabled = true; st.className = "err"; st.textContent = "Confirm in your wallet…";
         try {
+          const me = E.W.address;
           const s0 = LP.dec.slot0(await call1(LP.callData.slot0(p.pid)));
           const [m0, m1] = LP.amountsFor(Number(part), Number(s0.sqrtPriceX96) / 2 ** 96, LP.sqrtAtTick(p.tickLower), LP.sqrtAtTick(p.tickUpper));
-          const h = await E.sendTx(LP.decreaseTx({ tokenId: p.id, liquidity: part, key: p.key, to: E.W.address, deadline: BigInt(now() + 1200),
-            amount0Min: BigInt(Math.floor(m0 * 0.99)), amount1Min: BigInt(Math.floor(m1 * 0.99)) }));
+          const h = await E.sendTx({ from: me, ...LP.decreaseTx({ tokenId: p.id, liquidity: part, key: p.key, to: me, deadline: BigInt(now() + 1200),
+            amount0Min: BigInt(Math.floor(m0 * 0.99)), amount1Min: BigInt(Math.floor(m1 * 0.99)) }) });
           UI.show(`<h3>${part ? "Liquidity removed" : "Fees collected"}</h3><p class="ok">Sent to your wallet. Transaction ${UI.txLink(h)}.</p>
             <button type="button" class="btn full" data-close>Done</button>`).querySelector("[data-close]").addEventListener("click", UI.close);
           reload();
