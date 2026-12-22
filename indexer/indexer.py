@@ -5,8 +5,14 @@ Stdlib only. Run every few minutes; it keeps state in STATE_DIR and writes
 pools.json for the site. First run backfills the last 24h (a few minutes).
 
     python3 indexer.py --out ../site/data
+
+How it stays dependable (details at each function):
+  * everything read from tokens and pools is range-checked; one bad token or pool is skipped, never the run
+  * prices: USDC = $1, HYPE from Hyperliquid, everything else from trusted pools with real two-sided depth
+  * every file is written atomically, and only when the result is plausible; otherwise the last good one stays
+  * each run has a time budget; work left over is picked up by the next run
 """
-import argparse, gzip, json, math, os, sys, time, urllib.request
+import argparse, copy, fcntl, gzip, hashlib, json, math, os, sys, time, unicodedata, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 RPC = os.environ.get("PACTOLUS_RPC", "https://rpc.elysium.kinetiq.xyz")
@@ -15,6 +21,7 @@ BLOCKS_PER_SEC = 9.5
 BUCKET = 34_200                       # ~1h of blocks
 WINDOW = int(24 * 3600 * BLOCKS_PER_SEC)
 CHUNK = 10_000
+CHUNK_WIDE = 2_000_000                # block span per query for our own contracts' (rare) events
 MAX_POOLS_OUT = 400
 
 V3_FACTORY = "0x1707327f626496a7b5b3872e7e4d2879df7d7a9f"
@@ -22,6 +29,42 @@ V3_FACTORY_BLOCK = 0x3e837
 UNI_POOL_MANAGER = "0xe2e105d3f7209a9da11f83ccf3e7398a753823f1"
 WHYPE = "0xba876237b0f021a6c6d852d6c26e107997cc5e81"
 NATIVE = "0x0000000000000000000000000000000000000000"
+USDC = "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65"
+KNTQ = "0xe45a355d9e9cad2ad85f2d03e3ee3102a036acf0"
+MONTRA = "0x063f7cc5339f92a5fd7baf3d22233044fda1f327"
+
+# Official tokens, by address: symbols are not unique.
+OFFICIAL = {
+    NATIVE: "HYPE", WHYPE: "WHYPE", USDC: "USDC", KNTQ: "KNTQ", MONTRA: "MONTRA",
+    "0xdcf07e937fc04ac32ca58d5c580753497451e4c0": "PCTLS",
+    "0x248888d396a546a69a188f3deb476964e581e9d0": "kHYPE",
+    "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9": "HERMES",
+    "0xbf9bbdcca34ff3edf640ced2d78cc1b02b2382a9": "EQTR",
+    "0x7559191f12413d122493fe43de6d0b4544c6579f": "EQTSLA",
+    "0x437c847644ff22cbcf0ea56896aa25504aad93b4": "wSPYx",
+}
+REFERENCE = (NATIVE, WHYPE, USDC, KNTQ, MONTRA)   # only these may price another token (each one from those before it)
+
+# Pools whose price may be trusted: no hook, a hook reviewed by Pactolus, or a genuine Nest hook (asked on chain).
+MONTRA_HOOK = "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec"
+NEST_FACTORY = "0x7f055ce3c20ca04e3c1f2b6bb91b5937e888bfda"
+SEL_HOOK_USABLE = "0x15880d97"        # hookUsable(address hook, bytes32 poolId)
+MAX_TRUST_FEE = 50_000                # 5%: above this a wrong price is not worth correcting for anyone
+BAND = 0.10                           # real depth is counted within 10% of the price, both sides
+MIN_DEPTH_OFFICIAL = 200.0            # USD on the thinner side for a pool to price an official token
+MIN_DEPTH = 15.0                      # ... and any other token
+MAX_JUMP = 0.30                       # a bigger move between two runs needs a second pool or HOLD_RUNS runs
+HOLD_RUNS = 3
+PRICE_KEEP = 3600                     # seconds a last known price survives without a usable pool
+
+# Limits on what we accept and how long we work.
+MAX_DEC = 36
+CALL_GAS = 50_000_000                 # per eth_call of many reads (the node's own cap)
+TOKEN_GAS = 5_000_000                 # per eth_call when one token is read alone
+MAX_RESPONSE = 96 * 2 ** 20
+RUN_BUDGET = 165                      # seconds for a normal run (the timer starts one every ~3 min)
+BACKFILL_BUDGET = 840                 # after a long gap (the service is stopped at 900)
+MAX_VOL_FLOOR, MAX_TURNOVER = 250_000.0, 1000   # 24h volume shown: at most this, or this many times real depth
 
 T_V3_CREATED = "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b4e6b7118"
 T_V3_SWAP = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
@@ -34,55 +77,112 @@ Q96 = 2 ** 96
 
 
 # ---------------------------------------------------------------- rpc
-def _post(url, body, timeout=90):
+class RpcDown(Exception):
+    """The node did not answer properly (outage, rate limit, time budget): says nothing about what we asked for."""
+
+
+class CallFailed(Exception):
+    """The node ran the call and it failed: asking again gives the same answer."""
+
+
+class LogLimit(Exception):
+    """Too many logs in the range: split it."""
+
+
+_CLOCK = {"start": time.time(), "deadline": float("inf")}
+
+
+def left():
+    return _CLOCK["deadline"] - time.time()
+
+
+def warn(msg):
+    print(str(msg)[:300], file=sys.stderr, flush=True)
+
+
+def _post(url, body, timeout=45):
     req = urllib.request.Request(url, json.dumps(body).encode(),
                                  {"content-type": "application/json", "user-agent": "pactolus-indexer"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+    with urllib.request.urlopen(req, timeout=max(2, min(timeout, left() + 2))) as r:
+        raw = r.read(MAX_RESPONSE + 1)
+    if len(raw) > MAX_RESPONSE:
+        raise CallFailed("response too large")
+    return json.loads(raw)
 
 
-def rpc(method, params, retries=8):
+EXEC_ERRORS = ("revert", "out of gas", "gas required", "invalid opcode", "invalid jump", "stack", "execution",
+               "evm timeout", "return data", "max code size")
+
+
+def _raise_for(err):
+    code = err.get("code") if isinstance(err, dict) else None
+    msg = str(err.get("message") if isinstance(err, dict) else err).lower()
+    if "logs" in msg and "limit" in msg:
+        raise LogLimit(msg[:200])
+    if code not in (-32017, -32005, 429) and (code == 3 or any(x in msg for x in EXEC_ERRORS)):
+        raise CallFailed(msg[:200])
+    raise RpcDown(f"{code} {msg[:200]}")
+
+
+def rpc(method, params, retries=6):
     for i in range(retries):
+        if left() <= 0:
+            raise RpcDown("time budget used up")
         try:
             d = _post(RPC, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-            if "error" in d:
-                raise RuntimeError(d["error"])
+            if not isinstance(d, dict):
+                raise RpcDown("unexpected answer")
+            if d.get("error"):
+                _raise_for(d["error"])
             return d["result"]
-        except Exception as e:
-            # the node's 10k-log cap is answered by splitting the range, not by retrying
-            if i == retries - 1 or "logs count limit" in str(e):
-                raise
-            time.sleep(min(1.0 * 2 ** i, 20))
+        except (CallFailed, LogLimit):
+            raise
+        except Exception as e:             # network trouble, rate limit, half an answer: worth another try
+            wait = min(1.0 * 2 ** i, 15)
+            if i == retries - 1 or wait >= left():
+                raise RpcDown(f"{method}: {e}") from None
+            time.sleep(wait)
 
 
-def rpc_batch(calls, size=6):
-    """calls: list of (method, params) -> results in order (None where the call failed for good).
+def rpc_batch(calls, size=6, rounds=6, partial=False):
+    """calls: list of (method, params) -> results in order, None for a call that ran and failed. Raises RpcDown if
+    any of them stays unanswered (partial: only if all of them do; the unanswered ones are None too).
     The public Elysium node (Conduit) answers only ~7 calls per burst, so batches stay small and
     rate-limited items are retried with backoff."""
     out = [None] * len(calls)
     todo = list(range(len(calls)))
-    for rnd in range(8):
+    for rnd in range(rounds):
         failed = []
         for s in range(0, len(todo), size):
+            if left() <= 0:
+                raise RpcDown("time budget used up")
             idx = todo[s:s + size]
             body = [{"jsonrpc": "2.0", "id": i, "method": calls[i][0], "params": calls[i][1]} for i in idx]
             try:
                 res = _post(RPC, body)
+                got = {r["id"]: r for r in res if isinstance(r, dict) and r.get("id") in idx}
             except Exception:
-                failed += idx
-                continue
-            for r in res if isinstance(res, list) else []:
-                err = r.get("error")
-                if err and err.get("code") in (-32017, -32005, 429):
-                    failed.append(r["id"])
-                else:
-                    out[r["id"]] = r.get("result")  # execution reverts stay None
+                got = {}
+            for i in idx:
+                r = got.get(i) or {}
+                try:
+                    if r.get("error"):
+                        _raise_for(r["error"])
+                    if r.get("result") is None:
+                        raise RpcDown("no result")
+                    out[i] = r["result"]
+                except CallFailed:
+                    pass
+                except (RpcDown, LogLimit):
+                    failed.append(i)
             time.sleep(0.15)
         if not failed:
-            break
-        todo = sorted(set(failed))
-        time.sleep(1.5 * (rnd + 1))
-    return out
+            return out
+        todo = failed
+        time.sleep(max(0, min(1.5 * (rnd + 1), left())))
+    if partial and len(todo) < len(calls):
+        return out
+    raise RpcDown(f"{len(todo)} of {len(calls)} requests unanswered")
 
 
 MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11"
@@ -119,29 +219,70 @@ def _dec_aggregate3(hexdata):
     return out
 
 
-def multicall(calls, size=300):
-    """calls: [(to, data)] -> [hex result or None]. One eth_call per `size` reads (rate-limit friendly)."""
-    out = []
-    for s in range(0, len(calls), size):
-        chunk = calls[s:s + size]
-        res = rpc("eth_call", [{"to": MULTICALL3, "data": _enc_aggregate3(chunk)}, "latest"])
-        out += [r if r and r != "0x" else None for r in _dec_aggregate3(res)]
+def _aggregate(chunk, gas):
+    try:
+        res = rpc("eth_call", [{"to": MULTICALL3, "data": _enc_aggregate3(chunk), "gas": hex(gas)}, "latest"], retries=4)
+    except RpcDown as e:
+        # no answer to this call only, while the node is fine otherwise: the call is the problem
+        if any(x in str(e) for x in ("429", "-32005", "-32017", "limit", "budget")):
+            raise
+        rpc("eth_blockNumber", [], retries=2)
+        raise CallFailed(str(e)[:200]) from None
+    try:
+        got = [r if r and r != "0x" else None for r in _dec_aggregate3(res)]
+    except Exception:
+        raise RpcDown("unreadable multicall answer") from None
+    if len(got) != len(chunk):
+        raise RpcDown("incomplete multicall answer")
+    return got
+
+
+def multicall(calls, size=300, gas=CALL_GAS):
+    """calls: [(to, data)] -> [hex result or None]. One eth_call per `size` reads (rate-limit friendly).
+    Members of a batch share its gas, so a None is only believed once the read also failed with few others
+    next to it: failed members are read again in smaller groups. Raises RpcDown (never a wrong
+    None) when the node is the problem."""
+    out = [None] * len(calls)
+    work = [list(range(s, min(s + size, len(calls)))) for s in range(0, len(calls), size)]
+    while work:
+        idx = work.pop()
+        try:
+            got = _aggregate([calls[i] for i in idx], gas)
+        except CallFailed:
+            got = [None] * len(idx)
+        bad = []
+        for i, r in zip(idx, got):
+            if r is None:
+                bad.append(i)
+            else:
+                out[i] = r
+        if not bad or len(idx) == 1:
+            continue
+        if len(bad) < len(idx) and len(bad) > 8:      # some progress: the rest again, together
+            work.append(bad)
+        else:                                         # few left, or nothing worked: halve
+            m = (len(bad) + 1) // 2
+            work += [g for g in (bad[:m], bad[m:]) if g]
     return out
 
 
 def get_logs(flt, a, b):
     """getLogs over [a,b], splitting the range when the node's 10k-log cap is hit."""
     try:
-        return rpc("eth_getLogs", [dict(flt, fromBlock=hex(a), toBlock=hex(b))])
-    except RuntimeError as e:
-        if "limit exceeded" not in str(e) or a == b:
-            raise
+        r = rpc("eth_getLogs", [dict(flt, fromBlock=hex(a), toBlock=hex(b))])
+        if not isinstance(r, list):
+            raise RpcDown("eth_getLogs: no list")
+        return [l for l in r if not l.get("removed")]
+    except (LogLimit, CallFailed):         # too many, or too heavy for one answer
+        if a == b:                         # one block over the cap: it cannot be split, and must not stop us for good
+            warn(f"block {a}: too many logs, skipped")
+            return []
         m = (a + b) // 2
         return get_logs(flt, a, m) + get_logs(flt, m + 1, b)
 
 
-def logs_range(flt, a, b, workers=4):
-    ranges = [(s, min(s + CHUNK - 1, b)) for s in range(a, b + 1, CHUNK)]
+def logs_range(flt, a, b, workers=4, chunk=CHUNK):
+    ranges = [(s, min(s + chunk - 1, b)) for s in range(a, b + 1, chunk)]
     with ThreadPoolExecutor(workers) as ex:
         parts = list(ex.map(lambda r: get_logs(flt, *r), ranges))
     return [l for p in parts for l in p]
@@ -169,67 +310,184 @@ def call(to, data):
     return ("eth_call", [{"to": to, "data": data}, "latest"])
 
 
-def decode_string(res):
+def clean_text(t, n):
+    """Token text as shown on the site: one line, no control / direction / invisible characters or markup, at
+    most n characters."""
+    out, marks = [], 0
+    for ch in unicodedata.normalize("NFC", t[:4 * n + 64]):
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Zl", "Zp", "Zs"):
+            ch = " "
+        elif cat in ("Cf", "Cs", "Co") or ch in "<>\"`\\":
+            continue
+        marks = marks + 1 if cat in ("Mn", "Me") else 0
+        if marks <= 2:
+            out.append(ch)
+    return " ".join("".join(out).split())[:n].strip()
+
+
+def decode_string(res, n=48):
     if not res or res == "0x":
         return None
     try:
         raw = bytes.fromhex(res[2:])
         if len(raw) == 32:                       # bytes32 symbol (MKR-style)
-            return raw.rstrip(b"\0").decode(errors="ignore") or None
+            return clean_text(raw.rstrip(b"\0").decode(errors="ignore"), n) or None
         off = int.from_bytes(raw[:32], "big")
-        ln = int.from_bytes(raw[off:off + 32], "big")
-        return raw[off + 32: off + 32 + ln].decode(errors="ignore") or None
+        if off + 32 > len(raw):
+            return None
+        ln = min(int.from_bytes(raw[off:off + 32], "big"), 4096)
+        return clean_text(raw[off + 32: off + 32 + ln].decode(errors="ignore"), n) or None
     except Exception:
         return None
 
 
+def decode_decimals(res):
+    """decimals() as an int, or None when it is not a plain number from 0 to MAX_DEC."""
+    if not res or len(res) != 66:
+        return None
+    d = u(res)
+    return d if d <= MAX_DEC else None
+
+
 # ---------------------------------------------------------------- state
+EMPTY_STATE = {"tokens": {}, "v3pools": {}, "v4pools": {}, "buckets": {}, "last": None, "v3scan": V3_FACTORY_BLOCK - 1}
+
+
 def load_state(path):
-    if os.path.exists(path):
-        with open(path) as f:
-            return json.load(f)
-    return {"tokens": {}, "v3pools": {}, "v4pools": {}, "buckets": {}, "last": None, "v3scan": V3_FACTORY_BLOCK - 1}
+    """The saved state, or the copy from the run before if the file is damaged, or a fresh one."""
+    st = None
+    for p in (path, path + ".bak"):
+        if not os.path.exists(p):
+            continue
+        try:
+            with open(p) as f:
+                st = json.load(f)
+            if isinstance(st, dict) and all(isinstance(st.get(k), dict) for k in ("tokens", "v3pools", "v4pools", "buckets")):
+                break
+            raise ValueError("not a state file")
+        except (OSError, ValueError) as e:
+            warn(f"state {p} unreadable: {e}")
+            st = None
+    if st is None:
+        return copy.deepcopy(EMPTY_STATE)
+    for a, t in list(st["tokens"].items()):       # entries saved before tokens were checked
+        try:
+            ok = isinstance(t["dec"], int) and 0 <= t["dec"] <= MAX_DEC
+            t["sym"], t["name"] = clean_text(t["sym"], 24), clean_text(t.get("name") or "", 48)
+        except (KeyError, TypeError):
+            ok = False
+        if not ok or not t["sym"]:
+            del st["tokens"][a]
+    return st
 
 
-def save_json(path, obj):
+def save_state(path, st):
+    """Atomic, and the previous state stays next to it as .bak."""
+    def keep():
+        if os.path.exists(path):
+            tmp = path + ".bak.tmp"
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            os.link(path, tmp)
+            os.replace(tmp, path + ".bak")
+    save_json(path, st, keep)
+
+
+def save_json(path, obj, before=None):
+    """Write next to the target, flush to disk, then swap it in: readers see the old file or the new one, never
+    half of one. A number a browser cannot parse (NaN, Infinity) is refused, so the old file stays."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(obj, f, separators=(",", ":"))
+        json.dump(obj, f, separators=(",", ":"), allow_nan=False)
+        f.flush()
+        os.fsync(f.fileno())
+    if before:
+        before()
     os.replace(tmp, path)
 
 
-def ensure_tokens(st, addrs):
-    need = [a for a in set(addrs) if a not in st["tokens"]]
-    for a in [x for x in need if x == NATIVE]:
-        st["tokens"][a] = {"sym": "HYPE", "dec": 18, "name": "HYPE"}
-    need = [a for a in need if a != NATIVE]
-    if not need:
-        return
-    calls = []
-    for a in need:
-        calls += [(a, "0x95d89b41"), (a, "0x313ce567"), (a, "0x06fdde03")]
-    res = multicall(calls)
-    for i, a in enumerate(need):
-        sym, dec, name = res[3 * i: 3 * i + 3]
-        if not dec or dec == "0x" or not decode_string(sym):
-            continue  # unresolved (rate limit or not a token): retried next run, never guessed
-        st["tokens"][a] = {
-            "sym": (decode_string(sym) or a[:6] + "…")[:24],
-            "dec": u(dec),
-            "name": (decode_string(name) or "")[:48],
-        }
+TOKEN_SELECTORS = ("0x95d89b41", "0x313ce567", "0x06fdde03")     # symbol, decimals, name
+RETRY_AFTER = (600, 3600, 6 * 3600, 86400)                        # wait after the 1st, 2nd, ... unusable answer
+
+
+def _token(res):
+    sym, dec = decode_string(res[0], 24), decode_decimals(res[1])
+    if sym is None or dec is None:
+        return None                      # not a usable token: never guessed
+    return {"sym": sym, "dec": dec, "name": decode_string(res[2], 48) or ""}
+
+
+def ensure_tokens(st, addrs, budget=30):
+    """Symbol, decimals and name of tokens we have not seen (`addrs`: most wanted first). Read in groups; what a group did not answer
+    is read again one by one with little gas. A token with an unusable answer is asked again later and later (at
+    most a day apart); when the node was the problem it is simply asked again next run."""
+    now, end = time.time(), time.time() + budget
+    bad = st.setdefault("tokwait", {})            # address -> [unusable answers, ask again at]
+    if NATIVE in addrs:
+        st["tokens"].setdefault(NATIVE, {"sym": "HYPE", "dec": 18, "name": "HYPE"})
+    need = [a for a in dict.fromkeys(addrs) if a not in st["tokens"] and bad.get(a, (0, 0))[1] <= now]
+    place = {a: -i for i, a in enumerate(need)}
+    need = sorted(fair(need, place.get), key=lambda a: (a not in OFFICIAL, bad.get(a, (0, 0))[0]))
+
+    ask = lambda group: [(a, sel) for a in group for sel in TOKEN_SELECTORS]
+
+    def keep(a, res):
+        t = _token(res)
+        if t:
+            st["tokens"][a] = t
+            bad.pop(a, None)
+        return bool(t)
+
+    n = sum(1 for a in need if a in OFFICIAL)
+    try:
+        for group in [need[:n]] + [need[i:i + 60] for i in range(n, len(need), 60)]:
+            if not group or time.time() > end:
+                continue
+            try:
+                res = _aggregate(ask(group), CALL_GAS)
+            except CallFailed:
+                res = [None] * (3 * len(group))
+            rest = [a for i, a in enumerate(group) if not keep(a, res[3 * i: 3 * i + 3])]
+            for i in range(0, len(rest), 6):      # one call per token, so none can spoil another
+                if time.time() > end:
+                    break
+                six = rest[i:i + 6]
+                res = rpc_batch([("eth_call", [{"to": MULTICALL3, "data": _enc_aggregate3(ask([a])), "gas": hex(TOKEN_GAS)},
+                                               "latest"]) for a in six], rounds=3, partial=True)
+                for a, r in zip(six, res):
+                    try:
+                        good = keep(a, _dec_aggregate3(r)) if r else False
+                    except (ValueError, IndexError):
+                        good = False
+                    if not good:
+                        k = bad.get(a, (0, 0))[0] + 1
+                        bad[a] = [k, int(now) + RETRY_AFTER[min(k, len(RETRY_AFTER)) - 1]]
+    except RpcDown as e:
+        warn(f"tokens: {e}; the rest next run")
+    if len(bad) > 5000:                           # forget the ones due soonest
+        for a in sorted(bad, key=lambda x: bad[x][1])[:len(bad) - 5000]:
+            del bad[a]
 
 
 # ---------------------------------------------------------------- sync
+MAX_V3_POOLS = 3000            # v3 pools whose swaps are read (addresses go into the log filter)
+
+
 def sync_v3_pools(st, tip):
     a = st["v3scan"] + 1
     if a > tip:
         return
     # pool creations are rare: one wide query (get_logs splits it only if the node's cap is hit)
     for l in get_logs({"address": V3_FACTORY, "topics": [T_V3_CREATED]}, a, tip):
-        pool = addr(word(l["data"], 1))
-        st["v3pools"][pool] = {"t0": addr(l["topics"][1]), "t1": addr(l["topics"][2]),
-                               "fee": u(l["topics"][3]), "ts": s(word(l["data"], 0))}
+        try:
+            pool = addr(word(l["data"], 1))
+            p = {"t0": addr(l["topics"][1]), "t1": addr(l["topics"][2]),
+                 "fee": u(l["topics"][3]), "ts": s(word(l["data"], 0))}
+        except (KeyError, IndexError, ValueError):
+            continue
+        if p["ts"] > 0:
+            st["v3pools"][pool] = p
     st["v3scan"] = tip
 
 
@@ -248,50 +506,175 @@ def bucket_add(st, key, b, in0, in1, f0, f1, last):
         st["live"][key] = last
 
 
+def decode_swap(l, v3pools):
+    """A swap log -> (key, block, in0, in1, fee0, fee1, last), or None if it is not one of ours or malformed."""
+    try:
+        d, blk = l["data"], u(l["blockNumber"])
+        if len(d) < 2 + 64 * (5 if l["topics"][0] == T_V3_SWAP else 6):
+            return None
+        a0, a1 = s(word(d, 0)), s(word(d, 1))
+        if l["topics"][0] == T_V3_SWAP:
+            pool = l["address"].lower()
+            if pool not in v3pools:
+                return None
+            key, fee = "v3:" + pool, v3pools[pool]["fee"]
+            in0, in1 = max(a0, 0), max(a1, 0)          # v3: positive = paid into pool
+        else:
+            key, fee = f"v4:{l['address'].lower()}:{l['topics'][1]}", u(word(d, 5))
+            in0, in1 = max(-a0, 0), max(-a1, 0)        # v4: negative = user paid
+        sqrtp, liq, tick = u(word(d, 2)), u(word(d, 3)), s(word(d, 4))
+    except (KeyError, IndexError, ValueError, TypeError):
+        return None
+    if max(in0, in1) >= 1 << 128 or sqrtp >= 1 << 160 or liq >= 1 << 128 or abs(tick) > 887272 or fee > 10**6:
+        return None
+    return key, blk, in0, in1, in0 * fee // 10**6, in1 * fee // 10**6, [blk, str(sqrtp), str(liq), tick, fee]
+
+
 def ingest(st, a, b):
+    """Swaps of blocks a..b into the hourly buckets. Everything is fetched and decoded before anything is added,
+    so a failure leaves the state as it was."""
     v3 = st["v3pools"]
-    # --- v3 swaps (only pools created by the Uniswap v3 factory)
-    for l in logs_range({"topics": [T_V3_SWAP]}, a, b):
-        pool = l["address"].lower()
-        p = v3.get(pool)
-        if not p:
-            continue
-        d = l["data"]
-        a0, a1 = s(word(d, 0)), s(word(d, 1))
-        in0, in1 = max(a0, 0), max(a1, 0)          # v3: positive = paid into pool
-        blk = u(l["blockNumber"])
-        bucket_add(st, "v3:" + pool, blk, in0, in1, in0 * p["fee"] // 10**6, in1 * p["fee"] // 10**6,
-                   [blk, str(u(word(d, 2))), str(u(word(d, 3))), s(word(d, 4)), p["fee"]])
+    # --- v3 swaps, only from pools created by the Uniswap v3 factory
+    pools = list(v3)
+    if len(pools) > MAX_V3_POOLS:         # keep the ones that trade, then the newest
+        pools = sorted(pools, key=lambda p: "v3:" + p in st["buckets"])[-MAX_V3_POOLS:]
+    logs = []
+    for i in range(0, len(pools), 1000):
+        logs += logs_range({"address": pools[i:i + 1000], "topics": [T_V3_SWAP]}, a, b)
     # --- v4 swaps from the known PoolManagers (launchpad managers emit millions of swaps a day)
-    for l in logs_range({"address": list(VENUES), "topics": [T_V4_SWAP]}, a, b, workers=6):
-        pm = l["address"].lower()
-        pid = l["topics"][1]
-        d = l["data"]
-        a0, a1 = s(word(d, 0)), s(word(d, 1))
-        in0, in1 = max(-a0, 0), max(-a1, 0)        # v4: negative = user paid
-        fee = u(word(d, 5))
-        blk = u(l["blockNumber"])
-        bucket_add(st, f"v4:{pm}:{pid}", blk, in0, in1, in0 * fee // 10**6, in1 * fee // 10**6,
-                   [blk, str(u(word(d, 2))), str(u(word(d, 3))), s(word(d, 4)), fee])
+    logs += logs_range({"address": list(VENUES), "topics": [T_V4_SWAP]}, a, b, workers=6)
+    for x in [decode_swap(l, v3) for l in logs]:
+        if x:
+            bucket_add(st, *x)
 
 
-def resolve_v4_meta(st, keys, tip):
+def catch_up(st, start, tip, budget, save):
+    """Ingest start..tip in slices, so a long gap makes progress even if it does not fit into one run."""
+    end, step, saved = time.time() + budget, 12 * CHUNK, time.time()
+    while start <= tip and time.time() < end:
+        b = min(start + step - 1, tip)
+        ingest(st, start, b)
+        st["last"] = b
+        start = b + 1
+        if start <= tip and time.time() - saved > 30:
+            save()
+            saved = time.time()
+
+
+def check_reorg(st, tip):
+    """The chain can replace recent blocks. Each run remembers the hash of the last block it counted; if that block
+    is no longer on the chain, the hours since the last common block are counted again, and the totals kept per
+    wallet are rebuilt from the vaults' own events."""
+    def hash_at(n):
+        b = rpc("eth_getBlockByNumber", [hex(n), False])
+        return b.get("hash") if isinstance(b, dict) else None
+
+    marks = st.setdefault("marks", [])               # [block, hash], oldest first
+    good, lost = None, False
+    for n, h in reversed(marks[-12:]):
+        if n > tip:
+            continue
+        now = hash_at(n)
+        if now is None:
+            break                                    # the node does not know: no evidence either way
+        if now == h:
+            good = n
+            break
+        lost = True
+    if lost:
+        good = good if good is not None else tip - WINDOW
+        k0 = (good + 1) // BUCKET
+        warn(f"chain reorganised after block {good}: counting again from block {k0 * BUCKET}")
+        for key in list(st["buckets"]):
+            bk = {k: v for k, v in st["buckets"][key].items() if int(k) < k0}
+            if bk:
+                st["buckets"][key] = bk
+            else:
+                del st["buckets"][key]
+                st.get("live", {}).pop(key, None)
+        for v in st.get("live", {}).values():
+            v[0] = min(v[0], k0 * BUCKET - 1)
+        st["last"] = k0 * BUCKET - 1
+        st["v3scan"] = min(st["v3scan"], good)
+        if st.get("mint_scan_last"):
+            st["mint_scan_last"] = min(st["mint_scan_last"], good)
+        # rebuilt from events. vperf is not: it also restarts whenever a vault was emptied, which events alone miss
+        for k in ("pos", "pos_last", "holders", "holders_last", "wfees", "wfees_last"):
+            st.pop(k, None)
+        st["marks"] = [m for m in marks if m[0] <= good]
+
+
+def mark_block(st, n):
+    b = rpc("eth_getBlockByNumber", [hex(n), False])
+    if isinstance(b, dict) and b.get("hash"):
+        m = [x for x in st.get("marks", []) if x[0] < n] + [[n, b["hash"]]]
+        # the last few runs, and older ones ever further apart
+        st["marks"] = [x for i, x in enumerate(m) if i >= len(m) - 6 or x[0] // BUCKET != m[i + 1][0] // BUCKET][-12:]
+
+
+def fair(items, score):
+    """Order for work that may not fit into one run: by turns the next one by `score` (highest first) and the
+    next one of a shuffle that changes every run. So the busy ones come early and everyone gets a turn."""
+    turn = str(int(time.time()) // 180)
+    a = sorted(items, key=score, reverse=True)
+    b = sorted(items, key=lambda x: hashlib.sha256((turn + x).encode()).digest())
+    return list(dict.fromkeys(x for pair in zip(a, b) for x in pair))
+
+
+META_IDS = 400                 # pools per lookup
+
+
+def resolve_v4_meta(st, keys, tip, budget=25):
+    """Pair, fee, tick spacing and hook of pools seen for the first time, from their creation event."""
+    end = time.time() + budget
+    miss = st.setdefault("v4miss", {})              # key -> times looked up without finding its creation
+    todo = [k for k in keys if not st["v4pools"].get(k) and miss.get(k, 0) < 5]
+    todo = sorted(fair(todo, lambda k: sum(v[4] for v in st["buckets"].get(k, {}).values())), key=lambda k: miss.get(k, 0))
     need = {}
-    for k in keys:
-        if k not in st["v4pools"]:
-            _, pm, pid = k.split(":")
-            need.setdefault(pm, []).append(pid)
+    for k in todo:
+        _, pm, pid = k.split(":")
+        need.setdefault(pm, []).append(pid)
     for pm, ids in need.items():
-        for i in range(0, len(ids), 50):
-            batch = ids[i:i + 50]
-            logs = get_logs({"address": pm, "topics": [T_V4_INIT, batch]}, 0, tip)
+        for i in range(0, len(ids), META_IDS):
+            batch = ids[i:i + META_IDS]
+            if time.time() > end:
+                warn(f"pool lookup: {len(ids) - i} left for the next run")
+                return
+            try:
+                logs = get_logs({"address": pm, "topics": [T_V4_INIT, batch]}, 0, tip)
+            except RpcDown as e:                    # these pools wait for the next run
+                warn(f"pool lookup: {e}")
+                return
             for l in logs:
-                d = l["data"]
-                st["v4pools"][f"v4:{pm}:{l['topics'][1]}"] = {
-                    "t0": addr(l["topics"][2]), "t1": addr(l["topics"][3]),
-                    "fee": u(word(d, 0)), "ts": s(word(d, 1)), "hooks": addr(word(d, 2))}
-            for pid in batch:                       # not found: remember so we don't retry each run
-                st["v4pools"].setdefault(f"v4:{pm}:{pid}", None)
+                try:
+                    d = l["data"]
+                    m = {"t0": addr(l["topics"][2]), "t1": addr(l["topics"][3]),
+                         "fee": u(word(d, 0)), "ts": s(word(d, 1)), "hooks": addr(word(d, 2))}
+                except (KeyError, IndexError, ValueError):
+                    continue
+                if 0 < m["ts"] <= 32767:
+                    st["v4pools"][f"v4:{pm}:{l['topics'][1]}"] = m
+            for pid in batch:
+                k = f"v4:{pm}:{pid}"
+                if st["v4pools"].get(k):
+                    miss.pop(k, None)
+                else:                               # not found: a few more tries, then not again
+                    miss[k] = miss.get(k, 0) + 1
+                    st["v4pools"].setdefault(k, None)
+
+
+def prune(st):
+    """Forget what has not been seen for a day, so the state file cannot grow without end."""
+    keys = st["buckets"]
+    for name in ("v4miss", "rdepth"):
+        st[name] = {k: v for k, v in st.get(name, {}).items() if k in keys}
+    if len(st["v4pools"]) > 20_000:                 # looked up again if they ever trade
+        st["v4pools"] = {k: v for k, v in st["v4pools"].items() if k in keys}
+    if len(st["tokens"]) > 20_000:
+        used = {t for k in keys for m in [st["v3pools"].get(k[3:]) if k.startswith("v3:") else st["v4pools"].get(k)]
+                if m for t in (m["t0"], m["t1"])}
+        st["tokens"] = {a: t for a, t in st["tokens"].items() if a in used or a in OFFICIAL}
+    st["px"] = {a: v for a, v in st.get("px", {}).items() if time.time() - v[2] < 2 * PRICE_KEEP}
 
 
 # ---------------------------------------------------------------- pricing / maths
@@ -308,7 +691,306 @@ def amounts_in_range(L, sqrtp, pa, pb):
     return a0, a1
 
 
-def build(st, tip, hype_usd):
+# --- what is really in a pool: read from the chain now, not from its last swap event
+STATE_VIEW = "0x27ed73ae0652fdcf71d6793412a7525f32be9dfe"
+SEL_SLOT0, SEL_LIQ = "0xc815641c", "0xfa6793d5"            # getSlot0(bytes32), getLiquidity(bytes32)
+SEL_BITMAP, SEL_TICKLIQ = "0x1c7ccb4c", "0xcaedab54"       # getTickBitmap(bytes32,int16), getTickLiquidity(bytes32,int24)
+V3_SLOT0, V3_LIQ, V3_BITMAP, V3_TICKS = "0x3850c7bd", "0x1a686502", "0x5339c296", "0xf30dba93"
+DEPTH_DOWN, DEPTH_UP = 0.5, 1.5   # scan price range: -50% .. +50%
+MAX_WORDS = 64
+MAX_TICKS = 1500                  # initialised ticks read per pool, nearest the price first
+MAX_TICKS_RUN = 40_000            # ... and per run
+MAX_READ = 2500                   # pools read per run
+MAX_WORDS_RUN = 15_000            # tick bitmap words read per run (1 to 64 per pool)
+GROUP = 250                       # pools read together
+READ_SIZE = 500                   # reads per call to our own trusted view contracts
+
+
+def _i(v, bits=256):
+    return format(v % (1 << bits), "064x")
+
+
+def _reader(key):
+    """(contract, calldata prefix) builders for a pool's slot0, liquidity, bitmap word and tick."""
+    if key.startswith("v3:"):
+        a = key[3:]
+        return (a, V3_SLOT0), (a, V3_LIQ), (lambda w: (a, V3_BITMAP + _i(w))), (lambda t: (a, V3_TICKS + _i(t)))
+    pid = key.split(":")[2][2:]
+    sv = STATE_VIEW
+    return ((sv, SEL_SLOT0 + pid), (sv, SEL_LIQ + pid), (lambda w: (sv, SEL_BITMAP + pid + _i(w))),
+            (lambda t: (sv, SEL_TICKLIQ + pid + _i(t))))
+
+
+def read_ladders(st, pools, reserve=70):
+    """{pool key: {sqrtp, tick, L, lo, hi, net}}: current price, active liquidity and the liquidity change at every
+    initialised tick between lo and hi. Pools that cannot be read are left out.
+    Read in groups until all are read or only `reserve` seconds of the run are left, so a slow node or a long list
+    costs its tail, not the run. First the pools that held real money last time, then the ones never read, pairs
+    of official tokens before others, then the rest by turns."""
+    known = st.get("rdepth", {})                  # pool -> USD within 10% of the price when last read
+    both = lambda p: p["meta"]["t0"] in OFFICIAL and p["meta"]["t1"] in OFFICIAL
+    by = {p["key"]: p for p in pools}
+    solid = sorted((k for k in by if known.get(k, 0) >= MIN_DEPTH), key=lambda k: -known[k])
+    rest = sorted(fair([k for k in by if known.get(k, 0) < MIN_DEPTH], lambda k: by[k]["tot"][4]),
+                  key=lambda k: (k in known, not both(by[k])))
+    n = max(MAX_READ * 3 // 4, MAX_READ - len(rest))
+    order = [by[k] for k in (solid[:n] + rest)[:MAX_READ]]
+    out, room = {}, [MAX_WORDS_RUN, MAX_TICKS_RUN]
+    for i in range(0, len(order), GROUP):
+        if i and left() < reserve:
+            warn(f"pools: time for {i} of {len(order)} this run")
+            break
+        try:
+            out.update(_read_group(order[i:i + GROUP], room))
+        except RpcDown as e:
+            if not i:
+                raise
+            warn(f"pools: {i} of {len(order)} read: {e}")
+            break
+    return out
+
+
+def _read_group(order, room):
+    """read_ladders() for one group. room: [bitmap words, ticks] this run may still read."""
+    rd = {p["key"]: _reader(p["key"]) for p in order}
+    now = multicall([c for p in order for c in rd[p["key"]][:2]], READ_SIZE)
+    plans = []
+    for i, p in enumerate(order):
+        s0, lq = now[2 * i], now[2 * i + 1]
+        if not s0 or not lq:
+            continue
+        sqrtp, tick, L = u(word(s0, 0)), s(word(s0, 1)), u(word(lq, 0))
+        ts = p["meta"]["ts"]
+        if not 0 < sqrtp < 1 << 160 or abs(tick) > 887272 or not 0 < ts <= 32767:
+            continue
+        lo = tick + int(math.log(DEPTH_DOWN) / math.log(1.0001))
+        hi = tick + int(math.log(DEPTH_UP) / math.log(1.0001))
+        w_lo, w_hi = (lo // ts) >> 8, (hi // ts) >> 8
+        if w_hi - w_lo + 1 > MAX_WORDS:                    # very fine tick spacing: narrow the window
+            mid = (tick // ts) >> 8
+            w_lo, w_hi = mid - MAX_WORDS // 2, mid + MAX_WORDS // 2 - 1
+            lo, hi = w_lo * 256 * ts, (w_hi + 1) * 256 * ts - 1
+        plans.append({"key": p["key"], "sqrtp": sqrtp, "tick": tick, "L": L, "ts": ts, "lo": lo, "hi": hi,
+                      "words": list(range(w_lo, w_hi + 1)) if L > 0 else [], "net": {}})
+    busy, skip = [], set()
+    for pl in plans:                      # in the order above, as far as one run goes
+        if len(pl["words"]) > room[0]:
+            skip.add(pl["key"])
+        elif pl["words"]:
+            room[0] -= len(pl["words"])
+            busy.append(pl)
+    plans = [pl for pl in plans if pl["key"] not in skip]
+
+    res = multicall([rd[pl["key"]][2](w) for pl in busy for w in pl["words"]], READ_SIZE)
+    k, reads, failed = 0, [], set()
+    for pl in busy:
+        ticks = []
+        for w in pl["words"]:
+            r = res[k]; k += 1
+            if r is None:
+                failed.add(pl["key"])
+                continue
+            bm = u(word(r, 0))
+            while bm:
+                bit = (bm & -bm).bit_length() - 1
+                bm &= bm - 1
+                t = (w * 256 + bit) * pl["ts"]
+                if pl["lo"] <= t <= pl["hi"]:
+                    ticks.append(t)
+        if len(ticks) > MAX_TICKS:                         # crowded pool: keep the part around the price
+            ticks = sorted(ticks, key=lambda t: abs(t - pl["tick"]))[:MAX_TICKS]
+            far = abs(ticks[-1] - pl["tick"])
+            pl["lo"], pl["hi"] = max(pl["lo"], pl["tick"] - far), min(pl["hi"], pl["tick"] + far)
+        if len(ticks) > room[1]:
+            failed.add(pl["key"])
+        if pl["key"] not in failed:
+            room[1] -= len(ticks)
+            reads += [(pl, t) for t in ticks]
+    res = multicall([rd[pl["key"]][3](t) for pl, t in reads], READ_SIZE)
+    for (pl, t), r in zip(reads, res):
+        if r is None:
+            failed.add(pl["key"])                          # one tick missing would bend the whole curve
+        else:
+            pl["net"][t] = s(word(r, 1))
+    return {pl["key"]: pl for pl in plans if pl["key"] not in failed}
+
+
+def segments(lad):
+    """[tickStart, L] steps from lad.lo to lad.hi, rebuilt from the current tick outward."""
+    net, cur = lad["net"], lad["tick"]
+    # walk up from the current tick: crossing t upward adds net[t]
+    up, L = [], lad["L"]
+    for t in sorted(x for x in net if x > cur):
+        L += net[t]
+        up.append([t, max(L, 0)])
+    # walk down: below an initialised tick t <= cur the liquidity is L - net[t]
+    down, L = [], lad["L"]
+    below = sorted((x for x in net if x <= cur), reverse=True)
+    for i, t in enumerate(below):
+        L -= net[t]
+        down.append([below[i + 1] if i + 1 < len(below) else lad["lo"], max(L, 0)])
+    start = below[0] if below else lad["lo"]
+    segs = list(reversed(down)) + [[start, lad["L"]]] + up
+    return [sg for j, sg in enumerate(segs) if j == 0 or sg[1] != segs[j - 1][1] or sg[0] != segs[j - 1][0]]
+
+
+def side_amounts(lad, frac):
+    """Raw amounts really on offer within `frac` of the price: (token0 above it, token1 below it)."""
+    sp = lad["sqrtp"] / Q96
+    top, bottom = sp * math.sqrt(1 + frac), sp * math.sqrt(1 - frac)
+    segs = lad.get("segs") or lad.setdefault("segs", segments(lad))
+    a0 = a1 = 0.0
+    for i, (t, L) in enumerate(segs):
+        end = segs[i + 1][0] if i + 1 < len(segs) else lad["hi"]
+        if not L or end <= t:
+            continue
+        pa, pb = max(1.0001 ** (t / 2), bottom), min(1.0001 ** (end / 2), top)
+        if pa < pb:
+            x0, _ = amounts_in_range(L, sp, max(pa, sp), max(pb, sp)) if pb > sp else (0.0, 0.0)
+            _, x1 = amounts_in_range(L, sp, min(pa, sp), min(pb, sp)) if pa < sp else (0.0, 0.0)
+            a0 += x0; a1 += x1
+    return a0, a1
+
+
+def trusted_pools(pools, lads):
+    """Keys of the pools whose price may be used for others: hookless (every v3 pool too), Montra's reviewed hook, or
+    a hook Pactolus' Nest factory recognises as genuine and unchanged; and with a fee low enough that a wrong
+    price would be traded away."""
+    ok, ask = set(), []
+    for p in pools:
+        lad = lads.get(p["key"])
+        if not lad:
+            continue
+        if "ok" in lad:                              # already answered this run
+            ok |= {p["key"]} if lad["ok"] else set()
+            continue
+        lad["ok"] = False
+        m, h = p["meta"], p["meta"].get("hooks") or NATIVE
+        fee = m["fee"] if m["fee"] <= 10**6 else max(p["live"][4], 0)      # 0x800000: a dynamic fee, use the last one
+        if fee > MAX_TRUST_FEE:
+            continue
+        if h in (NATIVE, MONTRA_HOOK):
+            ok.add(p["key"])
+        else:
+            ask.append(p)
+    res = multicall([(NEST_FACTORY, SEL_HOOK_USABLE + p["meta"]["hooks"][2:].rjust(64, "0") + p["id"][2:]) for p in ask])
+    ok |= {p["key"] for p, r in zip(ask, res) if r and u(word(r, 0)) == 1}
+    for k in ok:
+        lads[k]["ok"] = True
+    return ok
+
+
+def quotes(token, pools, lads, price, hype_usd):
+    """What each pool says `token` is worth: [(price in HYPE, USD on the thinner side, USD offered for it, pool)].
+    Only pools against a token in `price` count. Both sides must hold real money near the price: what is offered
+    for the token, and the token itself. Anyone may take either, so a wrong price costs whoever set it."""
+    out = []
+    for p in pools:
+        m, lad = p["meta"], lads.get(p["key"])
+        a, b = m["t0"], m["t1"]
+        if not lad or lad["L"] <= 0 or a == b:
+            continue
+        other = b if a == token else a
+        if other not in price or other == token:
+            continue
+        px = human_price(lad["sqrtp"], p["t0"]["dec"], p["t1"]["dec"])        # t1 per t0
+        if not 0 < px < float("inf"):
+            continue
+        r0, r1 = side_amounts(lad, BAND)
+        r0, r1 = r0 / 10 ** p["t0"]["dec"], r1 / 10 ** p["t1"]["dec"]
+        value = price[b] * px if a == token else price[a] / px
+        if not 1e-30 < value < 1e12:
+            continue
+        bid, ask = (r1 * price[b], r0 * value) if a == token else (r0 * price[a], r1 * value)
+        out.append((value, min(bid, ask) * hype_usd, bid * hype_usd, p))
+    return out
+
+
+def middle(qs):
+    """The price in the middle of all depth (weighted median): one pool alone only sets it with more real money
+    in it than all others together."""
+    qs = sorted(qs, key=lambda q: q[0])
+    half, run = sum(q[1] for q in qs) / 2, 0.0
+    for q in qs:
+        run += q[1]
+        if run >= half:
+            return q[0]
+    return qs[-1][0]
+
+
+def settle(st, token, fresh, qs, hype_usd, now, tip, bases):
+    """The price to use: `fresh`, unless it jumped since the last run and nothing confirms it yet. A jump is taken at
+    once when a second pool that is not brand new agrees, otherwise after HOLD_RUNS runs in a row. A move that is
+    only the reference token's own (same price in USD, HYPE, KNTQ or MONTRA as before) is not a jump. So a crash
+    always gets through."""
+    px = st.setdefault("px", {})
+    old = px.get(token)                                # [USD, HYPE, time, runs held, direction, KNTQ, MONTRA]
+    usd = fresh * hype_usd
+    rel = [fresh / bases[r] if r in bases and r != token else None for r in (KNTQ, MONTRA)]
+    if old and now - old[2] < PRICE_KEEP:
+        near = lambda x, y: 1 / (1 + MAX_JUMP) <= x / y <= 1 + MAX_JUMP
+        if not any(x and y and near(x, y) for x, y in zip([usd, fresh] + rel, old[:2] + old[5:])):
+            hour = tip // BUCKET
+            voices = [q for q in qs if abs(q[0] / fresh - 1) < 0.10 and q[1] >= 0.1 * sum(x[1] for x in qs)
+                      and min(map(int, st["buckets"].get(q[3]["key"], {hour: 0}))) < hour - 1]
+            up = 1 if usd > old[0] else -1
+            held = old[3] + 1 if old[4] == up else 1
+            if len(voices) < 2 and held < HOLD_RUNS:
+                warn(f"price of {OFFICIAL.get(token, token)}: {old[0]:.6g} -> {usd:.6g} waits for confirmation ({held})")
+                px[token] = old[:3] + [held, up] + old[5:]
+                return old[0] / hype_usd
+    px[token] = [usd, fresh, int(now), 0, 0] + rel
+    return fresh
+
+
+def find_prices(st, pools, lads, hype_usd, tip, now=None):
+    """(price, backing, guess), prices in HYPE.
+    price: tokens with a trustworthy price. HYPE and USDC are fixed (USDC = $1). The other reference tokens are
+      priced against those, then every other token against the reference tokens, from trusted pools only. A token
+      priced this way never prices another one unless it is a reference token itself.
+    backing: per such token, the USD its trusted pools hold against it (what a holder could get at the very most).
+    guess: tokens without a trustworthy pool, from their deepest pool against a priced token. Good enough to show
+      that pool's own row; never used for TVL, for vaults or for another token."""
+    now = now or time.time()
+    price = {NATIVE: 1.0, WHYPE: 1.0, USDC: 1.0 / hype_usd}
+    ok = trusted_pools(pools, lads)
+    by = {}
+    for p in pools:
+        for t in {p["meta"]["t0"], p["meta"]["t1"]}:
+            by.setdefault(t, []).append(p)
+    backing, bases, guess = {}, dict(price), {}
+    for t in list(REFERENCE) + [t for t in by if t not in REFERENCE]:
+        if t in price:
+            continue
+        qs = quotes(t, [p for p in by.get(t, []) if p["key"] in ok], lads, bases, hype_usd)
+        qs = [q for q in qs if q[1] >= (MIN_DEPTH_OFFICIAL if t in OFFICIAL else MIN_DEPTH)]
+        if qs:
+            price[t] = settle(st, t, middle(qs), qs, hype_usd, now, tip, bases)
+            backing[t] = 0.0
+            for q in qs:
+                p, r = q[3], side_amounts(lads[q[3]["key"]], 0.5)
+                o, a, d = (p["meta"]["t1"], r[1], p["t1"]["dec"]) if p["meta"]["t0"] == t else (p["meta"]["t0"], r[0], p["t0"]["dec"])
+                backing[t] += a / 10 ** d * bases[o] * hype_usd
+        else:
+            old = st.get("px", {}).get(t)
+            if old and now - old[2] < PRICE_KEEP:       # its pool is gone for the moment: keep the last price a while
+                price[t], backing[t] = old[0] / hype_usd, 0.0
+        if t in REFERENCE and t in price:
+            bases[t] = price[t]
+    for t in by:
+        if t not in price:
+            qs = quotes(t, by[t], lads, price, hype_usd)
+            best = max(qs, key=lambda q: (q[1], q[2]), default=None)
+            if best:
+                guess[t] = best[0]
+    return price, backing, guess
+
+
+_PRICES = {}    # trusted prices of the last build: address -> (decimals, HYPE per token, USD backing it or None)
+
+
+def build(st, tip, hype_usd, lads=None):
+    """pools.json. `lads`: read_ladders() of these pools (default: read them now)."""
     lo_bucket = (tip - WINDOW) // BUCKET
     for key in list(st["buckets"]):                 # drop old buckets
         bk = {k: v for k, v in st["buckets"][key].items() if int(k) >= lo_bucket}
@@ -318,6 +1000,64 @@ def build(st, tip, hype_usd):
             del st["buckets"][key]
             st.get("live", {}).pop(key, None)
 
+    pools = traded_pools(st)
+    if lads is None:
+        lads = read_ladders(st, pools)
+    price, backing, guess = find_prices(st, pools, lads, hype_usd, tip)
+    _PRICES.clear()
+    for a, x in price.items():
+        if a in st["tokens"]:
+            _PRICES[a] = (st["tokens"][a]["dec"], x, None if a in OFFICIAL else backing.get(a, 0.0))
+
+    out, rdepth = [], {}
+    for p in pools:
+        try:
+            row, real = pool_row(p, lads.get(p["key"]), price, guess, hype_usd)
+        except (ArithmeticError, ValueError, KeyError, TypeError) as e:
+            warn(f"pool {p['key']} skipped: {type(e).__name__}")
+            continue
+        if row:
+            if p["key"] not in lads:                # not read this time: rank it by what it held last time
+                real = st.get("rdepth", {}).get(p["key"], 0.0)
+            out.append((real, row))
+        if p["key"] in lads:
+            rdepth[p["key"]] = round(real, 2)
+    st["rdepth"] = {**st.get("rdepth", {}), **rdepth}
+
+    # Which pools are listed: pairs of official tokens first, then by volume as far as real depth backs it. The
+    # list itself stays sorted by volume.
+    def weight(x):
+        real, r = x
+        both = r["t0"]["addr"] in OFFICIAL and r["t1"]["addr"] in OFFICIAL
+        return (both and real >= MIN_DEPTH_OFFICIAL, min(r["vol24h"], 50 * real), real, r["vol24h"])
+    out.sort(key=weight, reverse=True)
+    ranked = out[:MAX_POOLS_OUT]
+    out = sorted((r for _, r in ranked), key=lambda r: -r["vol24h"])
+
+    try:
+        v3_tvl([p for p in out if p["key"].startswith("v3:")], price, hype_usd)
+    except RpcDown as e:                            # an extra: the rows are fine without it
+        warn(f"v3 balances: {e}")
+
+    # Tokens with a trustworthy price, official ones first, then by the real depth of their pools (not by volume)
+    depth_of = {}
+    for real, r in ranked:
+        for t in ("t0", "t1"):
+            depth_of[r[t]["addr"]] = depth_of.get(r[t]["addr"], 0) + real
+    official = list(OFFICIAL)
+    order = sorted((a for a in depth_of if a in price and a in st["tokens"]),
+                   key=lambda a: (official.index(a) if a in OFFICIAL else len(official), -depth_of[a]))
+    tokens = {a: {"sym": st["tokens"][a]["sym"], "dec": st["tokens"][a]["dec"], "hype": price[a]} for a in order}
+    venues = {}
+    for p in out:
+        v = venues.setdefault(p["venue"], {"vol24h": 0, "fees24h": 0, "pools": 0, "swaps24h": 0})
+        v["vol24h"] += p["vol24h"]; v["fees24h"] += p["fees24h"]; v["pools"] += 1; v["swaps24h"] += p["swaps24h"]
+    return {"updated": int(time.time()), "block": tip, "hypeUsd": hype_usd,
+            "venues": venues, "pools": out, "tokens": tokens}
+
+
+def traded_pools(st):
+    """Every pool with swaps in the window whose pair and tokens are known."""
     pools = []
     for key, bk in st["buckets"].items():
         if key.startswith("v3:"):
@@ -329,204 +1069,104 @@ def build(st, tip, hype_usd):
             venue = VENUES.get(pm, "v4-style " + pm[:8] + "…")
         if not meta:
             continue
-        live = st["live"].get(key)
+        live = st.get("live", {}).get(key)
         if not live:
             continue
-        tot = [sum(v[i] for v in bk.values()) for i in range(5)]
         t0, t1 = st["tokens"].get(meta["t0"]), st["tokens"].get(meta["t1"])
         if not t0 or not t1:
             continue
+        tot = [sum(v[i] for v in bk.values()) for i in range(5)]
         pools.append({"key": key, "venue": venue, "id": pid, "pm": key.split(":")[1] if key.startswith("v4") else None,
                       "meta": meta, "t0": t0, "t1": t1, "tot": tot, "live": live})
+    return pools
 
-    # price discovery in HYPE: start from HYPE/WHYPE, propagate through the deepest pools
-    price = {NATIVE: 1.0, WHYPE: 1.0}
-    depth_of = {}
-    for _ in range(3):
-        best = {}
-        for p in pools:
-            sqrtp, L = int(p["live"][1]) / Q96, int(p["live"][2])
-            if sqrtp <= 0 or L <= 0:
-                continue
-            a, b = p["meta"]["t0"], p["meta"]["t1"]
-            d0, d1 = p["t0"]["dec"], p["t1"]["dec"]
-            px = human_price(int(p["live"][1]), d0, d1)    # b per a
-            if a in price and b not in price and px > 0:
-                virt = L / sqrtp / 10 ** d0 * price[a]      # virtual reserve of known side, HYPE
-                if virt > best.get(b, (0,))[0]:
-                    best[b] = (virt, price[a] / px)
-            elif b in price and a not in price:
-                virt = L * sqrtp / 10 ** d1 * price[b]
-                if virt > best.get(a, (0,))[0]:
-                    best[a] = (virt, price[b] * px)
-        for t, (virt, pr) in best.items():
-            if virt >= 0.5:                                  # ignore dust pools for pricing
-                price[t] = pr
-                depth_of[t] = virt
 
-    out = []
-    for p in pools:
-        m, t0, t1 = p["meta"], p["t0"], p["t1"]
-        p0, p1 = price.get(m["t0"]), price.get(m["t1"])
-        if p0 is None and p1 is None:
+def pool_row(p, lad, price, guess, hype_usd):
+    """(pools.json row or None, USD really within 10% of the price)."""
+    m, t0, t1 = p["meta"], p["t0"], p["t1"]
+    known0, known1 = m["t0"] in price, m["t1"] in price
+    if not known0 and not known1:
+        return None, 0.0
+    p0, p1 = price.get(m["t0"], guess.get(m["t0"])), price.get(m["t1"], guess.get(m["t1"]))
+    sqrtp, L, tick = (lad["sqrtp"], lad["L"], lad["tick"]) if lad else (int(p["live"][1]), int(p["live"][2]), p["live"][3])
+    px = human_price(sqrtp, t0["dec"], t1["dec"]) if sqrtp else 0
+    # no other pool says what this token is worth: this pool's own price, for this row only
+    if p0 is None and px > 0:
+        p0 = p1 * px
+    if p1 is None and px > 0:
+        p1 = p0 / px
+    if not p0 or not p1:
+        return None, 0.0
+    in0, in1, f0, f1, n = p["tot"]
+
+    def value(a0, a1):
+        return (a0 / 10 ** t0["dec"] * p0 + a1 / 10 ** t1["dec"] * p1) * hype_usd
+
+    # ±2% depth, and the capital within ±10%: what is there, tick by tick (nothing if the pool could not be read)
+    depth2 = value(*side_amounts(lad, 0.02)) if lad and L else 0.0
+    band10 = value(*side_amounts(lad, BAND)) if lad and L else 0.0
+    cap = max(MAX_VOL_FLOOR, MAX_TURNOVER * band10)
+    vol, fees = value(in0, in1), value(f0, f1)
+    if vol > cap:                                   # far more than its liquidity could have carried
+        vol, fees = cap, fees * cap / vol
+    # below ~$10k of in-band liquidity the APR figure is noise (one LP, a few swaps)
+    apr10 = fees * 365 / band10 if band10 >= 10_000 else None
+    row = {
+        "key": p["key"], "venue": p["venue"], "id": p["id"], "pm": p["pm"],
+        "t0": {"addr": m["t0"], **t0, "hype": p0}, "t1": {"addr": m["t1"], **t1, "hype": p1},
+        "fee": m["fee"], "lastFee": p["live"][4], "tickSpacing": m["ts"], "hooks": m.get("hooks"),
+        "sqrtPriceX96": str(sqrtp), "liquidity": str(L), "tick": tick,
+        "price": px, "swaps24h": n, "vol24h": vol, "fees24h": fees, "depth2": depth2, "band10": band10,
+        "apr10": apr10,
+    }
+    if not all(math.isfinite(x) for x in (p0, p1, px, vol, fees, depth2, band10)) or max(vol, depth2, band10) > 1e15:
+        raise ValueError("out of range")
+    return row, band10
+
+
+def v3_tvl(rows, price, hype_usd):
+    """v3 TVL from token balances. A token without a trustworthy price counts at most as much as the other side."""
+    calls = [(p[t]["addr"], "0x70a08231" + p["id"][2:].rjust(64, "0")) for p in rows for t in ("t0", "t1")]
+    res = multicall(calls)
+    for i, p in enumerate(rows):
+        b = res[2 * i: 2 * i + 2]
+        if not all(x and len(x) == 66 for x in b):
             continue
-        # if only one side priced, infer the other from the pool price
-        sqrtp_raw = int(p["live"][1])
-        px = human_price(sqrtp_raw, t0["dec"], t1["dec"]) if sqrtp_raw else 0
-        if p0 is None and px > 0:
-            p0 = p1 * px
-        if p1 is None and px > 0:
-            p1 = p0 / px
-        if not p0 or not p1:
-            continue
-        in0, in1, f0, f1, n = p["tot"]
-        vol = in0 / 10 ** t0["dec"] * p0 + in1 / 10 ** t1["dec"] * p1
-        fees = f0 / 10 ** t0["dec"] * p0 + f1 / 10 ** t1["dec"] * p1
-        sp = sqrtp_raw / Q96
-        L = int(p["live"][2])
-
-        def value(a0, a1):
-            return a0 / 10 ** t0["dec"] * p0 + a1 / 10 ** t1["dec"] * p1
-
-        # ±2% depth and the capital that liquidity L would need inside a ±10% band
-        depth2 = value(*amounts_in_range(L, sp, sp * math.sqrt(0.98), sp * math.sqrt(1.02))) if sp else 0
-        band10 = value(*amounts_in_range(L, sp, sp * math.sqrt(0.90), sp * math.sqrt(1.10))) if sp else 0
-        # below ~$10k of in-band liquidity the APR figure is noise (one LP, a few swaps)
-        apr10 = fees * 365 / (band10 * hype_usd) * hype_usd if band10 * hype_usd >= 10_000 else None
-        out.append({
-            "key": p["key"], "venue": p["venue"], "id": p["id"], "pm": p["pm"],
-            "t0": {"addr": m["t0"], **t0, "hype": p0}, "t1": {"addr": m["t1"], **t1, "hype": p1},
-            "fee": m["fee"], "lastFee": p["live"][4], "tickSpacing": m["ts"], "hooks": m.get("hooks"),
-            "sqrtPriceX96": p["live"][1], "liquidity": p["live"][2], "tick": p["live"][3],
-            "price": px, "swaps24h": n,
-            "vol24h": vol * hype_usd, "fees24h": fees * hype_usd,
-            "depth2": depth2 * hype_usd, "band10": band10 * hype_usd,
-            "apr10": apr10,
-        })
-    out.sort(key=lambda x: -x["vol24h"])
-    out = out[:MAX_POOLS_OUT]
-
-    # v3 TVL from token balances
-    v3 = [p for p in out if p["key"].startswith("v3:")]
-    calls = []
-    for p in v3:
-        for t in ("t0", "t1"):
-            calls.append((p[t]["addr"], "0x70a08231" + p["id"][2:].rjust(64, "0")))
-    res = multicall(calls) if calls else []
-    for i, p in enumerate(v3):
-        b0, b1 = res[2 * i], res[2 * i + 1]
-        if b0 and b1:
-            p["tvl"] = (u(b0) / 10 ** p["t0"]["dec"] * p["t0"]["hype"] +
-                        u(b1) / 10 ** p["t1"]["dec"] * p["t1"]["hype"]) * hype_usd
-            p["apr"] = p["fees24h"] * 365 / p["tvl"] if p["tvl"] > 0 else None
-
-    used = {p[t]["addr"] for p in out for t in ("t0", "t1")}
-    tokens = {a: {"sym": st["tokens"][a]["sym"], "dec": st["tokens"][a]["dec"], "hype": price[a]}
-              for a in used if a in price and a in st["tokens"]}
-    venues = {}
-    for p in out:
-        v = venues.setdefault(p["venue"], {"vol24h": 0, "fees24h": 0, "pools": 0, "swaps24h": 0})
-        v["vol24h"] += p["vol24h"]; v["fees24h"] += p["fees24h"]; v["pools"] += 1; v["swaps24h"] += p["swaps24h"]
-    return {"updated": int(time.time()), "block": tip, "hypeUsd": hype_usd,
-            "venues": venues, "pools": out, "tokens": tokens}
+        v = [u(x) / 10 ** p[t]["dec"] * p[t]["hype"] * hype_usd for x, t in zip(b, ("t0", "t1"))]
+        for j, t in enumerate(("t0", "t1")):
+            if p[t]["addr"] not in price:
+                v[j] = min(v[j], v[1 - j])
+        p["tvl"] = sum(v)
+        p["apr"] = p["fees24h"] * 365 / p["tvl"] if p["tvl"] > 0 else None
 
 
 # ---------------------------------------------------------------- liquidity depth (Uniswap v4)
-STATE_VIEW = "0x27ed73ae0652fdcf71d6793412a7525f32be9dfe"
-SEL_SLOT0, SEL_LIQ = "0xc815641c", "0xfa6793d5"            # getSlot0(bytes32), getLiquidity(bytes32)
-SEL_BITMAP, SEL_TICKLIQ = "0x1c7ccb4c", "0xcaedab54"       # getTickBitmap(bytes32,int16), getTickLiquidity(bytes32,int24)
-DEPTH_POOLS = 200          # every active Uniswap v4 pool, by 24h fees (cap)
-DEPTH_DOWN, DEPTH_UP = 0.5, 1.5   # scan price range: -50% .. +50%
-MAX_WORDS = 64
+DEPTH_POOLS = 200          # active Uniswap v4 pools (cap)
 
 
-def _i(v, bits=256):
-    return format(v % (1 << bits), "064x")
-
-
-def build_depth(data, st=None):
-    """Tick-level liquidity for the top Uniswap v4 pools: fresh slot0 + active liquidity, every initialised
-    tick within -50%..+50% of price, and the liquidity curve rebuilt from the current tick outward.
-    Output segments [tickStart, L]: liquidity L applies from tickStart up to the next segment."""
-    pools = [p for p in data["pools"] if p["venue"] == "Uniswap v4" and int(p["liquidity"]) > 0
-             and p["t0"].get("hype") and p["t1"].get("hype")]
-    pools.sort(key=lambda p: -p["fees24h"])
-    pools = pools[:DEPTH_POOLS]
+def build_depth(data, st, lads):
+    """Tick-level liquidity for the top Uniswap v4 pools: price, active liquidity, every initialised tick within
+    -50%..+50% of price, and the liquidity curve rebuilt from the current tick outward.
+    Output segments [tickStart, L]: liquidity L applies from tickStart up to the next segment.
+    The pools with the most 24h fees, as far as their real depth backs them."""
+    pools = [p for p in data["pools"] if p["venue"] == "Uniswap v4" and p["key"] in lads and int(p["liquidity"]) > 0]
+    both = lambda p: p["t0"]["addr"] in OFFICIAL and p["t1"]["addr"] in OFFICIAL and p["band10"] >= MIN_DEPTH_OFFICIAL
+    pools.sort(key=lambda p: (not both(p), -min(p["fees24h"], p["band10"])))
+    pools = sorted(pools[:DEPTH_POOLS], key=lambda p: -p["fees24h"])
     if not pools:
         return None
-    sv = STATE_VIEW
-    fresh = multicall([(sv, sel + p["id"][2:]) for p in pools for sel in (SEL_SLOT0, SEL_LIQ)])
-
-    plans = []
-    for i, p in enumerate(pools):
-        s0, lq = fresh[2 * i], fresh[2 * i + 1]
-        if not s0 or not lq:
-            continue
-        sqrtp, tick, L = u(word(s0, 0)), s(word(s0, 1)), u(word(lq, 0))
-        if sqrtp == 0:
-            continue
-        ts = p["tickSpacing"]
-        lo = tick + int(math.log(DEPTH_DOWN) / math.log(1.0001))
-        hi = tick + int(math.log(DEPTH_UP) / math.log(1.0001))
-        w_lo, w_hi = (lo // ts) >> 8, (hi // ts) >> 8
-        if w_hi - w_lo + 1 > MAX_WORDS:                    # very fine tick spacing: narrow the window
-            mid = (tick // ts) >> 8
-            w_lo, w_hi = mid - MAX_WORDS // 2, mid + MAX_WORDS // 2 - 1
-            lo, hi = w_lo * 256 * ts, (w_hi + 1) * 256 * ts - 1
-        plans.append({"p": p, "sqrtp": sqrtp, "tick": tick, "L": L, "ts": ts, "lo": lo, "hi": hi,
-                      "words": list(range(w_lo, w_hi + 1))})
-
-    calls = [(sv, SEL_BITMAP + pl["p"]["id"][2:] + _i(w)) for pl in plans for w in pl["words"]]
-    res = multicall(calls)
-    k = 0
-    tick_calls = []
-    for pl in plans:
-        ticks = []
-        for w in pl["words"]:
-            r = res[k]; k += 1
-            bm = u(r) if r else 0
-            while bm:
-                bit = (bm & -bm).bit_length() - 1
-                bm &= bm - 1
-                t = (w * 256 + bit) * pl["ts"]
-                if pl["lo"] <= t <= pl["hi"]:
-                    ticks.append(t)
-        pl["ticks"] = sorted(ticks)
-        tick_calls += [(sv, SEL_TICKLIQ + pl["p"]["id"][2:] + _i(t)) for t in pl["ticks"]]
-    tres = multicall(tick_calls)
-
-    out, k = [], 0
-    for pl in plans:
-        net = {}
-        for t in pl["ticks"]:
-            r = tres[k]; k += 1
-            if r:
-                net[t] = s(word(r, 1), 128)
-        cur = pl["tick"]
-        # walk up from the current tick: crossing t upward adds net[t]
-        up, L = [], pl["L"]
-        for t in sorted(x for x in net if x > cur):
-            L += net[t]
-            up.append([t, max(L, 0)])
-        # walk down: below an initialised tick t <= cur the liquidity is L - net[t]
-        down, L = [], pl["L"]
-        below = sorted((x for x in net if x <= cur), reverse=True)
-        for i, t in enumerate(below):
-            L -= net[t]
-            down.append([below[i + 1] if i + 1 < len(below) else pl["lo"], max(L, 0)])
-        start = below[0] if below else pl["lo"]
-        segs = list(reversed(down)) + [[start, pl["L"]]] + up
-        segs = [sg for j, sg in enumerate(segs) if j == 0 or sg[1] != segs[j - 1][1] or sg[0] != segs[j - 1][0]]
-        p = pl["p"]
+    out = []
+    for p in pools:
+        lad = lads[p["key"]]
         out.append({
             "key": p["key"], "id": p["id"], "fee": p["fee"], "tickSpacing": p["tickSpacing"],
             "hooks": p["hooks"] if p["hooks"] and p["hooks"] != NATIVE else None,
             "t0": {k2: p["t0"][k2] for k2 in ("addr", "sym", "dec", "hype")},
             "t1": {k2: p["t1"][k2] for k2 in ("addr", "sym", "dec", "hype")},
             "vol24h": p["vol24h"], "fees24h": p["fees24h"], "swaps24h": p["swaps24h"],
-            "sqrtPriceX96": str(pl["sqrtp"]), "tick": cur, "liquidity": str(pl["L"]),
-            "lo": pl["lo"], "hi": pl["hi"],
-            "segments": [[t, str(Lv)] for t, Lv in segs],
+            "sqrtPriceX96": str(lad["sqrtp"]), "tick": lad["tick"], "liquidity": str(lad["L"]),
+            "lo": lad["lo"], "hi": lad["hi"],
+            "segments": [[t, str(Lv)] for t, Lv in lad.get("segs") or segments(lad)],
             "hours": _hours(st, p, data["hypeUsd"]),
         })
     return {"updated": int(time.time()), "block": data["block"], "hypeUsd": data["hypeUsd"], "pools": out}
@@ -547,6 +1187,7 @@ def _hours(st, p, hype_usd):
 
 
 # ---------------------------------------------------------------- Pactolus TVL (vaults + tagged direct positions)
+MAX_VAULTS = 500            # per factory, oldest first
 FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pools)
              "0xd3d4ca4bc6ec2c1220b1c0d7d594f309ac7ad27b",   # V8 (reviewed hooks: Montra)
              "0x58e818697231845c458cf3fb69542d7808378aa2",   # first community factory (no vaults)
@@ -572,23 +1213,69 @@ def _amounts(L, sp, lo, hi):
     return L * (sb - sp) / (sp * sb), L * (sp - sa)
 
 
+MAX_MINTS = 600             # new position NFTs checked per run
+MAX_IDS = 5000              # positions kept
+
+
 def scan_pactolus_mints(st, tip):
     """Find position NFTs minted from the site (tagged hookData) since the last run."""
     ids = set(st.setdefault("pactolus_ids", []))
     start = st.get("mint_scan_last") or tip - 3000
     if start >= tip:
         return
-    logs = logs_range({"address": POSM, "topics": [T_TRANSFER, ZERO_TOPIC]}, start + 1, tip)
+    logs = logs_range({"address": POSM, "topics": [T_TRANSFER, ZERO_TOPIC]}, start + 1, tip, chunk=100_000)
     by_tx = {}
     for l in logs:
-        by_tx.setdefault(l["transactionHash"], []).append(int(l["topics"][3], 16))
-    hashes = list(by_tx)
-    txs = rpc_batch([("eth_getTransactionByHash", [h]) for h in hashes]) if hashes else []
-    for h, tx in zip(hashes, txs):
+        by_tx.setdefault((u(l["blockNumber"]), l["transactionHash"]), []).append(int(l["topics"][3], 16))
+    todo, done = sorted(by_tx), tip
+    if len(todo) > MAX_MINTS:              # the rest next run: stop before the first block not fully checked
+        done = todo[MAX_MINTS][0] - 1
+        fit = [k for k in todo if k[0] <= done]
+        if not fit:                        # a single crowded block: check what fits and move on
+            done, fit = todo[0][0], todo[:MAX_MINTS]
+        todo = fit
+    txs = rpc_batch([("eth_getTransactionByHash", [h]) for _, h in todo]) if todo else []
+    for k, tx in zip(todo, txs):
         if tx and PACTOLUS_TAG in (tx.get("input") or ""):
-            ids.update(by_tx[h])
-    st["pactolus_ids"] = sorted(ids)
-    st["mint_scan_last"] = tip
+            ids.update(by_tx[k])
+    ids = sorted(ids)
+    if len(ids) > MAX_IDS:
+        empty = st.get("pactolus_empty", {})
+        ids = sorted(sorted(ids, key=lambda i: str(i) in empty)[:MAX_IDS])
+        warn("too many tagged positions: list capped")
+    st["pactolus_ids"] = ids
+    st["mint_scan_last"] = done
+
+
+def together(st, keys, fn, *a):
+    """Run a scan that updates several state entries: all of its changes, or none if it fails half way."""
+    was = {k: copy.deepcopy(st[k]) for k in keys if k in st}
+    try:
+        return fn(st, *a)
+    except BaseException:
+        for k in keys:
+            st.pop(k, None)
+        st.update(was)
+        raise
+
+
+def read_vaults(st):
+    """(all vaults, True if every factory answered). A factory that does not answer keeps its known vaults."""
+    known = st.setdefault("vaults", {})
+    res, ok, out = multicall([(f, "0x063effeb") for f in FACTORIES]), True, []
+    for f, r in zip(FACTORIES, res):
+        try:
+            n = u(word(r, 1))
+            if len(r) < 2 + 64 * (2 + n):
+                raise ValueError("short answer")
+            if n > MAX_VAULTS:
+                warn(f"factory {f}: {n} vaults, the first {MAX_VAULTS} are followed")
+            known[f] = [addr(word(r, 2 + i)) for i in range(min(n, MAX_VAULTS))]
+        except (TypeError, ValueError):
+            ok = False
+            warn(f"factory {f}: no vault list this run")
+        out += known.get(f, [])
+    return out, ok
 
 
 def scan_vault_events(st, vaults, tip):
@@ -598,7 +1285,7 @@ def scan_vault_events(st, vaults, tip):
     start = st.get("vperf_last") or VAULTS_FROM_BLOCK - 1
     if not vaults or start >= tip:
         return
-    logs = logs_range({"address": vaults, "topics": [[T_V_DEPOSIT, T_V_FEES]]}, start + 1, tip)
+    logs = logs_range({"address": vaults, "topics": [[T_V_DEPOSIT, T_V_FEES]]}, start + 1, tip, chunk=CHUNK_WIDE)
     for l in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
         v = l["address"].lower()
         e = vp.setdefault(v, {"fees0": 0, "fees1": 0, "perf0": 0, "perf1": 0})
@@ -648,27 +1335,31 @@ REAL_KEEP = 61 * 86400         # keep ~2 months of samples
 REAL_MIN_TVL = 25.0            # below this average TVL an APR is noise
 
 
+_HIST = {}     # vault -> [[t, feesUsd, tvl, vsHold]], read from the history files at most once per run
+
+
 def _seed_from_history(state_dir, vault):
     """First time we track a vault: seed its samples from the hourly history files (tvl, feesUsd, vsHold)."""
-    pts = []
-    try:
-        hd = os.path.join(state_dir, "history")
-        for fn in sorted(os.listdir(hd))[-3:]:
-            if not fn.startswith("pools-") or not fn.endswith(".jsonl.gz"):
-                continue
-            with gzip.open(os.path.join(hd, fn), "rt") as f:
-                for line in f:
-                    try:
-                        snap = json.loads(line)
-                    except ValueError:
-                        continue
-                    for x in snap.get("vaults") or []:
-                        if (x.get("vault") or "").lower() == vault and x.get("feesUsd") is not None and x.get("tvl"):
-                            if not pts or snap["t"] - pts[-1][0] >= REAL_EVERY:
-                                pts.append([snap["t"], round(x["feesUsd"], 4), round(x["tvl"], 2),
-                                            x.get("vsHold")])
-    except (OSError, EOFError):
-        pass
+    if "read" not in _HIST:
+        _HIST["read"] = True
+        try:
+            hd = os.path.join(state_dir, "history")
+            for fn in sorted(f for f in os.listdir(hd) if f.startswith("pools-") and f.endswith(".jsonl.gz"))[-3:]:
+                with gzip.open(os.path.join(hd, fn), "rt") as f:
+                    for line in f:
+                        try:
+                            snap = json.loads(line)
+                        except ValueError:
+                            continue
+                        for x in snap.get("vaults") or []:
+                            if x.get("feesUsd") is not None and x.get("tvl"):
+                                pts = _HIST.setdefault((x.get("vault") or "").lower(), [])
+                                if not pts or snap["t"] - pts[-1][0] >= REAL_EVERY:
+                                    pts.append([snap["t"], round(x["feesUsd"], 4), round(x["tvl"], 2),
+                                                x.get("vsHold")])
+        except (OSError, EOFError):
+            pass
+    pts = list(_HIST.get(vault, []))
     # a fees counter that drops means the vault was emptied and restarted: keep only the run since then
     for k in range(len(pts) - 1, 0, -1):
         if pts[k][1] < pts[k - 1][1] - 0.01:
@@ -749,34 +1440,51 @@ _CTX = {}   # per vault, filled by build_stats for build_positions: tokens, tota
 def build_stats(st, data, state_dir):
     """stats.json for the site's top bar: Pactolus TVL = vault holdings + value of tagged positions."""
     hu = data["hypeUsd"] or 0
-    tok = {}
-    for p in data["pools"]:
-        for t in ("t0", "t1"):
-            tok[p[t]["addr"]] = (p[t]["dec"], p[t]["hype"] * hu)
+    tok = {a: (dec, x * hu) for a, (dec, x, _) in _PRICES.items()}     # trustworthy prices only
     tok[NATIVE] = (18, hu)
-    usd = lambda a, raw: (raw / 10 ** tok[a][0]) * tok[a][1] if a in tok else None
+    caps = {a: c for a, (_, _, c) in _PRICES.items() if c is not None}
+    share = {}
+
+    def usd(a, raw):
+        """USD value of a raw amount, None without a trustworthy price. A token that is not official counts at most
+        as much as its pools hold against it: a large supply times a thin market's price is not value."""
+        if a not in tok:
+            return None
+        x = (raw / 10 ** tok[a][0]) * tok[a][1]
+        return x if a not in caps else max(-caps[a], min(x * share.get(a, 1.0), caps[a]))
+
+    def limit(held):
+        """Same cap for all holdings of a token together."""
+        for a, raw in held.items():
+            if a in caps:
+                x = (raw / 10 ** tok[a][0]) * tok[a][1]
+                share[a] = min(1.0, caps[a] / x) if x > 0 else 1.0
+
     _CTX.clear()
 
     # vaults
-    res = multicall([(f, "0x063effeb") for f in FACTORIES])
-    vaults = []
-    for r0 in res:
-        if r0:
-            w = [r0[2 + 64 * i: 2 + 64 * (i + 1)] for i in range((len(r0) - 2) // 64)]
-            vaults += ["0x" + x[24:] for x in w[2: 2 + int(w[1], 16)]]
-    vtvl, vrows = 0.0, []
+    vaults, _ = read_vaults(st)
+    vtvl, vrows, missing, held = 0.0, [], [], {}
     if vaults:
         n = 7
-        r = multicall([(v, sel) for v in vaults for sel in ("0x79f1232b", "0x10d737b8", "0xc4a7761e", "0x95d89b41", "0x18160ddd", "0x224438d1", "0xb9d4e879")])
+        r = multicall([(v, sel) for v in vaults for sel in ("0x79f1232b", "0x10d737b8", "0xc4a7761e", "0x95d89b41", "0x18160ddd", "0x224438d1", "0xb9d4e879")], 210)
+        for i in range(len(vaults)):
+            c0, c1, tot = r[n * i: n * i + 3]
+            if c0 and c1 and tot:
+                for a, k in ((addr(word(c0, 0)), 0), (addr(word(c1, 0)), 1)):
+                    held[a] = held.get(a, 0) + u(word(tot, k))
+        limit(held)
         for i, v in enumerate(vaults):
             c0, c1, tot, sup = r[n * i], r[n * i + 1], r[n * i + 2], r[n * i + 4]
+            if not (c0 and c1 and tot and sup):
+                missing.append(v)
             if not (c0 and c1 and tot):
                 continue
             a0, a1 = addr(word(c0, 0)), addr(word(c1, 0))
             x0, x1 = usd(a0, u(word(tot, 0))), usd(a1, u(word(tot, 1)))
             val = (x0 or 0) + (x1 or 0)
             vtvl += val
-            row = {"vault": v, "symbol": decode_string(r[n * i + 3]) if r[n * i + 3] else "", "tvl": round(val, 2)}
+            row = {"vault": v, "symbol": decode_string(r[n * i + 3]) or "", "tvl": round(val, 2)}
             perf = vault_perf(st.get("vperf", {}).get(v.lower()), u(word(tot, 0)), u(word(tot, 1)),
                               u(word(sup, 0)) if sup else 0, usd, a0, a1,
                               (u(word(r[n * i + 5], 0)), u(word(r[n * i + 5], 1))) if r[n * i + 5] else (0, 0),
@@ -806,15 +1514,20 @@ def build_stats(st, data, state_dir):
             ids.update(int(x) for x in json.load(f))
     except (OSError, ValueError):
         pass
-    ids = sorted(ids)
+    # closed positions are looked at again once an hour, the others every run
+    now, empty = int(time.time()), st.setdefault("pactolus_empty", {})
+    ids = sorted(i for i in ids if now - empty.get(str(i), 0) > 3600)
     v4 = {(p["t0"]["addr"], p["t1"]["addr"], p["fee"], p["tickSpacing"], p["hooks"] or NATIVE): p for p in data["pools"] if p["venue"] == "Uniswap v4"}
-    dtvl, dcount = 0.0, 0
+    dtvl, dcount, mine = 0.0, 0, []
     if ids:
         r = multicall([(POSM, sel + format(i, "064x")) for i in ids for sel in ("0x7ba03aad", "0x1efeed33")])
         for k, i in enumerate(ids):
             info, liq = r[2 * k], r[2 * k + 1]
             if not info or not liq or u(word(liq, 0)) == 0:
+                if liq:
+                    empty[str(i)] = now - i % 600                 # spread out
                 continue
+            empty.pop(str(i), None)
             key = (addr(word(info, 0)), addr(word(info, 1)), u(word(info, 2)), s(word(info, 3)), addr(word(info, 4)))
             pool = v4.get(key)
             if not pool:
@@ -823,8 +1536,15 @@ def build_stats(st, data, state_dir):
             sx = lambda v: v - (1 << 24) if v >= 1 << 23 else v
             lo, hi = sx((packed >> 8) & 0xFFFFFF), sx((packed >> 32) & 0xFFFFFF)
             a0, a1 = _amounts(u(word(liq, 0)), int(pool["sqrtPriceX96"]) / Q96, lo, hi)
-            dtvl += (usd(key[0], a0) or 0) + (usd(key[1], a1) or 0)
+            mine.append(((key[0], a0), (key[1], a1)))
             dcount += 1
+    if mine:
+        for side in mine:
+            for a, x in side:
+                held[a] = held.get(a, 0) + x
+        limit(held)
+        dtvl = sum(usd(a, x) or 0 for side in mine for a, x in side)
+    _CTX["missing"] = missing                       # vaults that did not answer: see main()
     uni = data["venues"].get("Uniswap v4", {})
     return {"updated": int(time.time()), "hypeUsd": hu,
             "tvl": round(vtvl + dtvl, 2),
@@ -846,7 +1566,7 @@ def scan_vault_positions(st, vaults, tip):
     start = st.get("pos_last") or VAULTS_FROM_BLOCK - 1
     if not vaults or start >= tip:
         return
-    logs = logs_range({"address": vaults, "topics": [[T_TRANSFER, T_V_DEPOSIT, T_V_WITHDRAW]]}, start + 1, tip)
+    logs = logs_range({"address": vaults, "topics": [[T_TRANSFER, T_V_DEPOSIT, T_V_WITHDRAW]]}, start + 1, tip, chunk=CHUNK_WIDE)
     for l in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
         if len(l["topics"]) < 3:
             continue
@@ -899,7 +1619,14 @@ def build_positions(st):
                 "usd": round(now, 2), "holdUsd": round(hold, 2), "vsHoldUsd": round(now - hold, 2),
                 "realisedUsd": round(real, 2),
                 "dep0": e[1] / 10 ** c["dec0"], "dep1": e[2] / 10 ** c["dec1"]})
+    if len(out) > MAX_WALLETS:                  # keep the file small: the largest
+        top = sorted(out, key=lambda h: -sum(x["usd"] + abs(x["realisedUsd"]) for x in out[h]))[:MAX_WALLETS]
+        out = {h: out[h] for h in top}
     return {"updated": int(time.time()), "wallets": out}
+
+
+MAX_WALLETS = 5000          # wallets in positions.json
+MAX_BALANCES = 6000         # balances read for the leaderboard
 
 
 def scan_vault_holders(st, vaults, tip):
@@ -908,14 +1635,17 @@ def scan_vault_holders(st, vaults, tip):
     start = st.get("holders_last") or VAULTS_FROM_BLOCK - 1
     if not vaults or start >= tip:
         return
-    for l in logs_range({"address": vaults, "topics": [T_TRANSFER]}, start + 1, tip):
+    new = {}
+    for l in logs_range({"address": vaults, "topics": [T_TRANSFER]}, start + 1, tip, chunk=CHUNK_WIDE):
         if len(l["topics"]) < 3:
             continue
-        lst = hs.setdefault(l["address"].lower(), [])
+        lst = new.setdefault(l["address"].lower(), {})
         for t in l["topics"][1:3]:
             a = addr(t).lower()
-            if a not in (NATIVE, DEAD) and a not in lst:
-                lst.append(a)
+            if a not in (NATIVE, DEAD):
+                lst[a] = 1
+    for v, lst in new.items():
+        hs[v] = list(dict.fromkeys(hs.get(v, []) + list(lst)))
     st["holders_last"] = tip
 
 
@@ -942,7 +1672,7 @@ def scan_wallet_fees(st, vaults, tip):
     start = st.get("wfees_last") or VAULTS_FROM_BLOCK - 1
     if not vaults or start >= tip:
         return
-    logs = logs_range({"address": vaults, "topics": [[T_TRANSFER, T_V_FEES]]}, start + 1, tip)
+    logs = logs_range({"address": vaults, "topics": [[T_TRANSFER, T_V_FEES]]}, start + 1, tip, chunk=CHUNK_WIDE)
     for l in sorted(logs, key=lambda x: (int(x["blockNumber"], 16), int(x["logIndex"], 16))):
         v = wf.setdefault(l["address"].lower(), {"sup": 0, "acc0": 0, "acc1": 0, "h": {}, "burn": None})
         hs = v["h"]
@@ -1011,6 +1741,12 @@ def build_leaderboard(st, stats):
     pairs = [(v, h) for v, hs in st.get("holders", {}).items() if v in rows for h in hs]
     if not pairs:
         return {"updated": int(time.time()), "wallets": []}
+    if len(pairs) > MAX_BALANCES:                # the largest holders by the shares we have counted
+        wf = st.get("wfees", {})
+        def part(x):
+            v = wf.get(x[0]) or {}
+            return (v.get("h", {}).get(x[1]) or [0])[0] / max(1, v.get("sup") or 1)
+        pairs = sorted(pairs, key=part, reverse=True)[:MAX_BALANCES]
     vs = sorted({v for v, _ in pairs})
     sup = dict(zip(vs, multicall([(v, "0x18160ddd") for v in vs])))
     bal = multicall([(v, "0x70a08231" + h[2:].rjust(64, "0")) for v, h in pairs])
@@ -1058,10 +1794,37 @@ def build_leaderboard(st, stats):
 
 
 def hype_usd():
+    """HYPE in USD from Hyperliquid's own market, or None."""
     try:
-        return float(_post(HL_API, {"type": "allMids"}, timeout=20)["HYPE"])
+        x = float(_post(HL_API, {"type": "allMids"}, timeout=15)["HYPE"])
+        return x if 0.01 < x < 1e6 else None
     except Exception:
         return None
+
+
+def settle_hype(st, hl, pools, lads):
+    """HYPE in USD: Hyperliquid's price. If it is missing, or jumped since the last run, the trusted HYPE / USDC pools
+    are asked as well: they stand in for it, or confirm the jump. An unconfirmed jump is taken after HOLD_RUNS runs."""
+    now, old = time.time(), st.get("hypePx")                  # [USD, time, runs held]
+    fresh_old = bool(old) and now - old[1] < PRICE_KEEP
+    if hl and (not fresh_old or 1 / (1 + MAX_JUMP) <= hl / old[0] <= 1 + MAX_JUMP):
+        st["hypePx"] = [hl, int(now), 0]
+        return hl
+    ok = trusted_pools(pools, lads)
+    qs = [q for t in (NATIVE, WHYPE) for q in quotes(t, [p for p in pools if p["key"] in ok], lads, {USDC: 1.0}, 1.0)
+          if q[1] >= MIN_DEPTH_OFFICIAL]
+    chain = middle(qs) if qs else None
+    if hl:
+        held = old[2] + 1
+        if held < HOLD_RUNS and not (chain and abs(hl / chain - 1) < 0.10):
+            warn(f"HYPE {old[0]:.4g} -> {hl:.4g} waits for confirmation ({held})")
+            st["hypePx"] = [old[0], old[1], held]
+            return old[0]
+        chain = hl
+    if chain:
+        st["hypePx"] = [chain, int(now), 0]
+        return chain
+    return old[0] if old and now - old[1] < 6 * 3600 else None
 
 
 def save_history(state_dir, data, stats=None, min_vol=1000.0):
@@ -1102,6 +1865,49 @@ def save_history(state_dir, data, stats=None, min_vol=1000.0):
     return len(rows)
 
 
+def publish(st, out, name, obj, doubts):
+    """Write one of the site's files, unless `doubts` (reasons why it cannot be right) is not empty: then the last
+    good file stays, for at most HOLD_RUNS - 1 runs in a row. True if written."""
+    held = st.setdefault("held", {})
+    path = os.path.join(out, name)
+    if doubts and os.path.exists(path) and held.get(name, 0) + 1 < HOLD_RUNS:
+        held[name] = held.get(name, 0) + 1
+        warn(f"{name} kept as it was ({held[name]}): " + "; ".join(doubts))
+        return False
+    save_json(path, obj)
+    held.pop(name, None)
+    return True
+
+
+def pools_doubts(st, data):
+    """What a 24h window cannot do between two runs a few minutes apart. Prices are checked in settle()."""
+    was, now = st.get("good") or {}, time.time()
+    if not data["pools"]:
+        return ["no pools"]
+    if not was or now - was.get("t", 0) > PRICE_KEEP:
+        return []
+    out = []
+    if len(data["pools"]) < 0.5 * was["pools"]:
+        out.append(f"{len(data['pools'])} pools after {was['pools']}")
+    gone = [OFFICIAL[a] for a in was.get("official", []) if a not in data["tokens"] and a in OFFICIAL]
+    if len(gone) > 0.5 * len(was.get("official", [])):
+        out.append("no price for " + ", ".join(gone))
+    return out
+
+
+def stats_doubts(st, stats):
+    """A lower TVL is believed as soon as every vault answered (withdrawals are real). A vault that had a value and
+    did not answer, or a sudden multiple of the TVL, waits."""
+    was, out = st.get("goodStats") or {}, []
+    rows = set(was.get("vaults", []))
+    gone = [v for v in _CTX.get("missing", []) if v in rows]
+    if gone:
+        out.append(f"{len(gone)} vaults did not answer")
+    if was and stats["tvl"] > 5 * was["tvl"] + 25_000:
+        out.append(f"TVL {was['tvl']} -> {stats['tvl']}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="directory to write pools.json")
@@ -1109,84 +1915,127 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     os.makedirs(args.state, exist_ok=True)
-    sp = os.path.join(args.state, "state.json")
-    st = load_state(sp)
+    lock = open(os.path.join(args.state, "lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("another run is still going")
+    try:
+        run(args.out, args.state)
+    except (RpcDown, CallFailed) as e:          # nothing half-done was written; the next run tries again
+        sys.exit(f"run stopped, files kept as they were: {e}")
 
-    t = time.time()
-    tip = u(rpc("eth_blockNumber", [])) - 2
-    sync_v3_pools(st, tip)
+
+def run(out, state_dir):
+    sp = os.path.join(state_dir, "state.json")
+    st = load_state(sp)
+    save = lambda: save_state(sp, st)
+    t = _CLOCK["start"] = time.time()
+    _CLOCK["deadline"] = t + RUN_BUDGET
+    _HIST.clear()
+
+    head = rpc("eth_getBlockByNumber", ["latest", False])
+    if time.time() - u(head["timestamp"]) > 900:
+        raise RpcDown(f"the node's latest block is {int(time.time() - u(head['timestamp']))}s old")
+    tip = u(head["number"]) - 2
+    check_reorg(st, tip)
+    tip = max(tip, st["last"] or 0)                # a node a few blocks behind must not turn time back
+    try:
+        sync_v3_pools(st, tip)
+    except RpcDown as e:
+        warn(f"v3 pools: {e}")
     start = max(st["last"] + 1 if st["last"] else 0, tip - WINDOW)
     if start <= tip:
         print(f"ingesting blocks {start}..{tip} ({tip - start + 1})", file=sys.stderr, flush=True)
-        ingest(st, start, tip)
-        st["last"] = tip
+        long = tip - start > 5 * CHUNK
+        if long:
+            _CLOCK["deadline"] = t + BACKFILL_BUDGET
+        try:
+            catch_up(st, start, tip, BACKFILL_BUDGET - 200 if long else RUN_BUDGET * 0.45, save)
+        except RpcDown:
+            if st["last"]:
+                save()                             # keep the blocks that were read
+            raise
+        if long:
+            _CLOCK["deadline"] = min(t + BACKFILL_BUDGET, time.time() + RUN_BUDGET)
+        behind = tip - st["last"]
+        if behind:
+            warn(f"{behind} blocks left for the next run")
+            path = os.path.join(out, "pools.json")     # better a file from a while ago than half a day's volume
+            if behind > BUCKET and os.path.exists(path) and time.time() - os.path.getmtime(path) < PRICE_KEEP:
+                save()
+                raise RpcDown("too far behind to publish")
+            tip = st["last"]
+    mark_block(st, tip)
     resolve_v4_meta(st, [k for k in st["buckets"] if k.startswith("v4:")], tip)
-    toks = []
-    for k in st["buckets"]:  # only pools that traded in the window
+    toks = []                                      # only pools that traded in the window, busiest first
+    for k in sorted(st["buckets"], key=lambda k: -sum(v[4] for v in st["buckets"][k].values())):
         m = st["v3pools"].get(k[3:]) if k.startswith("v3:") else st["v4pools"].get(k)
         if m:
             toks += [m["t0"], m["t1"]]
     ensure_tokens(st, toks)
-    usd = hype_usd() or st.get("hypeUsd") or 0
+    save()                                         # from here on nothing that goes wrong costs the blocks read
+    pools = traded_pools(st)
+    lads = read_ladders(st, pools)
+    usd = settle_hype(st, hype_usd(), pools, lads)
+    if not usd:
+        save()
+        raise RpcDown("no HYPE price")
     st["hypeUsd"] = usd
-    data = build(st, tip, usd)
-    save_json(sp, st)
-    save_json(os.path.join(args.out, "pools.json"), data)
-    try:                                   # depth is extra: a failure here never blocks pools.json
-        td = time.time()
-        depth = build_depth(data, st)
-        if depth:
-            save_json(os.path.join(args.out, "depth.json"), depth)
-            print(f"depth: {len(depth['pools'])} pools, {time.time() - td:.1f}s", file=sys.stderr)
-    except Exception as e:
-        print(f"depth failed: {e}", file=sys.stderr)
-    try:                                   # Pactolus TVL for the site's top bar
-        scan_pactolus_mints(st, tip)
-        try:
-            lists = multicall([(f, "0x063effeb") for f in FACTORIES])
-            vs = []
-            for r0 in lists:
-                if r0:
-                    w = [r0[2 + 64 * i: 2 + 64 * (i + 1)] for i in range((len(r0) - 2) // 64)]
-                    vs += ["0x" + x[24:] for x in w[2: 2 + int(w[1], 16)]]
-            scan_vault_events(st, vs, tip)
-            scan_vault_holders(st, vs, tip)
+    data = build(st, tip, usd, lads)
+    prune(st)
+    if publish(st, out, "pools.json", data, pools_doubts(st, data)):
+        st["good"] = {"t": int(time.time()), "pools": len(data["pools"]), "official": [a for a in data["tokens"] if a in OFFICIAL]}
+        try:                                       # depth is extra: a failure here never blocks pools.json
+            depth = build_depth(data, st, lads)
+            if depth:
+                save_json(os.path.join(out, "depth.json"), depth)
+                print(f"depth: {len(depth['pools'])} pools", file=sys.stderr)
         except Exception as e:
-            print(f"vault events failed: {e}", file=sys.stderr)
-        try:
-            scan_vault_positions(st, vs, tip)
+            warn(f"depth failed: {e}")
+        stats = pactolus_files(st, data, out, state_dir, tip)
+        try:                                       # hourly pool history for backtests (never blocks the rest)
+            n = save_history(state_dir, data, stats)
+            if n:
+                print(f"history: {n} pools", file=sys.stderr)
         except Exception as e:
-            print(f"vault positions failed: {e}", file=sys.stderr)
-        try:
-            scan_wallet_fees(st, vs, tip)
-        except Exception as e:
-            print(f"wallet fees failed: {e}", file=sys.stderr)
-        stats = build_stats(st, data, args.state)
-        save_json(sp, st)
-        save_json(os.path.join(args.out, "stats.json"), stats)
-        try:
-            lb = build_leaderboard(st, stats)
-            save_json(os.path.join(args.out, "leaderboard.json"), lb)
-            print(f"leaderboard: {len(lb['wallets'])} wallets", file=sys.stderr)
-        except Exception as e:
-            print(f"leaderboard failed: {e}", file=sys.stderr)
-        try:
-            pos = build_positions(st)
-            save_json(os.path.join(args.out, "positions.json"), pos)
-            print(f"positions: {len(pos['wallets'])} wallets", file=sys.stderr)
-        except Exception as e:
-            print(f"positions failed: {e}", file=sys.stderr)
-        print(f"stats: TVL ${stats['tvl']:.2f} (vaults ${stats['vaults']['tvl']:.2f}, {stats['direct']['positions']} direct positions)", file=sys.stderr)
-    except Exception as e:
-        print(f"stats failed: {e}", file=sys.stderr)
-    try:                                   # hourly pool history for backtests (never blocks the rest)
-        n = save_history(args.state, data, locals().get("stats"))
-        if n:
-            print(f"history: {n} pools", file=sys.stderr)
-    except Exception as e:
-        print(f"history failed: {e}", file=sys.stderr)
+            warn(f"history failed: {e}")
+    save()
     print(f"block {tip}: {len(data['pools'])} pools, {len(data['tokens'])} priced tokens, "
           f"HYPE ${usd:.2f}, {time.time() - t:.1f}s", file=sys.stderr)
+
+
+def pactolus_files(st, data, out, state_dir, tip):
+    """stats.json, leaderboard.json and positions.json. Each scan and each file fails on its own."""
+    def attempt(what, fn, *a):
+        try:
+            return fn(*a)
+        except Exception as e:
+            warn(f"{what} failed: {type(e).__name__} {e}")
+
+    attempt("mints", scan_pactolus_mints, st, tip)
+    lists = attempt("vault lists", read_vaults, st)
+    if lists and lists[1]:                         # with a factory missing, its events would be skipped for good
+        vs = lists[0]
+        attempt("vault events", together, st, ("vperf", "vperf_last"), scan_vault_events, vs, tip)
+        attempt("vault holders", together, st, ("holders", "holders_last"), scan_vault_holders, vs, tip)
+        attempt("vault positions", together, st, ("pos", "pos_last"), scan_vault_positions, vs, tip)
+        attempt("wallet fees", together, st, ("wfees", "wfees_last"), scan_wallet_fees, vs, tip)
+    stats = attempt("stats", together, st, ("vperf", "vreal"), build_stats, data, state_dir)
+    if not stats or not attempt("stats file", publish, st, out, "stats.json", stats, stats_doubts(st, stats)):
+        return None                                # the other two are made from these numbers
+    st["goodStats"] = {"tvl": stats["tvl"], "vaults": [v["vault"] for v in stats["vaults"]["list"]]}
+    lb = attempt("leaderboard", build_leaderboard, st, stats)
+    if lb:
+        attempt("leaderboard file", save_json, os.path.join(out, "leaderboard.json"), lb)
+        print(f"leaderboard: {len(lb['wallets'])} wallets", file=sys.stderr)
+    pos = attempt("positions", build_positions, st)
+    if pos:
+        attempt("positions file", save_json, os.path.join(out, "positions.json"), pos)
+        print(f"positions: {len(pos['wallets'])} wallets", file=sys.stderr)
+    print(f"stats: TVL ${stats['tvl']:.2f} (vaults ${stats['vaults']['tvl']:.2f}, "
+          f"{stats['direct']['positions']} direct positions)", file=sys.stderr)
+    return stats
 
 
 if __name__ == "__main__":

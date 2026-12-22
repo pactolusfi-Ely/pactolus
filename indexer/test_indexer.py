@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Regression tests for indexer.py. No network: a small stand-in for the node answers every request.
+
+    python3 indexer/test_indexer.py
+"""
+import contextlib, importlib.util, io, json, math, os, tempfile, time, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("indexer", os.path.join(HERE, "indexer.py"))
+ix = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ix)
+
+W = lambda v: format(v % (1 << 256), "064x")
+A = lambda n: "0x" + format(n, "040x")
+T1, T2, T3 = A(0x1111), A(0x2222), A(0x3333)
+OTHER_HOOK = A(0xabcdef)
+HYPE = 60.0
+VAULT = A(0x7a017)
+
+
+def string(s):
+    b = s.encode()
+    return "0x" + W(32) + W(len(b)) + b.hex().ljust(-(-len(b) // 32) * 64, "0")
+
+
+def tick_of(px, d0, d1):
+    return math.floor(math.log(px / 10 ** (d0 - d1)) / math.log(1.0001))
+
+
+class Node:
+    """The parts of the chain the indexer reads: tokens, v4 pools with one range each, one vault."""
+
+    def __init__(self):
+        self.head, self.ts, self.salt = 30_000_000, None, 0
+        self.down = False
+        self.hype = HYPE
+        self.tokens, self.pools, self.logs = {}, {}, []
+        self.vault = {"tot": (0, 0), "supply": 0, "ok": True}
+        self.calls, self.token_reads = 0, 0
+        self.token(ix.WHYPE, "WHYPE")
+        self.token(ix.USDC, "USDC", 6)
+        self.token(ix.KNTQ, "KNTQ")
+
+    def token(self, a, sym, dec=18, **kw):
+        self.tokens[a] = dict({"sym": sym, "dec": dec, "name": sym, "ok": True}, **kw)
+
+    def pool(self, t0, t1, px, usd, fee=3000, ts=60, hooks=ix.NATIVE, width=0.2, sided=0, block=None, p0=None):
+        """A pool of t0 (18 decimals) and t1 at `px` t1 per t0 holding about `usd` in all, within +-width.
+        sided: +1 only t0 (above the price), -1 only t1."""
+        d1 = 18 if t1 == ix.NATIVE else self.tokens[t1]["dec"]
+        pid = "0x" + W(len(self.pools) + 1)
+        tick = tick_of(px, 18, d1)
+        half = max(1, round(math.log(1 + width) / math.log(1.0001) / ts))
+        c = tick // ts
+        lo, hi = (c - half) * ts, (c + half) * ts
+        if sided > 0:
+            lo = (c + 1) * ts
+        if sided < 0:
+            hi = c * ts
+        sp, sb = 1.0001 ** (tick / 2), 1.0001 ** (hi / 2)
+        p0 = p0 or HYPE                                     # USD per t0
+        L = int(usd / 2 / p0 * 1e18 / (1 / sp - 1 / sb)) if sided <= 0 and sb > sp else int(usd / p0 * 1e18 * sp)
+        self.pools[pid] = {"t0": t0, "t1": t1, "fee": fee, "ts": ts, "hooks": hooks, "tick": tick, "L": L,
+                           "lo": lo, "hi": hi, "d1": d1, "block": block or self.head - 5}
+        self.swap(pid, 10 ** 17)
+        return "v4:" + ix.UNI_POOL_MANAGER + ":" + pid
+
+    def swap(self, pid, amount, n=1, block=None):
+        p = self.pools[pid]
+        for _ in range(n):
+            self.logs.append({"block": block or self.head - 5, "pid": pid, "in0": amount})
+
+    def move(self, key, factor):
+        p = self.pools[key.split(":")[2]]
+        d = round(math.log(factor) / math.log(1.0001))
+        p["tick"] += d; p["lo"] += d // p["ts"] * p["ts"]; p["hi"] += d // p["ts"] * p["ts"]
+
+    def sqrtp(self, p):
+        return int(1.0001 ** ((p["tick"] + 0.5) / 2) * 2 ** 96)
+
+    def active(self, p):
+        return p["L"] if p["lo"] <= p["tick"] < p["hi"] else 0
+
+    # -- requests
+    def post(self, url, body, timeout=0):
+        if url == ix.HL_API:
+            if self.hype is None:
+                raise OSError("no answer")
+            return {"HYPE": str(self.hype)}
+        if self.down:
+            raise OSError("no answer")
+        self.calls += 1
+        if isinstance(body, list):
+            return [dict(self.one(b), id=b["id"]) for b in body]
+        return self.one(body)
+
+    def one(self, b):
+        try:
+            return {"result": getattr(self, b["method"])(*b["params"])}
+        except ix.CallFailed as e:
+            return {"error": {"code": 3, "message": "execution reverted: " + str(e)}}
+
+    def eth_blockNumber(self):
+        return hex(self.head)
+
+    def eth_getBlockByNumber(self, n, full):
+        n = self.head if n == "latest" else int(n, 16)
+        return {"number": hex(n), "hash": f"0x{n:x}/{self.salt if n > self.head - 50_000 else 0}",
+                "timestamp": hex(int(self.ts or time.time()))}
+
+    def eth_getTransactionByHash(self, h):
+        return {"input": "0x"}
+
+    def eth_getLogs(self, f):
+        a, z, t = int(f["fromBlock"], 16), int(f["toBlock"], 16), f["topics"][0]
+        pm = ix.UNI_POOL_MANAGER
+        if t == ix.T_V4_SWAP:
+            out = []
+            for l in self.logs:
+                p = self.pools[l["pid"]]
+                if a <= l["block"] <= z:
+                    out.append({"address": pm, "topics": [t, l["pid"], W(1)], "blockNumber": hex(l["block"]),
+                                "data": "0x" + W(-l["in0"]) + W(1) + W(self.sqrtp(p)) + W(p["L"]) + W(p["tick"]) + W(p["fee"])})
+            return out
+        if t == ix.T_V4_INIT:
+            return [{"address": pm, "topics": [t, i, "0x" + W(int(p["t0"], 16)), "0x" + W(int(p["t1"], 16))], "blockNumber": "0x1",
+                     "data": "0x" + W(p["fee"]) + W(p["ts"]) + W(int(p["hooks"], 16)) + W(1) + W(1)}
+                    for i in f["topics"][1] for p in [self.pools.get(i)] if p]
+        return []
+
+    def eth_call(self, tx, block):
+        """multicall3.aggregate3 with a gas limit"""
+        raw = bytes.fromhex(tx["data"][10:])
+        w = lambda o: int.from_bytes(raw[o:o + 32], "big")
+        n, gas, res = w(32), int(tx["gas"], 16), []
+        for i in range(n):
+            o = 64 + w(64 + 32 * i)
+            to, ln = "0x" + raw[o + 12:o + 32].hex(), w(o + 96)
+            data = "0x" + raw[o + 128:o + 128 + ln].hex()
+            r, cost = self.read(to, data)
+            if cost > gas * 63 // 64 or r is None and cost > 10 ** 6:
+                r, gas = None, gas // 64
+            else:
+                gas -= cost
+            if gas < 60_000 and i < n - 1:
+                raise ix.CallFailed("out of gas")
+            res.append(r)
+        head, tail, off = "", "", 32 * n
+        for r in res:
+            b = (r or "0x")[2:]
+            b = b.ljust(-(-len(b) // 64) * 64, "0")
+            t = W(1 if r is not None else 0) + W(64) + W(len((r or "0x")[2:]) // 2) + b
+            head += W(off); tail += t; off += len(t) // 2
+        return "0x" + W(32) + W(n) + head + tail
+
+    def read(self, to, data):
+        sel, arg = data[:10], data[10:]
+        if to in self.tokens:
+            t = self.tokens[to]
+            self.token_reads += 1
+            if not t["ok"]:
+                return None, 10 ** 12
+            if sel == "0x95d89b41":
+                return (string(t["sym"]) if isinstance(t["sym"], str) else t["sym"]), 30_000
+            if sel == "0x313ce567":
+                return "0x" + W(t["dec"]), 30_000
+            return string(t["name"]), 30_000
+        if to == ix.STATE_VIEW:
+            p = self.pools.get("0x" + arg[:64])
+            v = int(arg[64:], 16) if len(arg) > 64 else 0
+            v = v - (1 << 256) if v >> 255 else v
+            if not p:
+                return "0x" + W(0) * 4, 10_000
+            if sel == ix.SEL_SLOT0:
+                return "0x" + W(self.sqrtp(p)) + W(p["tick"]) + W(0) + W(p["fee"]), 10_000
+            if sel == ix.SEL_LIQ:
+                return "0x" + W(self.active(p)), 10_000
+            ticks = {p["lo"]: p["L"], p["hi"]: -p["L"]}
+            if sel == ix.SEL_BITMAP:
+                return "0x" + W(sum(1 << (t // p["ts"] % 256) for t in ticks if t // p["ts"] >> 8 == v)), 10_000
+            return "0x" + W(abs(ticks.get(v, 0))) + W(ticks.get(v, 0)), 10_000
+        if to == ix.NEST_FACTORY and sel == ix.SEL_HOOK_USABLE:
+            return "0x" + W(0), 10_000
+        if to == ix.FACTORIES[0]:
+            return "0x" + W(32) + W(1) + W(int(VAULT, 16)), 10_000
+        if to in ix.FACTORIES:
+            return "0x" + W(32) + W(0), 10_000
+        if to == VAULT:
+            v = self.vault
+            if not v["ok"]:
+                return None, 30_000
+            return {"0x79f1232b": "0x" + W(0), "0x10d737b8": "0x" + W(int(ix.USDC, 16)),
+                    "0xc4a7761e": "0x" + W(v["tot"][0]) + W(v["tot"][1]), "0x95d89b41": string("pHYPE-USDC"),
+                    "0x18160ddd": "0x" + W(v["supply"]), "0x224438d1": "0x" + W(0) * 2,
+                    "0xb9d4e879": "0x" + W(1000)}.get(sel), 30_000
+        return None, 1000
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.node = n = Node()
+        ix._post = n.post
+        self.sleep, ix.time.sleep = ix.time.sleep, lambda s: None
+        self.dir = tempfile.TemporaryDirectory()
+        self.out, self.state = (os.path.join(self.dir.name, x) for x in ("out", "state"))
+        os.makedirs(self.out); os.makedirs(self.state)
+        self.usdc = n.pool(ix.NATIVE, ix.USDC, HYPE, 200_000, block=n.head - 80_000)
+        self.kntq = n.pool(ix.NATIVE, ix.KNTQ, 300, 60_000, block=n.head - 80_000)      # KNTQ = $0.20
+
+    def tearDown(self):
+        ix.time.sleep = self.sleep
+        self.dir.cleanup()
+
+    def run_once(self, blocks=2000):
+        self.node.head += blocks
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            try:
+                ix.run(self.out, self.state)
+                self.failed = None
+            except (ix.RpcDown, ix.CallFailed) as e:
+                self.failed = str(e)
+        self.log = log.getvalue()
+        return self.file("pools.json")
+
+    def file(self, name):
+        p = os.path.join(self.out, name)
+        if not os.path.exists(p):
+            return None
+        with open(p) as f:
+            return json.loads(f.read(), parse_constant=lambda c: self.fail(f"{name} holds {c}"))
+
+    def st(self):
+        with open(os.path.join(self.state, "state.json")) as f:
+            return json.load(f)
+
+    def usd(self, d, a):
+        return d["tokens"][a]["hype"] * d["hypeUsd"]
+
+
+class Tokens(Case):
+    def test_unusable_decimals_skip_the_token_only(self):
+        n = self.node
+        for i, dec in enumerate((37, 255, 400, 2 ** 200)):
+            n.token(A(0x100 + i), f"T{i}", dec)
+            n.pools["0x" + W(900 + i)] = dict(n.pools["0x" + W(1)], t0=A(0x100 + i))
+            n.swap("0x" + W(900 + i), 1)
+        n.token(T1, "GOOD"); key = n.pool(ix.NATIVE, T1, 1000, 5000)
+        d = self.run_once()
+        self.assertIsNone(self.failed)
+        self.assertEqual({p["key"] for p in d["pools"]}, {self.usdc, self.kntq, key})
+
+    def test_text_is_cleaned(self):
+        self.assertEqual(ix.clean_text("A\u202eB\u200b\n<b>C\"", 24), "AB bC")
+        self.assertEqual(ix.clean_text("ƸӜƷ", 24), "ƸӜƷ")
+        self.assertEqual(len(ix.clean_text("x" * 10_000, 24)), 24)
+        self.assertIsNone(ix.decode_string("0x" + W(2 ** 255) + W(5)))
+        self.assertIsNone(ix.decode_string("0x" + W(32) + W(2 ** 200)))
+        self.assertEqual(ix.decode_string("0x" + b"MKR".hex().ljust(64, "0")), "MKR")
+
+    def test_a_failing_member_does_not_affect_the_others(self):
+        n = self.node
+        good = [A(0x500 + i) for i in range(30)]
+        for i, a in enumerate(good):
+            n.token(a, f"G{i}"); n.pool(ix.NATIVE, a, 1000, 5000)
+            if i % 10 == 5:
+                n.token(A(0x900 + i), "X", ok=False); n.pool(ix.NATIVE, A(0x900 + i), 1000, 5000)
+        d = self.run_once()
+        self.assertIsNone(self.failed)
+        self.assertTrue(set(good) <= set(d["tokens"]))
+        self.assertEqual(len(self.st()["tokwait"]), 3)
+        n.token_reads = 0
+        self.run_once()                                    # not asked again right away
+        self.assertEqual(n.token_reads, 0)
+
+    def test_a_call_without_an_answer_does_not_hold_up_the_others(self):
+        n, st = self.node, {"tokens": {}}
+        for a in (T1, T2, T3):
+            n.token(a, "T", ok=a != T2)
+        real = n.eth_call
+
+        def eth_call(tx, block):
+            if T2[2:] in tx["data"]:
+                raise OSError("no answer")
+            return real(tx, block)
+        n.eth_call = eth_call
+        one = n.one
+
+        def guarded(b):
+            try:
+                return one(b)
+            except OSError:
+                return {"error": {"code": -32000, "message": "upstream trouble"}}
+        n.one = guarded
+        ix.ensure_tokens(st, [T1, T2, T3])
+        self.assertEqual((set(st["tokens"]), set(st["tokwait"])), ({T1, T3}, {T2}))
+
+    def test_an_outage_is_not_held_against_a_token(self):
+        n, st = self.node, {"tokens": {}}
+        n.token(T1, "GOOD")
+        n.down = True
+        with contextlib.redirect_stderr(io.StringIO()):
+            ix.ensure_tokens(st, [T1])
+        self.assertEqual((st["tokens"], st["tokwait"]), ({}, {}))
+        n.down = False
+        ix.ensure_tokens(st, [T1])
+        self.assertEqual(st["tokens"][T1]["sym"], "GOOD")
+
+    def test_multicall_reads_failed_members_again(self):
+        n = self.node
+        n.token(T1, "A"); n.token(T2, "B", ok=False)
+        r = ix.multicall([(T1, "0x313ce567"), (T2, "0x313ce567")] + [(T1, "0x313ce567")] * 40)
+        self.assertIsNone(r[1])
+        self.assertTrue(all(x for i, x in enumerate(r) if i != 1))
+
+
+class Prices(Case):
+    def test_reference_prices(self):
+        d = self.run_once()
+        self.assertAlmostEqual(self.usd(d, ix.USDC), 1.0)
+        self.assertAlmostEqual(self.usd(d, ix.KNTQ), 0.2, delta=0.001)
+        self.assertEqual(list(d["tokens"])[:3], [ix.NATIVE, ix.USDC, ix.KNTQ])
+
+    def test_only_trusted_pools_with_two_sided_depth_set_a_price(self):
+        n = self.node
+        n.token(T1, "T"); n.pool(ix.NATIVE, T1, 1000, 5000)                         # $0.06
+        n.pool(ix.NATIVE, T1, 10, 900_000, hooks=OTHER_HOOK)                        # unknown hook
+        n.pool(ix.NATIVE, T1, 10, 900_000, fee=200_000)                             # high fee
+        n.pool(ix.NATIVE, T1, 10, 900_000, sided=1)                                 # one side only
+        n.pool(ix.NATIVE, T1, 10, 600, ts=1, width=0.0002, fee=100)                 # narrow
+        n.pool(ix.NATIVE, ix.KNTQ, 3, 900_000, hooks=OTHER_HOOK)
+        n.pool(ix.NATIVE, ix.USDC, 0.06, 900_000)
+        d = self.run_once()
+        self.assertAlmostEqual(self.usd(d, T1), 0.06, delta=0.001)
+        self.assertAlmostEqual(self.usd(d, ix.KNTQ), 0.2, delta=0.001)
+        self.assertAlmostEqual(self.usd(d, ix.USDC), 1.0)
+
+    def test_a_token_without_a_trusted_pool_is_shown_but_not_priced(self):
+        n = self.node
+        n.token(T1, "T"); key = n.pool(ix.NATIVE, T1, 1000, 5000, hooks=OTHER_HOOK)
+        n.token(T2, "U"); n.pool(T1, T2, 1, 5000, p0=0.06)                          # priced by T1 only: not shown
+        d = self.run_once()
+        self.assertNotIn(T1, d["tokens"])
+        row = {p["key"]: p for p in d["pools"]}[key]
+        self.assertAlmostEqual(row["t1"]["hype"] * HYPE, 0.06, delta=0.001)
+        self.assertNotIn(T2, {p[t]["addr"] for p in d["pools"] for t in ("t0", "t1")})
+
+    def test_hook_reviewed_by_pactolus_prices_its_token(self):
+        self.node.token(T1, "T"); self.node.pool(ix.NATIVE, T1, 1000, 5000, hooks=ix.MONTRA_HOOK)
+        self.assertIn(T1, self.run_once()["tokens"])
+
+    def test_a_market_drop_gets_through(self):
+        n = self.node
+        n.token(T1, "ONE"); one = n.pool(ix.NATIVE, T1, 1000, 5000)
+        b = n.pool(ix.USDC, ix.KNTQ, 5e12, 60_000, p0=1e12, block=n.head - 80_000)   # USDC has 6 decimals
+        for p in (self.kntq, b):                            # both have traded for hours
+            n.swap(p.split(":")[2], 10 ** 17, block=n.head - 80_000)
+        self.run_once()
+        for p in (self.kntq, b):
+            n.move(p, 1 / 0.6)
+        n.move(one, 1 / 0.4)
+        d = self.run_once()
+        self.assertAlmostEqual(self.usd(d, ix.KNTQ), 0.12, delta=0.002)            # two pools agree: at once
+        self.assertAlmostEqual(self.usd(d, T1), 0.06, delta=0.001)                 # one pool: waits
+        self.run_once()
+        d = self.run_once()
+        self.assertAlmostEqual(self.usd(d, T1), 0.024, delta=0.001)                # third run
+        n.hype = 0.6 * HYPE; n.move(self.usdc, 0.6)
+        d = self.run_once()                                 # HYPE itself falls: at once, everywhere
+        self.assertAlmostEqual(d["hypeUsd"], 0.6 * HYPE)
+        self.assertAlmostEqual(self.usd(d, T1), 0.0144, delta=0.001)
+
+    def test_a_token_that_moves_with_its_reference_token_does_not_wait(self):
+        n = self.node
+        n.token(T1, "T"); n.pool(ix.KNTQ, T1, 10, 5000, p0=0.2)                    # $0.02
+        self.run_once()
+        n.move(self.kntq, 0.4)                                                      # KNTQ up 150%
+        for want in (0.02, 0.02, 0.05):                                             # held together, moved together
+            self.assertAlmostEqual(self.usd(self.run_once(), T1), want, delta=0.001)
+
+    def test_a_short_spike_does_not(self):
+        n = self.node
+        n.token(T1, "ONE"); one = n.pool(ix.NATIVE, T1, 1000, 5000)
+        self.run_once()
+        n.move(one, 0.01)
+        self.assertAlmostEqual(self.usd(self.run_once(), T1), 0.06, delta=0.001)
+        n.move(one, 100)
+        self.assertAlmostEqual(self.usd(self.run_once(), T1), 0.06, delta=0.001)
+
+    def test_hype_without_hyperliquid(self):
+        self.node.hype = None
+        d = self.run_once()
+        self.assertAlmostEqual(d["hypeUsd"], HYPE, delta=0.1)
+
+    def test_volume_is_bounded_by_depth(self):
+        n = self.node
+        n.token(T1, "T"); key = n.pool(ix.NATIVE, T1, 1000, 100)
+        n.swap(key.split(":")[2], 10 ** 26, 50)
+        d = self.run_once()
+        self.assertLessEqual(max(p["vol24h"] for p in d["pools"]), ix.MAX_VOL_FLOOR)
+        self.assertEqual(list(d["tokens"])[:3], [ix.NATIVE, ix.USDC, ix.KNTQ])
+
+    def test_real_pools_are_listed_before_empty_ones(self):
+        n, was = self.node, ix.MAX_POOLS_OUT
+        ix.MAX_POOLS_OUT = 3
+        try:
+            n.token(T1, "T"); real = n.pool(ix.NATIVE, T1, 1000, 5000)
+            for i in range(5):
+                k = n.pool(ix.NATIVE, T1, 1000, 1, fee=0)
+                n.swap(k.split(":")[2], 10 ** 21); n.pools[k.split(":")[2]]["L"] = 0
+            d = self.run_once()
+        finally:
+            ix.MAX_POOLS_OUT = was
+        self.assertEqual({p["key"] for p in d["pools"]}, {self.usdc, self.kntq, real})
+
+
+class Files(Case):
+    def test_an_outage_keeps_every_file(self):
+        self.run_once()
+        was = {f: self.file(f) for f in os.listdir(self.out)}
+        self.assertEqual(set(was), {"pools.json", "depth.json", "stats.json", "leaderboard.json", "positions.json"})
+        self.node.down = True
+        self.run_once()
+        self.assertTrue(self.failed)
+        self.assertEqual(was, {f: self.file(f) for f in os.listdir(self.out)})
+        self.node.down = False
+        self.run_once()
+        self.assertIsNone(self.failed)
+
+    def test_a_stopped_chain_is_not_shown_as_current(self):
+        self.run_once()
+        self.node.ts = time.time() - 3600
+        self.run_once()
+        self.assertIn("old", self.failed)
+
+    def test_tvl_falls_at_once_but_not_because_a_vault_did_not_answer(self):
+        v = self.node.vault
+        v.update(tot=(10 * 10 ** 18, 1000 * 10 ** 6), supply=10 ** 18)
+        self.run_once()
+        self.assertAlmostEqual(self.file("stats.json")["tvl"], 1600, delta=1)
+        v["ok"] = False
+        self.run_once()
+        self.assertAlmostEqual(self.file("stats.json")["tvl"], 1600, delta=1)
+        v.update(ok=True, tot=(10 ** 15, 7 * 10 ** 4), supply=1000)
+        self.run_once()
+        self.assertAlmostEqual(self.file("stats.json")["tvl"], 0.13, delta=0.01)
+        v["ok"] = False                                     # gone for good: believed in the end
+        for _ in range(3):
+            self.run_once()
+        self.assertEqual(self.file("stats.json")["vaults"]["count"], 0)
+
+    def test_numbers_a_browser_cannot_parse_are_never_written(self):
+        p = os.path.join(self.out, "x.json")
+        ix.save_json(p, {"a": 1})
+        for x in (float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                ix.save_json(p, {"a": x})
+        self.assertEqual(self.file("x.json"), {"a": 1})
+
+    def test_state_from_before_and_damaged_state(self):
+        self.run_once()
+        st = self.st()
+        old = {k: st[k] for k in ("tokens", "v3pools", "v4pools", "buckets", "last", "v3scan", "live", "hypeUsd")}
+        old["tokens"][T1] = {"sym": "X", "dec": 400, "name": ""}
+        path = os.path.join(self.state, "state.json")
+        with open(path, "w") as f:
+            json.dump(old, f)
+        self.run_once()
+        self.assertIsNone(self.failed)
+        self.assertNotIn(T1, self.st()["tokens"])
+        last = self.st()["last"]
+        with open(path, "w") as f:
+            f.write('{"tokens": {')
+        self.run_once()
+        self.assertIsNone(self.failed)
+        self.assertGreater(self.st()["last"], last)
+
+    def test_replaced_blocks_are_counted_once(self):
+        n = self.node
+        self.run_once(); self.run_once(60_000)
+        n.swap(self.usdc.split(":")[2], 5 * 10 ** 17, block=n.head + 1990)
+        d = self.run_once()
+        self.assertEqual({p["key"]: p for p in d["pools"]}[self.usdc]["swaps24h"], 2)
+        n.logs.pop(); n.salt = 1                            # that block was replaced by one without the swap
+        d = self.run_once()
+        self.assertIn("reorganised", self.log)
+        self.assertEqual({p["key"]: p for p in d["pools"]}[self.usdc]["swaps24h"], 1)
+
+    def test_a_scan_that_fails_half_way_changes_nothing(self):
+        st = {"x": {"n": 1}}
+
+        def scan(st):
+            st["x"]["n"] = 2
+            st["y"] = 3
+            raise ix.RpcDown("stop")
+        with self.assertRaises(ix.RpcDown):
+            ix.together(st, ("x", "y"), scan)
+        self.assertEqual(st, {"x": {"n": 1}})
+
+    def test_a_full_block_does_not_stop_the_scan(self):
+        def rpc(method, params, retries=0):
+            a, b = int(params[0]["fromBlock"], 16), int(params[0]["toBlock"], 16)
+            if a <= 7 <= b:
+                raise ix.LogLimit("logs count limit exceeded")
+            return [{"n": i} for i in range(a, b + 1)]
+        was, ix.rpc = ix.rpc, rpc
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual([l["n"] for l in ix.get_logs({}, 0, 15)], [i for i in range(16) if i != 7])
+        finally:
+            ix.rpc = was
+
+    def test_fields_the_site_reads(self):
+        d = self.run_once()
+        self.assertEqual(set(d), {"updated", "block", "hypeUsd", "venues", "pools", "tokens"})
+        self.assertEqual(set(d["pools"][0]), {
+            "key", "venue", "id", "pm", "t0", "t1", "fee", "lastFee", "tickSpacing", "hooks", "sqrtPriceX96", "liquidity",
+            "tick", "price", "swaps24h", "vol24h", "fees24h", "depth2", "band10", "apr10"})
+        self.assertEqual(set(d["pools"][0]["t0"]), {"addr", "sym", "dec", "name", "hype"})
+        self.assertEqual(set(self.file("depth.json")["pools"][0]), {
+            "key", "id", "fee", "tickSpacing", "hooks", "t0", "t1", "vol24h", "fees24h", "swaps24h", "sqrtPriceX96", "tick",
+            "liquidity", "lo", "hi", "segments", "hours"})
+        self.assertEqual(set(self.file("stats.json")), {"updated", "hypeUsd", "tvl", "vaults", "direct", "uniswapV4"})
+
+
+if __name__ == "__main__":
+    unittest.main()
