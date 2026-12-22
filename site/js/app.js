@@ -424,7 +424,7 @@
   }
   const realTxt = (r) => `<span title="${REAL_TIP}">${pct(r)}</span>`;
   /** the headline yield for compact rows: realised when we have a week of it, else the capped estimate */
-  const headYield = (v) => { const y = yieldOf(v); return y.real != null ? [realTxt(y.real), "earned 7d", pct(y.real), REAL_TIP] : [aprTxt(y.est), "est. APR", aprPlain(y.est), EST_TIP]; };
+  const headYield = (v) => { if (PAUSED) return ["", "", "", ""]; const y = yieldOf(v); return y.real != null ? [realTxt(y.real), "earned 7d", pct(y.real), REAL_TIP] : [aprTxt(y.est), "est. APR", aprPlain(y.est), EST_TIP]; };
   /** in the app's lists each card links to the vault's own view (#v/<address>); not on that view itself or in the embed */
   let LINK_DETAILS = false;
   const detailLink = (v) => (LINK_DETAILS ? ` · <a href="#v/${v.addr}">details</a>` : "");
@@ -462,7 +462,7 @@
         : PAUSED ? "" : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
       <div class="vstats">
         <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? (PAUSED ? "no deposits yet" : "be the first") : capUsd != null && !PAUSED ? `of ~${usd(capUsd)} cap` : ""}</small></div>
-        ${y.real != null
+        ${PAUSED ? "" : y.real != null
           ? `<div><dt>Earned 7d</dt><dd class="apr-hi">${realTxt(y.real)}</dd><small>APR, realised · est. ${aprTxt(y.est)}</small></div>`
           : `<div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(y.est)}</dd><small>${y.tracked || PERF[v.addr.toLowerCase()] ? `Earned: new · tracking${y.days ? ` (${y.days.toFixed(1)}d)` : ""}` : "24h fees, if in range"}</small></div>`}
         <div><dt>You</dt><dd>${W.address ? (v.mine > 0n ? usd(tvl != null ? tvl * share : null) : "—") : "—"}</dd><small>${W.address ? (v.mine > 0n ? `${(share * 100).toFixed(share < 0.01 ? 4 : 2)}% of vault` : "no shares yet") : "connect wallet"}</small></div>
@@ -473,7 +473,7 @@
       ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming && !PAUSED ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
       ${v.nest && v.paused && !PAUSED ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
       ${PAUSED ? "" : pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
-      ${v.retired ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
+      ${v.retired || PAUSED ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
         <p class="calc-out" id="calc${i}"></p></details>`}
       ${toolsBox(v, i)}
@@ -562,7 +562,7 @@
         ${v.retired ? `<button class="btn" data-wd="${i}">Withdraw</button>`
           : `${v.mine > 0n ? `<button class="btn" data-wd="${i}">Withdraw</button>` : ""}${depBtn(i, v.paused || pending, pending ? "Soon" : "Deposit")}`}
       </div>
-      ${v.retired || v.launch ? "" : `<details class="calc vrow-calc"><summary>Estimate earnings</summary>
+      ${v.retired || v.launch || PAUSED ? "" : `<details class="calc vrow-calc"><summary>Estimate earnings</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
         <p class="calc-out" id="calc${i}"></p></details>`}
       ${toolsBox(v, i)}
@@ -667,6 +667,7 @@
 
   /** realised vs estimated yield, for the vault's own page */
   function yieldRows(v, row) {
+    if (PAUSED) return "";   // no yield figures while nobody can deposit
     const y = yieldOf(v);
     const r7 = y.real != null ? `<b>${realTxt(y.real)}</b> APR · ${usd(y.fees7)} in fees for depositors over the last 7 days`
       : y.tracked ? `New · tracking (${y.days.toFixed(1)} days so far; shown from 2 days)` : "Not tracked yet";

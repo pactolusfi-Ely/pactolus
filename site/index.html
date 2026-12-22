@@ -61,10 +61,10 @@
     </svg>
     <div class="wrap gold-in">
       <h2 id="h-vaults"><span data-deposits="paused">The vaults</span><span data-deposits="open" hidden>Open vaults</span></h2>
-      <div class="v-head" aria-hidden="true"><span>Pair</span><span>Pool fee</span><span>Deposits</span><span>APR</span></div>
+      <div class="v-head" aria-hidden="true"><span>Pair</span><span>Pool fee</span><span>Deposits</span><span><span data-deposits="open" hidden>APR</span></span></div>
       <div id="vaultMini" class="v-list"><p class="note">Reading the vaults…</p></div>
       <div class="v-foot">
-        <p class="note">Fees only, shown as a yearly rate, after our cut. It will change, and it does not count price losses.<span id="aprAt"></span></p>
+        <p class="note" data-deposits="open" hidden>Fees only, shown as a yearly rate, after our cut. It will change, and it does not count price losses.<span id="aprAt"></span></p>
         <p class="note"><span id="tvlLine" hidden><b id="tvl"></b> is deposited in Pactolus<span id="tvlAt"></span>. </span>The contracts are new and unaudited, so each vault has a small cap.</p>
         <a class="btn line" id="allVaults" href="/app">See every vault</a>
       </div>
@@ -197,7 +197,7 @@
   <script src="js/eth.js?v=20261222v97"></script>
   <script src="js/poolmath.js?v=20261220v88"></script>
   <script src="js/wallet.js?v=20261220v88"></script>
-  <script src="js/app.js?v=20261222v97"></script>
+  <script src="js/app.js?v=20261222v98"></script>
   <script src="js/home.js?v=20261221v93"></script>
 </body>
 </html>
