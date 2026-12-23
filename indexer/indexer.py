@@ -1172,6 +1172,72 @@ def build_depth(data, st, lads):
     return {"updated": int(time.time()), "block": data["block"], "hypeUsd": data["hypeUsd"], "pools": out}
 
 
+CL_KEEP, CL_LEAST = 25 * 3600, 6 * 3600     # samples kept, and the least they must cover for an estimate
+
+
+def cl_depth(st, hype_usd, now=None):
+    """depth.json's "cl": the v3-style pools our official vaults are in, in the shape of build_depth(). Their trades are not
+    indexed, so the fees come from the pool's own counters: what one unit of liquidity earned, after the exchange's part.
+    `fees24h` and `hours` are therefore what the last 24 hours paid the liquidity that is active now."""
+    now = now or int(time.time())
+    vaults = [v for f in CL_FACTORIES for v in st.get("vaults", {}).get(f, [])]
+    pools = list(dict.fromkeys(addr(r[2:]) for r in (multicall([(v, CL_CARD["pool"]) for v in vaults]) if vaults else []) if r))
+    kept, out = st.setdefault("cl", {}), []
+    for gone in set(kept) - set(pools):
+        del kept[gone]
+    for a in pools:
+        r = multicall([(a, x) for x in (V3_SLOT0, SEL_GROWTH0, SEL_GROWTH1, SEL_FEE, "0x0dfe1681", "0xd21220a7", "0xd0c93a7c")])
+        if not all(r):
+            warn(f"pool {a}: no answer")
+            continue
+        rec = kept.setdefault(a, {"pts": [], "tried": 0})
+        rec["pts"] = [p for p in rec["pts"] if now - CL_KEEP < p[0] < now] + [[now, s(word(r[0], 1)), r[1], r[2]]]
+        if now - rec["pts"][0][0] < 23 * 3600 and now - rec["tried"] > 3600:
+            rec["tried"] = now
+            try:
+                rec["pts"] = _cl_past(a, now, rec["pts"][0][0]) + rec["pts"]
+            except (RpcDown, CallFailed, TypeError, ValueError, KeyError) as e:
+                warn(f"pool {a}: no past: {e}")
+        span = now - rec["pts"][0][0]
+        t0, t1 = addr(word(r[4], 0)), addr(word(r[5], 0))
+        px = {NATIVE: (18, 1.0), WHYPE: (18, 1.0)} | {k: (d, x) for k, (d, x, _) in _PRICES.items()}
+        if span < CL_LEAST or t0 not in px or t1 not in px:
+            continue
+        ts = s(word(r[6], 0))
+        lad = _read_group([{"key": "v3:" + a, "meta": {"ts": ts}}], [MAX_WORDS, MAX_TICKS]).get("v3:" + a)
+        if not lad or lad["L"] <= 0:
+            continue
+        side = lambda t: {"addr": t, "sym": OFFICIAL.get(t) or st["tokens"].get(t, {}).get("sym", t[:6]), "dec": px[t][0], "hype": px[t][1]}
+        usd = [lad["L"] / 2 ** 128 * px[t][1] * hype_usd / 10 ** px[t][0] * max(1, 86400 / span) for t in (t0, t1)]
+        hours = {}
+        for (_, k0, x0, y0), (t, k1, x1, y1) in zip(rec["pts"], rec["pts"][1:]):
+            h = hours.setdefault(t // 3600, [k1, k1, 0.0])
+            h[0], h[1] = min(h[0], k0, k1), max(h[1], k0, k1)
+            h[2] += (u(x1[2:]) - u(x0[2:])) % 2 ** 256 * usd[0] + (u(y1[2:]) - u(y0[2:])) % 2 ** 256 * usd[1]
+        out.append({"id": a, "fee": u(word(r[3], 0)), "tickSpacing": ts, "t0": side(t0), "t1": side(t1),
+                    "fees24h": round(sum(h[2] for h in hours.values()), 2),
+                    "sqrtPriceX96": str(lad["sqrtp"]), "tick": lad["tick"], "liquidity": str(lad["L"]), "lo": lad["lo"], "hi": lad["hi"],
+                    "segments": [[t, str(Lv)] for t, Lv in segments(lad)],
+                    "hours": [[k, lo, hi, round(f, 2)] for k, (lo, hi, f) in sorted(hours.items())]})
+    return out
+
+
+def _cl_past(a, now, before):
+    """Hourly samples of a pool from the last day's blocks, for a pool that is new to us. Needs a node that keeps old state."""
+    tip = u(rpc("eth_blockNumber", []))
+    far = max(1, tip - 200_000)
+    t1, t0 = (u(rpc("eth_getBlockByNumber", [hex(b), False])["timestamp"]) for b in (tip, far))
+    rate, at = (tip - far) / max(1, t1 - t0), [t for t in range(now - 86400, before - 1800, 3600)]
+    data = _enc_aggregate3([(a, V3_SLOT0), (a, SEL_GROWTH0), (a, SEL_GROWTH1)])
+    res = rpc_batch([("eth_call", [{"to": MULTICALL3, "data": data}, hex(max(1, int(tip - (t1 - t) * rate)))]) for t in at], size=3)
+    pts = []
+    for t, r in zip(at, res):
+        x = _dec_aggregate3(r) if r else [None]
+        if all(x) and len(x[0]) > 66:
+            pts.append([t, s(word(x[0], 1)), x[1], x[2]])
+    return pts
+
+
 def _hours(st, p, hype_usd):
     """Per ~1h bucket over the last 24h: [bucket, minTick, maxTick, feesUsd]. Lets the site count only the fees
     earned while price was inside a chosen range (min/max are None for buckets indexed before ticks were kept)."""
@@ -1196,7 +1262,9 @@ FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pool
              "0x7f055ce3c20ca04e3c1f2b6bb91b5937e888bfda"]   # Nest (V8 vaults on Nest pools)
 # V9 factories: {"0x… (lower case)": block it was deployed in}. Anyone can open a vault there, so only the ones its owner
 # made official are followed. They come from its OfficialSet events, never from the list of all vaults, which can get endless.
-V9_FACTORIES = {"0x37cc8642cd80d6a35b98a985a4d98600cb3058bc": 30013257}
+V9_FACTORIES = {"0x37cc8642cd80d6a35b98a985a4d98600cb3058bc": 30013257,
+                "0x6e77ba3468718e71609aa8385a7deeeb770a0011": 30036034}   # Ramses: vaults on v3-style pools, see CL_FACTORIES
+CL_FACTORIES = {"0x6e77ba3468718e71609aa8385a7deeeb770a0011"}             # vaults that read their pool with pool() and params()
 T_OFFICIAL = "0x602f2bd3d4accc0599d0fac860f8ebbd5f3e244cb5f93ead955b22dec0ce8b3e"      # OfficialSet(vault indexed, on)
 SEL_OFFICIAL = "0x0b676d88"                 # official(address)
 # What the site needs to draw a V9 vault before it has asked the chain itself: name in the site's code -> function.
@@ -1210,6 +1278,9 @@ V9_CARD = {
     "oracle": "0x7dc0d1d0", "ref": "0x29bbfb30", "anchor": "0xf13a5921", "recentLow": "0x57773324", "recentHigh": "0x04d5d0a2",
     "used": "0x98f3da8c", "usedAt": "0x7640fa32", "maxDev": "0x3ee7a701", "feeTo": "0x46904840",
 }
+# The same for a vault on a v3-style pool: it has no fee(), hooks(), maxRefAge() and maxDevBps() of its own.
+CL_CARD = {k: x for k, x in V9_CARD.items() if k not in ("fee", "hooks", "creator", "pricer", "maxRefAge", "maxDev")} | {"pool": "0x16f0115b", "params": "0xcff0ab96"}
+SEL_FEE, SEL_GROWTH0, SEL_GROWTH1 = "0xddca3f43", "0xf3058399", "0x46141319"      # v3-style pool: fee(), feeGrowthGlobal0X128/1X128()
 SEL_PASSES, SEL_MARKS, SEL_NOW = "0x4bd65495", "0x1b1a1e24", "0x0f28c97d"     # price check: passes(vault, price), marks(vault); Multicall3: block time
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
@@ -1320,13 +1391,20 @@ def official_vaults(st, f, born):
 
 def v9_cards(st):
     """{vault: raw answers} for the official V9 vaults. Only complete ones: a vault without a card is drawn once the site has read it."""
-    ours = list(dict.fromkeys(v for f in V9_FACTORIES for v in st.get("vaults", {}).get(f, [])))[:MAX_CARDS]
+    kinds = {v: CL_CARD if f in CL_FACTORIES else V9_CARD for f in V9_FACTORIES for v in st.get("vaults", {}).get(f, [])}
+    ours = [(v, k, kinds[v][k]) for v in list(kinds)[:MAX_CARDS] for k in kinds[v]]
     if not ours:
         return {}
-    names, n = list(V9_CARD), len(V9_CARD)
-    r = multicall([(MULTICALL3, SEL_NOW)] + [(v, V9_CARD[k]) for v in ours for k in names])
-    out = {v: dict(zip(names, r[1 + n * i: 1 + n * (i + 1)])) for i, v in enumerate(ours)}
+    r, out = multicall([(MULTICALL3, SEL_NOW)] + [(v, sel) for v, _, sel in ours]), {}
+    for (v, k, _), x in zip(ours, r[1:]):
+        out.setdefault(v, {})[k] = x
     out = {v: c for v, c in out.items() if r[0] and all(x and len(x) <= 2 + 64 * 12 for x in c.values())}
+    cl = [v for v in out if "params" in out[v]]
+    for v, fee in zip(cl, multicall([(addr(out[v]["pool"][2:]), SEL_FEE) for v in cl]) if cl else []):
+        p = out[v].pop("params")
+        out[v].update({"fee": fee, "maxRefAge": "0x" + word(p, 0), "maxDev": "0x" + word(p, 1)})
+        if not fee:
+            del out[v]
     say = multicall([q for v, c in out.items() for q in ((addr(c["oracle"][2:]), SEL_PASSES + v[2:].rjust(64, "0") + c["sqrtPrice"][2:66]),
                                                          (addr(c["oracle"][2:]), SEL_MARKS + v[2:].rjust(64, "0")))])
     for i, c in enumerate(out.values()):
@@ -1498,6 +1576,7 @@ def build_stats(st, data, state_dir):
     hu = data["hypeUsd"] or 0
     tok = {a: (dec, x * hu) for a, (dec, x, _) in _PRICES.items()}     # trustworthy prices only
     tok[NATIVE] = (18, hu)
+    tok.setdefault(WHYPE, (18, hu))
     caps = {a: c for a, (_, _, c) in _PRICES.items() if c is not None}
     share = {}
 
@@ -1520,6 +1599,7 @@ def build_stats(st, data, state_dir):
 
     # vaults
     vaults, _ = read_vaults(st)
+    factory = {v: f for f in V9_FACTORIES for v in st["vaults"].get(f, [])}
     vtvl, vrows, missing, held = 0.0, [], [], {}
     if vaults:
         n = 7
@@ -1541,6 +1621,8 @@ def build_stats(st, data, state_dir):
             val = (x0 or 0) + (x1 or 0)
             vtvl += val
             row = {"vault": v, "symbol": decode_string(r[n * i + 3]) or "", "tvl": round(val, 2)}
+            if v in factory:
+                row["factory"] = factory[v]
             perf = vault_perf(st.get("vperf", {}).get(v.lower()), u(word(tot, 0)), u(word(tot, 1)),
                               u(word(sup, 0)) if sup else 0, usd, a0, a1,
                               (u(word(r[n * i + 5], 0)), u(word(r[n * i + 5], 1))) if r[n * i + 5] else (0, 0),
@@ -2053,6 +2135,12 @@ def run(out, state_dir):
         try:                                       # depth is extra: a failure here never blocks pools.json
             depth = build_depth(data, st, lads)
             if depth:
+                try:                               # the pools of our vaults on v3-style exchanges, an extra of their own
+                    cl = cl_depth(st, usd)
+                    if cl:
+                        depth["cl"] = cl
+                except Exception as e:
+                    warn(f"cl pools failed: {type(e).__name__} {e}")
                 save_json(os.path.join(out, "depth.json"), depth)
                 print(f"depth: {len(depth['pools'])} pools", file=sys.stderr)
         except Exception as e:

@@ -555,6 +555,63 @@ class Files(Case):
             self.assertEqual(set(c[v1]), set(ix.V9_CARD) | {"now", "passes", "mark"})
             self.assertEqual((c[v1]["now"], c[v1]["passes"], c[v1]["mark"]), ("0x" + W(1234), "0x" + W(1) + W(0), None))
 
+    def test_card_of_a_vault_on_a_v3_style_pool(self):
+        f, v, oracle, pool = "0x" + "9" * 40, "0x" + "a1" * 20, "0x" + "c3" * 20, "0x" + "e5" * 20
+        fee, name = ["0x" + W(837)], {sel: k for k, sel in ix.CL_CARD.items()}
+
+        def read(calls, **kw):
+            say = {"oracle": "0x" + W(int(oracle, 16)), "pool": "0x" + W(int(pool, 16)), "params": "0x" + W(900) + W(300) + W(50) * 6}
+            return ["0x" + W(1234) if d == ix.SEL_NOW else fee[0] if (to, d) == (pool, ix.SEL_FEE) else say.get(name.get(d), "0x" + W(77)) for to, d in calls]
+        with patch.dict(ix.V9_FACTORIES, {f: 5}, clear=True), patch.object(ix, "CL_FACTORIES", {f}), patch.object(ix, "multicall", read):
+            c = ix.v9_cards({"vaults": {f: [v]}})[v]
+            self.assertEqual([int(c[k], 16) for k in ("fee", "maxRefAge", "maxDev")], [837, 900, 300])      # fee: the pool's own, now
+            self.assertNotIn("params", c)
+            self.assertNotIn("hooks", c)
+            fee[0] = None                                                         # the pool does not answer: no card
+            self.assertEqual(ix.v9_cards({"vaults": {f: [v]}}), {})
+
+    def test_fees_of_a_v3_style_pool(self):
+        f, v, pool, usdc, now = "0x" + "9" * 40, "0x" + "a1" * 20, "0x" + "e5" * 20, "0x" + "d6" * 20, 1_800_000_000
+        L, grown, down = 10 ** 15, [0], [False]
+
+        def read(calls, **kw):
+            say = {ix.CL_CARD["pool"]: W(int(pool, 16)), ix.V3_SLOT0: W(2 ** 96) + W(5), ix.SEL_GROWTH0: W(grown[0]), ix.SEL_GROWTH1: W(0),
+                   ix.SEL_FEE: W(837), "0x0dfe1681": W(int(usdc, 16)), "0xd21220a7": W(int(ix.WHYPE, 16)), "0xd0c93a7c": W(5)}
+            return [None if down[0] else "0x" + say[d] for _, d in calls]
+        lad = {"L": L, "sqrtp": 2 ** 96, "tick": 5, "lo": 0, "hi": 10, "net": {}}
+        st = {"tokens": {}, "vaults": {f: [v]}}
+        with patch.object(ix, "CL_FACTORIES", {f}), patch.object(ix, "multicall", read), patch.object(ix, "_cl_past", lambda *a: []), \
+                patch.object(ix, "_read_group", lambda g, w: {g[0]["key"]: lad}), patch.object(ix, "segments", lambda x: [[0, L]]), \
+                patch.dict(ix._PRICES, {usdc: (6, 0.02, 1.0)}, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ix.cl_depth({"vaults": {}}, 50, now), [])            # no vault: nothing
+            self.assertEqual(ix.cl_depth(st, 50, now), [])                        # one sample says nothing about a day
+            grown[0] = 6 * 10 ** 6 * 2 ** 128 // L                                # 6 USDC for the liquidity in 6 hours
+            self.assertEqual(ix.cl_depth(st, 50, now + 5 * 3600), [])
+            p = ix.cl_depth(st, 50, now + 6 * 3600)[0]
+            self.assertAlmostEqual(p["fees24h"], 24, places=1)
+            self.assertEqual((p["id"], p["fee"], p["t1"]["addr"]), (pool, 837, ix.WHYPE))
+            p = ix.cl_depth(st, 50, now + 24 * 3600)[0]                           # nothing more earned: it is 6 for the whole day
+            self.assertAlmostEqual(p["fees24h"], 6, places=1)
+            down[0] = True
+            self.assertEqual(ix.cl_depth(st, 50, now + 25 * 3600), [])
+
+    def test_several_v9_factories(self):
+        one, two = "0x" + "9" * 40, "0x" + "8" * 40                   # the main one and one for another exchange
+        a, b, stranger = "0x" + "a1" * 20, "0x" + "b2" * 20, "0x" + "c3" * 20
+        named, down, st = {one: {a: 1}, two: {b: 1, stranger: 0}}, set(), {}
+        logs, read = self.node.eth_getLogs, self.node.read
+        self.node.eth_getLogs = lambda q: [{"topics": [ix.T_OFFICIAL, "0x" + W(int(v, 16))]} for v in named[q["address"]]] if q["topics"][0] == ix.T_OFFICIAL else logs(q)
+        self.node.read = lambda to, d: read(to, d) if to not in named else (None, 10_000) if to in down else ("0x" + W(named[to]["0x" + d[-40:]]), 10_000)
+        with patch.dict(ix.V9_FACTORIES, {one: 5, two: 7}, clear=True):
+            vaults, ok = ix.read_vaults(st)
+            self.assertTrue(ok)
+            self.assertEqual([v for v in vaults if v in (a, b, stranger)], [a, b])
+            down.add(two)                                             # one factory does not answer: the other is read, its vaults stay
+            named[one][a] = 0
+            vaults, ok = ix.read_vaults(st)
+            self.assertFalse(ok)
+            self.assertEqual([v for v in vaults if v in (a, b, stranger)], [b])
+
     def test_fields_the_site_reads(self):
         d = self.run_once()
         self.assertEqual(set(d), {"updated", "block", "hypeUsd", "venues", "pools", "tokens"})
