@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {PactolusVaultV9, PactolusVaultV9Base, PactolusVaultV9Module, IPactolusMath} from "./PactolusVaultV9.sol";
+import {TickMath} from "./lib/TickMath.sol";
+import {FullMath} from "./lib/FullMath.sol";
+import {LiquidityAmounts} from "./lib/LiquidityAmounts.sol";
+import {PoolKey, IPoolManager, IStateView} from "./interfaces/IUniswapV4.sol";
+
+/// @dev the one StateView read this factory needs beyond IStateView
+interface IStateViewTicks {
+    function getTickLiquidity(bytes32 poolId, int24 tick) external view returns (uint128 gross, int128 net);
+}
+
+/// @notice Permissionless COMMUNITY vaults for Montra launches. Anyone opens a vault on a Uniswap v4 pool that uses
+///         the Montra hook and pairs a Montra-launched token (an EIP-1167 copy of an allowlisted Montra token
+///         template) with an allowlisted base token. No approval by Pactolus: after the checks below, `open()` (anyone)
+///         starts deposits. The vaults are PactolusVaultV9 clones and THIS FACTORY is their owner.
+///
+///         Checks before opening. `check()` (anyone) counts only when the pool trades at the keeper's fresh reference
+///         and that reference is still within START_BAND_BPS of the vault's starting price. The reference moves only
+///         in small steps after the keeper has seen a price for minutes, so a short push counts for nothing. CHECKS
+///         good ones, at least CHECK_INTERVAL and at most CHECK_GAP apart, open the vault. If the reference leaves
+///         the band, the vault can never open and anyone may open a new one in its place; the same goes for a vault
+///         not opened within STALE_AFTER.
+///
+///         Cap. All community vaults of a pool together (at most one per allowed width) share one limit: the lower of
+///         `baseCap[base]`, and POOL_SHARE_BPS of the liquidity other people have in the pool. That liquidity is the
+///         lowest active liquidity within DEPTH_TICKS of the price, less what Pactolus vaults hold. Anyone may record a
+///         drop, which counts at once; only the keeper's own calls may record a rise, at most a doubling per day, because
+///         liquidity can be added and removed within one transaction. What the keeper sees is still only what is in the
+///         pool at that moment, so `baseCap` stays the hard limit.
+///
+///         Stop. The admin or the keeper can stop deposits, per vault or everywhere, at once; only the admin resumes.
+///         A stop only sets deposit caps to 0: rebalancing goes on and withdrawals are never touched.
+///         The factory has no other power over a vault than its cap and its keeper.
+///
+///         These checks cannot tell a good token from a bad one: whoever holds most of a launch token can sell it into
+///         the pool, and every liquidity provider in that pool, vault or not, then holds more of it.
+contract PactolusCommunityFactoryV9 {
+    IPoolManager public immutable poolManager;
+    IStateView public immutable stateView;
+    address public immutable implementation; // PactolusVaultV9
+    address public immutable pricer;         // PactolusMathV9
+    address public immutable montraHook;
+    bytes32 public immutable montraHookCodeHash;
+    address public immutable feeRecipient;   // fee router (PCTLS stakers)
+    uint16 public immutable performanceFeeBps;
+    uint16 public immutable creatorShareBps;
+    uint32 public immutable timelockDelay;
+    address public immutable priceCheck;     // the second key's price check, given to every vault (PactolusCheckV9)
+
+    uint32 public constant WARMUP = 2 hours;        // CHECKS * CHECK_INTERVAL
+    uint8 public constant CHECKS = 8;
+    uint32 public constant CHECK_INTERVAL = 15 minutes;
+    uint32 public constant CHECK_GAP = 1 hours;     // a longer silence starts the count again
+    uint32 public constant STALE_AFTER = 1 days;
+    uint16 public constant START_BAND_BPS = 750;    // reference vs starting price, sqrt (~15% in price)
+    uint16 public constant SETTLED_BPS = 50;        // pool vs reference, sqrt (~1% in price)
+    uint16 public constant POOL_SHARE_BPS = 2000;
+    int24 public constant DEPTH_TICKS = 1000;       // ~10% in price, each way
+    uint32 public constant DEPTH_SETTLE = 1 hours;  // liquidity seen for the first time counts only when seen again after this
+    uint256 public constant MAX_TRACKED = 8;
+    uint32 public constant GRACE = 3 days;
+    uint256 internal constant MIN_SHARES = 1000;
+
+    address public admin;
+    address public keeper;
+
+    address[] public vaults;
+    mapping(bytes32 => mapping(int24 => address)) public vaultFor; // poolId => width => vault
+    mapping(address => address) public creatorOf;
+    mapping(address => uint8) public baseSideOf;   // 0: currency0 is the base token, 1: currency1
+    mapping(address => uint64) public createdAt;
+    mapping(address => bool) public opened;
+
+    struct Warmup { uint160 startSqrtPriceX96; uint64 lastCheck; uint8 good; bool rejected; }
+    mapping(address => Warmup) public warmup;
+    struct Depth { uint128 liquidity; uint64 at; uint64 since; }  // since: when it was first seen (or seen again after 0)
+    mapping(bytes32 => Depth) public depthOf;
+    mapping(bytes32 => address[]) internal _openVaults;  // community vaults open on a pool
+    mapping(bytes32 => address[]) internal _tracked;     // other Pactolus vaults on the pool, counted against the share
+
+    mapping(address => bool) public stopped;
+    bool public allStopped;
+
+    mapping(address => uint256) public baseCap;    // base token => cap per vault in its raw units; 0 = not a base
+    mapping(address => bool) public montraTemplate;
+
+    struct Pending { address what; uint256 value; uint64 readyAt; }
+    Pending public pendingBase;
+    Pending public pendingTemplate;
+    Pending public pendingAdmin;
+    Pending public pendingKeeper;
+
+    event VaultCreated(address indexed vault, bytes32 indexed poolId, address indexed creator, address base, int24 lower, int24 upper);
+    event VaultOpened(address indexed vault);
+    event Checked(address indexed vault, uint8 good);
+    event Rejected(address indexed vault);
+    event Stopped(address indexed vault, bool stopped); // address(0): all vaults
+    event Tracked(bytes32 indexed poolId, address indexed vault);
+    event CapSynced(address indexed vault, uint256 cap);
+    event BaseSet(address indexed token, uint256 cap);
+    event TemplateAdded(address indexed template);
+    event ChangeQueued(bytes32 indexed what, address target, uint256 value, uint64 readyAt);
+
+    error NotAdmin();
+    error NotReady();
+    error BadConfig();
+    error BadPool();
+    error NotMontraToken();
+    error HookChanged();
+    error PoolNotInitialized();
+    error Exists();
+    error TooEarly();
+    error PriceOffAnchor();
+    error StaleReference();
+    error NotOpen();
+    error NotSettled();
+    error IsStopped();
+
+    constructor(
+        IPoolManager _pm, IStateView _sv, address _impl, address _pricer, address _montraHook, address _admin,
+        address _keeper, address _feeRecipient, uint16 _perfFeeBps, uint16 _creatorShareBps, uint32 _timelockDelay,
+        address[] memory _bases, uint256[] memory _caps, address[] memory _templates, address _priceCheck
+    ) {
+        if (_impl.code.length == 0 || _pricer.code.length == 0 || _montraHook.code.length == 0 || _admin == address(0)
+            || _feeRecipient == address(0) || _perfFeeBps > 2000 || _creatorShareBps > 10_000
+            || _timelockDelay < 1 hours || _timelockDelay > 30 days || _bases.length != _caps.length || _priceCheck.code.length == 0) revert BadConfig();
+        (poolManager, stateView, implementation, pricer) = (_pm, _sv, _impl, _pricer);
+        (montraHook, montraHookCodeHash) = (_montraHook, _montraHook.codehash);
+        (feeRecipient, performanceFeeBps, creatorShareBps, timelockDelay) = (_feeRecipient, _perfFeeBps, _creatorShareBps, _timelockDelay);
+        (admin, keeper, priceCheck) = (_admin, _keeper, _priceCheck);
+        for (uint256 i; i < _bases.length; i++) _setBase(_bases[i], _caps[i]);
+        for (uint256 i; i < _templates.length; i++) _addTemplate(_templates[i]);
+    }
+
+    modifier onlyAdmin() {
+        if (msg.sender != admin) revert NotAdmin();
+        _;
+    }
+
+    // ------------------------------------------------------------------ anyone
+    /// @notice Open a community vault. `width` = range width in ticks (a multiple of 2 * tickSpacing, at least 4x).
+    function createVault(PoolKey calldata key, int24 width) external returns (address vault) {
+        if (allStopped) revert IsStopped();
+        if (key.hooks != montraHook) revert BadPool();
+        if (montraHook.codehash != montraHookCodeHash) revert HookChanged();
+        uint8 side = _baseSide(key.currency0, key.currency1);
+        bytes32 id = keccak256(abi.encode(key));
+        (uint160 sqrtP, int24 tick,,) = stateView.getSlot0(id);
+        if (sqrtP == 0) revert PoolNotInitialized();
+        address old = vaultFor[id][width];
+        if (old != address(0) && !replaceable(old)) revert Exists();
+        int24 ts = key.tickSpacing;
+        // a few fixed widths keep the number of vaults per pool small, so their shared cap can be summed on-chain
+        if (!allowedWidth(width) || ts < 50 || width < 4 * ts || (width / 2) % ts != 0) revert BadConfig();
+        int24 c = tick / ts * ts;
+        if (tick < 0 && c != tick) c -= ts;
+        int24 lower = c - width / 2;
+        if (lower < TickMath.MIN_TICK || lower + width > TickMath.MAX_TICK) revert BadConfig();
+
+        vault = _clone(implementation);
+        vaultFor[id][width] = vault;
+        creatorOf[vault] = msg.sender;
+        baseSideOf[vault] = side;
+        createdAt[vault] = uint64(block.timestamp);
+        warmup[vault] = Warmup(sqrtP, uint64(block.timestamp), 0, false);
+        vaults.push(vault);
+        string memory label = string.concat(_sym(key.currency0), "-", _sym(key.currency1));
+        PactolusVaultV9(payable(vault)).initialize(
+            PactolusVaultV9Base.Init({
+                poolManager: poolManager,
+                stateView: stateView,
+                key: key,
+                lower: lower,
+                upper: lower + width,
+                owner: address(this),
+                keeper: keeper,
+                feeRecipient: feeRecipient,
+                creator: msg.sender,
+                creatorShareBps: creatorShareBps,
+                perfFeeBps: performanceFeeBps,
+                cap: 0,
+                name: string.concat("Pactolus Community ", label),
+                symbol: string.concat("pc", label),
+                timelockDelay: timelockDelay,
+                seedSqrtPriceX96: sqrtP,
+                pricer: pricer,
+                oracle: priceCheck
+            })
+        );
+        emit VaultCreated(vault, id, msg.sender, side == 0 ? key.currency0 : key.currency1, lower, lower + width);
+    }
+
+    function allowedWidth(int24 width) public pure returns (bool) {
+        return width == 2000 || width == 4000 || width == 8000;
+    }
+
+    /// @notice An unopened vault whose price left the band, or that nobody opened in a day, gives its place away.
+    function replaceable(address vault) public view returns (bool) {
+        if (opened[vault]) return false;
+        return warmup[vault].rejected || block.timestamp > createdAt[vault] + STALE_AFTER || !_inStartBand(vault);
+    }
+
+    /// @notice Record one price check of an unopened vault. Short pushes cannot fail a vault (they revert) nor help it.
+    function check(address vault) external {
+        Warmup storage w = _unopened(vault);
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        _requireSettled(v);
+        if (!_inStartBand(vault)) {
+            w.rejected = true;
+            emit Rejected(vault);
+            return;
+        }
+        if (block.timestamp < w.lastCheck + CHECK_INTERVAL) revert TooEarly();
+        w.good = block.timestamp > w.lastCheck + CHECK_GAP ? 1 : w.good + 1;
+        w.lastCheck = uint64(block.timestamp);
+        _measureDepth(v);
+        emit Checked(vault, w.good);
+    }
+
+    /// @notice After enough good checks, while the price is still settled and in the band: deposits open (cap set).
+    function open(address vault) external {
+        Warmup storage w = _unopened(vault);
+        if (allStopped || stopped[vault]) revert IsStopped();
+        if (montraHook.codehash != montraHookCodeHash) revert HookChanged();
+        if (w.good < CHECKS || block.timestamp > w.lastCheck + CHECK_GAP) revert TooEarly();
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        _requireSettled(v);
+        if (!_inStartBand(vault)) revert PriceOffAnchor();
+        opened[vault] = true;
+        _openVaults[v.poolId()].push(vault);
+        emit VaultOpened(vault);
+        _syncCap(v);
+    }
+
+    /// @notice Re-measure the pool's liquidity and re-set an open vault's share cap from it (0 while stopped).
+    function syncCap(address vault) external {
+        if (!opened[vault]) revert NotOpen();
+        _syncCap(PactolusVaultV9(payable(vault)));
+    }
+
+    /// @notice The share cap for a vault at the last measured pool liquidity. 0: not open, stopped, or stale reference.
+    function capFor(address vault) public view returns (uint256) {
+        if (!opened[vault] || stopped[vault] || allStopped) return 0;
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        if (!_fresh(v)) return 0;
+        uint160 p = v.refSqrtPriceX96();
+        uint8 side = baseSideOf[vault];
+        uint256 limit = baseCap[side == 0 ? v.currency0() : v.currency1()];
+        uint256 room; // liquidity units left for this vault
+        {
+            bytes32 id = v.poolId();
+            Depth memory d = depthOf[id];
+            // liquidity seen for the first time must be measured again after DEPTH_SETTLE before it counts
+            room = d.at < d.since + DEPTH_SETTLE ? 0 : FullMath.mulDiv(d.liquidity, POOL_SHARE_BPS, 10_000);
+            address[] storage o = _openVaults[id];
+            for (uint256 i; i < o.length; i++) {
+                if (o[i] == vault) continue;
+                PactolusVaultV9 x = PactolusVaultV9(payable(o[i]));
+                (uint256 y0, uint256 y1) = x.getTotalAmounts();
+                limit = _sub(limit, _inBase(y0, y1, p, side));
+                room = _sub(room, _liquidityOf(x));
+            }
+            o = _tracked[id];
+            for (uint256 i; i < o.length; i++) room = _sub(room, _liquidityOf(PactolusVaultV9(payable(o[i]))));
+        }
+        // what one unit of liquidity in this vault's range is worth, in base tokens
+        (uint256 x0, uint256 x1) = LiquidityAmounts.getAmountsForLiquidity(
+            p, TickMath.getSqrtPriceAtTick(v.lower()), TickMath.getSqrtPriceAtTick(v.upper()), 1e24
+        );
+        uint256 val = _inBase(x0, x1, p, side);
+        if (val == 0) return 0;
+        uint256 byDepth = FullMath.mulDiv(room, val, 1e24);
+        if (byDepth < limit) limit = byDepth;
+
+        uint256 supply = v.totalSupply();
+        (uint256 t0, uint256 t1) = v.getTotalAmounts();
+        uint256 value = _inBase(t0, t1, p, side);
+        // empty or nearly so: a first deposit mints max(amount0, amount1) shares, size the cap for one worth `limit`
+        if (supply <= MIN_SHARES || value < limit / 1000) return FullMath.mulDiv(x0 > x1 ? x0 : x1, limit, val);
+        return FullMath.mulDiv(supply, limit, value);
+    }
+
+    /// @notice Lowest active liquidity within DEPTH_TICKS of the pool price, less what Pactolus vaults hold there.
+    function outsideLiquidity(bytes32 id, int24 ts) public view returns (uint128) {
+        (, int24 tick,,) = stateView.getSlot0(id);
+        int256 here = int256(uint256(stateView.getLiquidity(id)));
+        int256 low = here;
+        int24 c = tick / ts * ts;
+        if (tick < 0 && c != tick) c -= ts;
+        int256 l = here;
+        for (int24 t = c; t > tick - DEPTH_TICKS; t -= ts) {      // going down: leaving a tick subtracts its net
+            (, int128 net) = IStateViewTicks(address(stateView)).getTickLiquidity(id, t);
+            l -= net;
+            if (l < low) low = l;
+        }
+        l = here;
+        for (int24 t = c + ts; t <= tick + DEPTH_TICKS; t += ts) { // going up: crossing a tick adds its net
+            (, int128 net) = IStateViewTicks(address(stateView)).getTickLiquidity(id, t);
+            l += net;
+            if (l < low) low = l;
+        }
+        uint256 ours;
+        address[] storage o = _openVaults[id];
+        for (uint256 i; i < o.length; i++) ours += _liquidityOf(PactolusVaultV9(payable(o[i])));
+        o = _tracked[id];
+        for (uint256 i; i < o.length; i++) ours += _liquidityOf(PactolusVaultV9(payable(o[i])));
+        return low <= int256(ours) ? 0 : uint128(uint256(low) - ours);
+    }
+
+    function openVaults(bytes32 id) external view returns (address[] memory) { return _openVaults[id]; }
+    function trackedVaults(bytes32 id) external view returns (address[] memory) { return _tracked[id]; }
+    function allVaults() external view returns (address[] memory) { return vaults; }
+    function vaultCount() external view returns (uint256) { return vaults.length; }
+
+    /// @notice True for an EIP-1167 copy of an allowlisted Montra token template.
+    function isMontraToken(address t) public view returns (bool) {
+        if (t.code.length != 45) return false;
+        bytes memory c = t.code;
+        bytes32 head;
+        bytes32 tail;
+        address impl;
+        assembly ("memory-safe") {
+            head := mload(add(c, 0x20))            // bytes 0..31
+            tail := mload(add(c, 0x2d))            // bytes 13..44
+            impl := shr(96, mload(add(c, 0x2a)))   // bytes 10..29
+        }
+        // 363d3d373d3d3d363d73 <impl> 5af43d82803e903d91602b57fd5bf3
+        if (bytes10(head) != bytes10(0x363d3d373d3d3d363d73)) return false;
+        if (bytes15(tail << 136) != bytes15(0x5af43d82803e903d91602b57fd5bf3)) return false;
+        return montraTemplate[impl];
+    }
+
+    // ------------------------------------------------------------------ stop (deposits only)
+    /// @notice Stop (admin or keeper) or resume (admin) deposits into some vaults. After resuming, `syncCap` reopens.
+    function stop(address[] calldata list, bool on) external {
+        if (msg.sender != admin && (!on || msg.sender != keeper)) revert NotAdmin();
+        for (uint256 i; i < list.length; i++) {
+            if (creatorOf[list[i]] == address(0)) revert BadConfig();
+            stopped[list[i]] = on;
+            if (on) PactolusVaultV9Module(payable(list[i])).setCap(0);
+            emit Stopped(list[i], on);
+        }
+    }
+
+    /// @notice Stop (admin or keeper) or resume (admin) the whole factory: no new vaults, no openings, every cap is 0
+    ///         from its next `syncCap` (anyone); `open_` lists vaults to close in this same transaction.
+    function stopAll(bool on, address[] calldata open_) external {
+        if (msg.sender != admin && (!on || msg.sender != keeper)) revert NotAdmin();
+        allStopped = on;
+        emit Stopped(address(0), on);
+        if (!on) return;
+        for (uint256 i; i < open_.length; i++) {
+            if (creatorOf[open_[i]] == address(0)) revert BadConfig();
+            PactolusVaultV9Module(payable(open_[i])).setCap(0);
+        }
+    }
+
+    // ------------------------------------------------------------------ admin (adds only, timelocked)
+    /// @notice Count another Pactolus vault (official, or an older version) against its pool's share. It can only
+    ///         lower community caps, so it needs no timelock.
+    function track(address vault) external onlyAdmin {
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        bytes32 id = v.poolId();
+        _liquidityOf(v); // must answer
+        address[] storage o = _tracked[id];
+        if (creatorOf[vault] != address(0) || o.length >= MAX_TRACKED) revert BadConfig();
+        for (uint256 i; i < o.length; i++) if (o[i] == vault) revert Exists();
+        o.push(vault);
+        emit Tracked(id, vault);
+    }
+
+    function proposeBase(address token, uint256 cap) external onlyAdmin {
+        if (cap == 0 || (token != address(0) && token.code.length == 0)) revert BadConfig();
+        pendingBase = Pending(token, cap, uint64(block.timestamp + timelockDelay));
+        emit ChangeQueued("base", token, cap, pendingBase.readyAt);
+    }
+
+    function applyBase() external onlyAdmin {
+        Pending memory p = pendingBase;
+        _ready(p.readyAt);
+        delete pendingBase;
+        _setBase(p.what, p.value);
+    }
+
+    function proposeTemplate(address template) external onlyAdmin {
+        if (template.code.length == 0) revert BadConfig();
+        pendingTemplate = Pending(template, 0, uint64(block.timestamp + timelockDelay));
+        emit ChangeQueued("template", template, 0, pendingTemplate.readyAt);
+    }
+
+    function applyTemplate() external onlyAdmin {
+        Pending memory p = pendingTemplate;
+        _ready(p.readyAt);
+        delete pendingTemplate;
+        _addTemplate(p.what);
+    }
+
+    /// @notice Safety: take the keeper away from one vault at once (withdrawals keep working without a keeper).
+    function revokeKeeper(address vault) external onlyAdmin {
+        if (creatorOf[vault] == address(0)) revert BadConfig();
+        PactolusVaultV9Module(payable(vault)).revokeKeeper();
+    }
+
+    /// @notice New keeper for vaults created from now on (timelocked).
+    function proposeKeeper(address k) external onlyAdmin {
+        pendingKeeper = Pending(k, 0, uint64(block.timestamp + timelockDelay));
+        emit ChangeQueued("keeper", k, 0, pendingKeeper.readyAt);
+    }
+
+    function applyKeeper() external onlyAdmin {
+        _ready(pendingKeeper.readyAt);
+        keeper = pendingKeeper.what;
+        delete pendingKeeper;
+    }
+
+    /// @notice Hand an existing vault the factory's current keeper (the vault's own timelock applies).
+    function proposeVaultKeeper(address vault) external onlyAdmin {
+        if (creatorOf[vault] == address(0)) revert BadConfig();
+        PactolusVaultV9Module(payable(vault)).proposeKeeper(keeper);
+    }
+
+    function applyVaultKeeper(address vault) external onlyAdmin {
+        if (creatorOf[vault] == address(0)) revert BadConfig();
+        PactolusVaultV9Module(payable(vault)).applyKeeper();
+    }
+
+    function transferAdmin(address a) external onlyAdmin {
+        if (a == address(0)) revert BadConfig();
+        pendingAdmin = Pending(a, 0, uint64(block.timestamp + timelockDelay));
+        emit ChangeQueued("admin", a, 0, pendingAdmin.readyAt);
+    }
+
+    function acceptAdmin() external {
+        Pending memory p = pendingAdmin;
+        if (msg.sender != p.what) revert NotAdmin();
+        _ready(p.readyAt);
+        delete pendingAdmin;
+        admin = p.what;
+    }
+
+    // ------------------------------------------------------------------ internals
+    function _baseSide(address c0, address c1) internal view returns (uint8) {
+        // the base is the allowlisted side; the other side must be a Montra launch (or a base itself)
+        if (baseCap[c1] != 0 && (isMontraToken(c0) || baseCap[c0] != 0)) return 1;
+        if (baseCap[c0] != 0 && isMontraToken(c1)) return 0;
+        revert NotMontraToken();
+    }
+
+    function _syncCap(PactolusVaultV9 v) internal {
+        uint256 cap;
+        if (!stopped[address(v)] && !allStopped) {
+            // wherever the vault takes deposits, its cap can be brought up to date
+            if (!_fresh(v)) revert StaleReference();
+            (uint160 pool,) = v.sqrtPrice();
+            if (!IPactolusMath(pricer).within(v.refSqrtPriceX96(), pool, v.maxDeviationBps())) revert NotSettled();
+            _measureDepth(v);
+            cap = capFor(address(v));
+        }
+        PactolusVaultV9Module(payable(address(v))).setCap(cap);
+        emit CapSynced(address(v), cap);
+    }
+
+    /// @dev A drop counts at once, whoever calls. A rise counts only in the keeper's calls, at a settled price, and at
+    ///      most doubles the figure per day; other calls leave the figure and its time alone.
+    function _measureDepth(PactolusVaultV9 v) internal {
+        bytes32 id = v.poolId();
+        Depth storage d = depthOf[id];
+        uint256 seen = outsideLiquidity(id, v.tickSpacing());
+        (uint160 pool,) = v.sqrtPrice();
+        if ((msg.sender != keeper || !_near(pool, v.refSqrtPriceX96(), SETTLED_BPS)) && seen >= d.liquidity) return;
+        if (d.liquidity == 0) {
+            d.since = uint64(block.timestamp);
+        } else {
+            uint256 dt = block.timestamp - d.at;
+            uint256 most = uint256(d.liquidity) + uint256(d.liquidity) * (dt > 1 days ? 1 days : dt) / 1 days;
+            if (seen > most) seen = most;
+        }
+        (d.liquidity, d.at) = (uint128(seen), uint64(block.timestamp));
+    }
+
+    /// @dev a vault this factory made, still holding its (pool, width) place, not opened and not rejected
+    function _unopened(address vault) internal view returns (Warmup storage w) {
+        w = warmup[vault];
+        if (creatorOf[vault] == address(0) || opened[vault] || w.rejected) revert BadConfig();
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        if (vaultFor[v.poolId()][v.rangeWidth()] != vault) revert BadConfig();
+    }
+
+    function _fresh(PactolusVaultV9 v) internal view returns (bool) {
+        return block.timestamp <= v.refUpdatedAt() + v.maxRefAge();
+    }
+
+    /// @dev a keeper reference posted recently, and the pool trading at it
+    function _requireSettled(PactolusVaultV9 v) internal view {
+        if (!_fresh(v)) revert StaleReference();
+        (uint160 pool,) = v.sqrtPrice();
+        if (!_near(pool, v.refSqrtPriceX96(), SETTLED_BPS)) revert NotSettled();
+    }
+
+    function _inStartBand(address vault) internal view returns (bool) {
+        return _near(PactolusVaultV9(payable(vault)).refSqrtPriceX96(), warmup[vault].startSqrtPriceX96, START_BAND_BPS);
+    }
+
+    function _liquidityOf(PactolusVaultV9 v) internal view returns (uint256) {
+        return uint256(v.positionLiquidity()) + v.limitLiquidity();
+    }
+
+    function _sub(uint256 a, uint256 b) internal pure returns (uint256) { return a > b ? a - b : 0; }
+
+    /// @dev value of (a0, a1) in base-token units at sqrt price p (token1 per token0)
+    function _inBase(uint256 a0, uint256 a1, uint160 p, uint8 side) internal pure returns (uint256) {
+        if (side == 0) return a0 + FullMath.mulDiv(FullMath.mulDiv(a1, 1 << 96, p), 1 << 96, p);
+        return a1 + FullMath.mulDiv(FullMath.mulDiv(a0, p, 1 << 96), p, 1 << 96);
+    }
+
+    function _near(uint160 a, uint160 b, uint16 bps) internal pure returns (bool) {
+        uint256 d = a > b ? a - b : b - a;
+        return d * 10_000 <= uint256(b) * bps;
+    }
+
+    function _setBase(address token, uint256 cap) internal {
+        if (cap == 0) revert BadConfig();
+        baseCap[token] = cap;
+        emit BaseSet(token, cap);
+    }
+
+    function _addTemplate(address t) internal {
+        if (t.code.length == 0) revert BadConfig();
+        montraTemplate[t] = true;
+        emit TemplateAdded(t);
+    }
+
+    function _ready(uint64 at) internal view {
+        if (at == 0 || block.timestamp < at || block.timestamp > at + GRACE) revert NotReady();
+    }
+
+    /// @dev EIP-1167 minimal proxy
+    function _clone(address impl) internal returns (address inst) {
+        assembly ("memory-safe") {
+            mstore(0x00, or(shr(0xe8, shl(0x60, impl)), 0x3d602d80600a3d3981f3363d3d373d3d3d363d73000000))
+            mstore(0x20, or(shl(0x78, impl), 0x5af43d82803e903d91602b57fd5bf3))
+            inst := create(0, 0x09, 0x37)
+        }
+        if (inst == address(0)) revert BadConfig();
+    }
+
+    /// @dev token symbol for the share name; never reverts (weird tokens get "?", native is HYPE)
+    function _sym(address t) internal view returns (string memory) {
+        if (t == address(0)) return "HYPE";
+        (bool ok, bytes memory r) = t.staticcall{gas: 50_000}(abi.encodeWithSignature("symbol()"));
+        if (!ok || r.length < 64) return "?";
+        string memory s = abi.decode(r, (string));
+        bytes memory b = bytes(s);
+        if (b.length == 0 || b.length > 12) return "?";
+        for (uint256 i; i < b.length; i++) {
+            bytes1 ch = b[i];
+            if (!((ch >= "0" && ch <= "9") || (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z"))) return "?";
+        }
+        return s;
+    }
+}
