@@ -29,6 +29,8 @@
 
   // ------------------------------------------------------------------ pools / agora
   async function loadPools() {
+    const depth = window.PM.loadDepth();
+    depth.catch(() => {});
     try {
       const r = await fetch(C.poolsUrl, { cache: "no-store" });
       POOLS = await r.json();
@@ -43,7 +45,7 @@
     set('[data-k="fees"]', usd(all.fees));
     set('[data-k="hype"]', POOLS.hypeUsd ? "$" + POOLS.hypeUsd.toFixed(2) : "—");
     set("#updated", `${POOLS.pools.length} pools · updated ${window.PM.ago(POOLS.updated)}`);
-    try { DEPTH = await window.PM.loadDepth(); } catch { DEPTH = null; }
+    try { DEPTH = await depth; } catch { DEPTH = null; }
     renderPools();
     renderTopPools();
     renderVaults();
@@ -110,14 +112,16 @@
   // ------------------------------------------------------------------ token metadata + prices
   const tokenCache = { [NATIVE]: { sym: "HYPE", dec: 18 } };
   async function tokens(addrs) {
-    const need = [...new Set(addrs)].filter((a) => !tokenCache[a]);
+    const need = [...new Set(addrs)].filter((a) => !tokenCache[a] || tokenCache[a].snap);   // snap: from a snapshot, the chain has the last word
+    if (!need.length) return;
     const res = await batchCall(need.flatMap((a) => [{ to: a, data: SEL.symbol }, { to: a, data: SEL.decimals }]));
     need.forEach((a, i) => {
       tokenCache[a] = { sym: res[2 * i] ? dec.string(res[2 * i]) : a.slice(0, 6), dec: res[2 * i + 1] ? Number(dec.uint(res[2 * i + 1])) : 18 };
     });
   }
   const priceUsd = (addr) => {
-    const t = POOLS?.tokens?.[addr.toLowerCase()];
+    if (!POOLS) return SNAP?.usd?.[addr] ?? null;
+    const t = POOLS.tokens?.[addr.toLowerCase()];
     return t && POOLS.hypeUsd ? t.hype * POOLS.hypeUsd : null;
   };
 
@@ -146,12 +150,17 @@
   let ORDERS = [];
 
   /** everything the cards need, for these vaults ([{ addr, factory, old, official }]) */
-  async function readState(list) {
-    const calls = [];
-    for (const { addr: a } of list) {
+  async function readState(list, orders = ORDERS) {
+    const calls = [], me = W.address, ours = (e) => V9ON && !e.old && e.official;
+    for (const e of list) {
+      const a = e.addr;
       for (const f of VAULT_FIELDS) calls.push({ to: a, data: SEL[f] });
-      calls.push({ to: a, data: SEL.balanceOf + enc.addr(W.address || NATIVE) });
+      calls.push({ to: a, data: SEL.balanceOf + enc.addr(me || NATIVE) });
     }
+    // our own V9 vaults: their prices, and whether the factory still calls them official
+    const nine = calls.length, S9 = Object.keys(V9.S), own = list.filter(ours);
+    if (own.length) calls.push(V9.CLOCK, ...own.flatMap((e) => [...S9.map((f) => ({ to: e.addr, data: V9.S[f] })), { to: e.factory, data: SEL.official + enc.addr(e.addr) }]));
+    const cf0 = calls.length;
     // community-factory vaults: open yet? created when? (they open by themselves after the warm-up)
     const CF = C.communityFactory?.toLowerCase(), cfVaults = CF ? list.filter((x) => x.factory.toLowerCase() === CF).map((x) => x.addr) : [];
     if (CF) {
@@ -159,53 +168,226 @@
       for (const a of cfVaults) calls.push({ to: CF, data: SEL.opened + enc.addr(a) }, { to: CF, data: SEL.createdAt + enc.addr(a) });
     }
     const r = await batchCall(calls);
+    orders = await orders;
     const n = VAULT_FIELDS.length + 1;
     const cfInfo = new Map();
     if (CF) {
-      const base = list.length * n, u = (x, d) => (x ? dec.uint(x) : d), warm = Number(u(r[base], 7200n));
+      const base = cf0, u = (x, d) => (x ? dec.uint(x) : d), warm = Number(u(r[base], 7200n));
       cfVaults.forEach((a, i) => cfInfo.set(a, { opened: !!(r[base + 1 + 2 * i] && dec.bool(r[base + 1 + 2 * i])),
         opensAt: Number(u(r[base + 2 + 2 * i], 0n)) + warm }));
     }
-    const nest = (C.nestFactory || C.retiredNest || "").toLowerCase();
     const out = list.map((entry, i) => {
-      if (VAULT_FIELDS.slice(0, 1).concat("lower", "upper", "sqrtPrice", "getTotalAmounts").some((f) => !r[i * n + VAULT_FIELDS.indexOf(f)])) return { ok: false, stranger: V9ON && !entry.old && !entry.official };
-      const a = entry.addr, x = Object.fromEntries(VAULT_FIELDS.map((f, j) => [f, r[i * n + j]]));
-      const orders = ORDERS.filter((o) => o.vault === a);
-      return {
-        entry, addr: a,
-        c0: dec.addr(x.currency0), c1: dec.addr(x.currency1),
-        fee: Number(dec.uint(x.fee)), ts: Number(dec.int(x.tickSpacing)), hooks: x.hooks ? dec.addr(x.hooks) : NATIVE,
-        lower: Number(dec.int(x.lower)), upper: Number(dec.int(x.upper)),
-        total0: dec.uint(x.getTotalAmounts, 0), total1: dec.uint(x.getTotalAmounts, 1),
-        supply: dec.uint(x.totalSupply), sqrtP: dec.uint(x.sqrtPrice, 0), tick: Number(dec.int(x.sqrtPrice, 1)),
-        cap: dec.uint(x.maxTotalSupply), paused: dec.bool(x.paused),
-        name: dec.string(x.name), symbol: dec.string(x.symbol), perf: Number(dec.uint(x.performanceFeeBps)),
-        refAt: Number(dec.uint(x.refUpdatedAt)), refAge: Number(dec.uint(x.maxRefAge)),
-        mine: dec.uint(r[i * n + n - 1]),
-        orders, parked: orders.reduce((t, o) => t + o.shares, 0n),
-        // with V9 on, a vault that is not an official V9 one is withdraw only, whoever opened it
-        retired: entry.old || (V9ON && !entry.official), stranger: V9ON && !entry.old && !entry.official, v9: V9ON && !entry.old,
-        v4: !!(x.limitLower && x.creator),
-        limitLower: x.limitLower ? Number(dec.int(x.limitLower)) : 0, limitUpper: x.limitUpper ? Number(dec.int(x.limitUpper)) : 0,
-        limitL: x.limitLiquidity ? dec.uint(x.limitLiquidity) : 0n, creator: x.creator ? dec.addr(x.creator) : null,
-        official: entry.official,
-        launch: !!(x.side && x.launcher), side: x.side ? Number(dec.uint(x.side)) : null,
-        launcher: x.launcher ? dec.addr(x.launcher) : null, trailing: !!(x.trailing && dec.bool(x.trailing)),
-        mode: x.mode ? Number(dec.uint(x.mode)) : (x.trailing && dec.bool(x.trailing) ? 2 : 0), closed: !!(x.closed && dec.bool(x.closed)),
-        buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
-        buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
-        anyRatio: !!x.pricer, v7: !!x.module,
-        nest: !!nest && entry.factory.toLowerCase() === nest,
-        cv: cfInfo.has(a), cvOpened: cfInfo.get(a)?.opened ?? false, cvOpensAt: cfInfo.get(a)?.opensAt ?? 0,
-        ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
-      };
+      const x = Object.fromEntries(VAULT_FIELDS.map((f, j) => [f, r[i * n + j]])), v = decode(entry, x, r[i * n + n - 1], me, orders, cfInfo);
+      if (!ours(entry)) return v;
+      const at = nine + 1 + own.indexOf(entry) * (S9.length + 1), said = r[at + S9.length];
+      if (said && !dec.bool(said)) return { ok: true, gone: true, addr: entry.addr };   // not ours, or not any more: whatever a snapshot said
+      if (!said || !v.ok) return { ok: false };
+      S9.forEach((f, j) => { x[f] = r[at + j]; });
+      x.now = r[nine];
+      V9.take(v, x, r[nine] ? Number(dec.uint(r[nine])) : null);
+      return v;
     });
-    if (V9ON) await V9.load(out.filter((v) => v.ok && v.v9 && v.official));
+    if (own.length) await V9.check(out.filter((v) => v.ok && v.nine));
     return out;
+  }
+
+  const NEST = (C.nestFactory || C.retiredNest || "").toLowerCase();
+  /** one vault from its raw answers (x: name -> hex): read just now, or kept in a snapshot. `me`: whose shares `mine` is */
+  function decode(entry, x, mine, me, all = [], cfInfo = new Map()) {
+    if (VAULT_FIELDS.slice(0, 1).concat("lower", "upper", "sqrtPrice", "getTotalAmounts").some((f) => !x[f])) return { ok: false, stranger: V9ON && !entry.old && !entry.official };
+    const a = entry.addr, orders = all.filter((o) => o.vault === a);
+    return {
+      raw: x, me,
+      entry, addr: a,
+      c0: dec.addr(x.currency0), c1: dec.addr(x.currency1),
+      fee: Number(dec.uint(x.fee)), ts: Number(dec.int(x.tickSpacing)), hooks: x.hooks ? dec.addr(x.hooks) : NATIVE,
+      lower: Number(dec.int(x.lower)), upper: Number(dec.int(x.upper)),
+      total0: dec.uint(x.getTotalAmounts, 0), total1: dec.uint(x.getTotalAmounts, 1),
+      supply: dec.uint(x.totalSupply), sqrtP: dec.uint(x.sqrtPrice, 0), tick: Number(dec.int(x.sqrtPrice, 1)),
+      cap: dec.uint(x.maxTotalSupply), paused: dec.bool(x.paused),
+      name: dec.string(x.name), symbol: dec.string(x.symbol), perf: Number(dec.uint(x.performanceFeeBps)),
+      refAt: Number(dec.uint(x.refUpdatedAt)), refAge: Number(dec.uint(x.maxRefAge)),
+      mine: mine ? dec.uint(mine) : 0n,
+      orders, parked: orders.reduce((t, o) => t + o.shares, 0n),
+      // with V9 on, a vault that is not an official V9 one is withdraw only, whoever opened it
+      retired: entry.old || (V9ON && !entry.official), stranger: V9ON && !entry.old && !entry.official, v9: V9ON && !entry.old,
+      v4: !!(x.limitLower && x.creator),
+      limitLower: x.limitLower ? Number(dec.int(x.limitLower)) : 0, limitUpper: x.limitUpper ? Number(dec.int(x.limitUpper)) : 0,
+      limitL: x.limitLiquidity ? dec.uint(x.limitLiquidity) : 0n, creator: x.creator ? dec.addr(x.creator) : null,
+      official: entry.official,
+      launch: !!(x.side && x.launcher), side: x.side ? Number(dec.uint(x.side)) : null,
+      launcher: x.launcher ? dec.addr(x.launcher) : null, trailing: !!(x.trailing && dec.bool(x.trailing)),
+      mode: x.mode ? Number(dec.uint(x.mode)) : (x.trailing && dec.bool(x.trailing) ? 2 : 0), closed: !!(x.closed && dec.bool(x.closed)),
+      buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
+      buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
+      anyRatio: !!x.pricer, v7: !!x.module,
+      nest: !!NEST && entry.factory.toLowerCase() === NEST,
+      cv: cfInfo.has(a), cvOpened: cfInfo.get(a)?.opened ?? false, cvOpensAt: cfInfo.get(a)?.opensAt ?? 0,
+      ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
+    };
+  }
+
+  // ------------------------------------------------------------------ V9: the list in three steps
+  // 1. a snapshot, at once: what this browser saw last, or the indexer's file. Never a wallet's amounts, and no deposit is
+  //    prepared from it (v.snap: the windows wait for the live numbers).
+  // 2. our own vaults live: two requests, whatever else is going on.
+  // 3. for a connected wallet, behind the scenes: older vaults and strangers' vaults it still has something in.
+  let SNAP = null;                                  // { usd, apr }: prices and estimates until pools.json and depth.json are there
+  let LIVE = [], REST = [];                         // our own vaults; the older ones of this wallet
+  let restFor = null, restDone = false, scanAt = 0; // whose REST is, is it complete, when the factories were last gone through
+  let FILES = false, LATE = false;                  // the data files are in; the live numbers keep us waiting
+  let run = 0, shownRun = 0, namedAt = 0;
+  const KEEP = "pactolus.vaults", ADDR = /^0x[0-9a-f]{40}$/, SCAN = 10 * 60_000;
+  const ourEntry = (addr) => ({ addr, factory: C.factory, old: false, official: true });
+  /** are this wallet's amounts in the vault known? */
+  const known = (v) => !v.snap && v.me === W.address;
+  const restOpen = () => !!W.address && !(restDone && restFor === W.address);
+  /** something of this wallet may still turn up */
+  const looking = () => V9ON && !!W.address && (restOpen() || !LIVE.length || LIVE.some((v) => !known(v)));
+
+  /** list: [{ addr, raw }], at: when it was taken (s), tok: address -> { sym, dec } */
+  function fromSnapshot(list, at, tok) {
+    const out = [];
+    for (const { addr, raw } of list || []) try {
+      if (!ADDR.test(addr) || !raw || Object.values(raw).some((x) => x != null && !/^0x([0-9a-f]{64}){1,12}$/.test(x))) continue;
+      const v = decode(ourEntry(addr), raw, null, null);
+      if (!v.ok || ![v.c0, v.c1].every((a) => tokenCache[a] || (tok[a] && Number.isInteger(tok[a].dec)))) continue;
+      for (const a of [v.c0, v.c1]) tokenCache[a] ||= { sym: String(tok[a].sym), dec: tok[a].dec, snap: true };
+      V9.take(v, raw, raw.now ? Number(dec.uint(raw.now)) : at);
+      out.push(Object.assign(v, { snap: at }));
+    } catch {}
+    return out;
+  }
+  function keep() {
+    try {
+      const usdOf = {}, tok = {}, apr = {};
+      for (const v of LIVE) { for (const a of [v.c0, v.c1]) { usdOf[a] = priceUsd(a); tok[a] = { sym: tokenCache[a].sym, dec: tokenCache[a].dec }; } apr[v.addr] = estApr(v); }
+      localStorage.setItem(KEEP, JSON.stringify({ factory: C.factory, at: Math.floor(Date.now() / 1000), list: LIVE.map((v) => ({ addr: v.addr, raw: v.raw })), usd: usdOf, tok, apr, stats: LIVE.map((v) => STATS[v.addr]).filter(Boolean) }));
+    } catch {}
+  }
+  function kept() {
+    try {
+      const k = JSON.parse(localStorage.getItem(KEEP));
+      if (k?.factory !== C.factory || !(Date.now() / 1000 - k.at < 3 * 86400)) return;
+      LIVE = fromSnapshot(k.list, k.at, k.tok);
+      if (LIVE.length) { SNAP = { usd: k.usd || {}, apr: k.apr || {} }; useStats(k.stats || []); }
+    } catch { LIVE = []; SNAP = null; }
+  }
+  function useStats(list) {
+    PERF = Object.fromEntries(list.filter((x) => x.perf).map((x) => [x.vault.toLowerCase(), x.perf]));
+    STATS = Object.fromEntries(list.map((x) => [x.vault.toLowerCase(), x]));
+  }
+  let CARDS = null, statsAsked = false;
+  /** since-launch results and snapshots from the indexer (every ~3 min) */
+  async function loadStats() {
+    try {
+      const d = await (statsAsked || !C.stats ? fetch("data/stats.json", { cache: "no-store" }).then((r) => r.json()) : C.stats), list = d.vaults?.list || [];
+      useStats(list);
+      CARDS = { at: d.updated, list: list.filter((x) => x.card).map((x) => ({ addr: x.vault.toLowerCase(), raw: x.card })) };
+    } catch {} finally { statsAsked = true; }
+  }
+  /** a first visit starts from the indexer's file, a later one takes it when it is newer than what the browser kept */
+  function useCards() {
+    if (!V9ON || !POOLS || !CARDS || !LIVE.every((v) => v.snap && v.snap < CARDS.at)) return;
+    const l = fromSnapshot(CARDS.list, CARDS.at, POOLS.tokens || {});
+    if (l.length) LIVE = l;
+  }
+
+  /** VAULTS from its two parts, in the order of the page */
+  function merge() {
+    const rank = (v) => (v.retired ? 3 : v.launch ? 2 : v.v4 && !v.official ? 1 : 0);
+    VAULTS = [...LIVE, ...(restFor === W.address ? REST.filter((v) => !LIVE.some((o) => o.addr === v.addr)) : [])]
+      .sort((a, b) => rank(a) - rank(b) || (b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));
+    C.listed = LIVE.map((v) => v.addr);
+  }
+  const draw = () => { merge(); if (FILES || SNAP || !VAULTS.length) renderVaults(); };
+
+  async function live(me, orders, mine) {
+    const names = Date.now() - namedAt > SCAN ? VLIST.named().then((x) => { namedAt = Date.now(); return x; }) : Promise.resolve([]);
+    names.catch(() => {});
+    const take = async (addrs, had) => {
+      const toks = tokens(LIVE.flatMap((v) => [v.c0, v.c1]));           // from a snapshot: confirmed along the way
+      toks.catch(() => {});
+      const next = await readState(addrs.map(ourEntry), orders);
+      if (next.some((v) => !v.ok)) throw new Error("busy");
+      const all = [...had, ...next.filter((v) => !v.gone)];
+      if (next.some((v) => v.gone)) scanAt = 0;                         // look whether this wallet holds it
+      await toks; await tokens(all.flatMap((v) => [v.c0, v.c1]));
+      if (mine < shownRun) return all;                                  // a later round was quicker
+      shownRun = mine; LIVE = all; LATE = false; vaultTries = 0;
+      C.openVaults = new Set(all.map((v) => v.addr));                   // the only ones sendTx lets a deposit through to
+      NONE = false; draw(); if (POOLS) keep();
+      return all;
+    };
+    const addrs = [...new Set([...LIVE.map((v) => v.addr), ...(shownRun ? [] : CARDS?.list || []).map((x) => x.addr).filter((a) => ADDR.test(a))])];   // where to look; the factory says whether each is ours
+    let all = addrs.length ? await take(addrs, []) : [];
+    const more = (await names).filter((a) => !addrs.includes(a));
+    if (more.length) all = await take(more, all);
+    if (!all.length && mine >= shownRun) { shownRun = mine; LIVE = []; NONE = true; LATE = false; draw(); }
+  }
+
+  /** this wallet's older vaults. The factories are gone through once per wallet (and every ten minutes), not on every refresh */
+  async function rest(me, orders) {
+    const add = async () => {
+      if (W.address !== me) return;
+      const list = VLIST.wanted((await orders).map((o) => o.vault)).filter((x) => !x.official), next = await readState(list, orders);
+      if (next.some((v) => !v.ok && !v.stranger)) throw new Error("busy");
+      const got = next.filter((v) => v.ok && v.mine + v.parked > 0n);
+      await tokens(got.flatMap((v) => [v.c0, v.c1]));
+      if (W.address !== me) return;
+      REST = got; restFor = me; restDone ||= !VLIST.scanning(); draw();
+    };
+    if (Date.now() - scanAt > SCAN) {
+      scanAt = Date.now();
+      try { if (!await VLIST.read(me, () => { add().catch(() => {}); })) return; } catch (e) { scanAt = 0; throw e; }
+      VLIST.settled().then(add).catch(() => {});
+      if (VLIST.scanning()) await add();
+      return;
+    }
+    await add();
+  }
+
+  async function loadVaultsV9() {
+    const me = W.address, mine = ++run;
+    if (restFor !== me) { REST = []; restFor = me; restDone = !me; scanAt = 0; ORDERS = []; draw(); }
+    const orders = me ? VLIST.orders(me).then((o) => (W.address === me ? (ORDERS = o) : o)).catch(() => (W.address === me ? ORDERS : [])) : Promise.resolve([]);
+    const late = setTimeout(() => { if (LIVE.some((v) => v.snap) && !LATE) { LATE = true; draw(); } }, 7000);
+    const stats = loadStats().then(() => { useCards(); draw(); });
+    if (!LIVE.length) await stats;
+    const older = () => (me && $("#vaultList") ? rest(me, orders).catch(() => {}) : null);
+    try {
+      await live(me, orders, mine);
+      older();
+    } catch {
+      older();
+      if (mine < run) return;
+      LATE = LIVE.some((v) => v.snap);
+      if (vaultTries++ < 6) setTimeout(() => { if (mine === run) loadVaults(); }, 1500 * vaultTries);
+      else if (!VAULTS.length) {
+        const msg = `<p class="muted">The Elysium network is busy, so the vaults can't be read right now. <a href="">Reload</a> in a moment.</p>`;
+        for (const el of [$("#vaultList"), $("#vaultMini")]) if (el && !($("#appSide") && viewNow() === "guide")) { el.innerHTML = msg; delete el.drawn; }
+        return;
+      }
+      draw();
+    } finally { clearTimeout(late); }
+    await stats;
+  }
+
+  /** for the windows: this vault with live numbers for the connected wallet, or null (closed meanwhile, or no answer) */
+  async function fresh(v, title) {
+    const now = () => VAULTS.find((x) => x.addr === v.addr);
+    if (!V9ON || known(v)) return v;
+    if (now() && known(now())) return now();
+    show(`<h3>${title}</h3><p class="sub" id="dlgWait">Reading the live numbers…</p>`);
+    const el = $("#dlgWait");
+    for (let i = 0; i < 200 && el.isConnected; i++) { await new Promise((ok) => setTimeout(ok, 100)); if (now() && known(now())) return el.isConnected ? now() : null; }
+    if (el.isConnected) el.textContent = "The Elysium network is slow to answer, so the live numbers are not here yet. Nothing was sent. Please try again in a moment.";
+    return null;
   }
 
   let vaultTries = 0;
   async function loadVaults() {
+    if (V9ON) return loadVaultsV9();
     if (!C.factory) { VAULTS = []; renderVaults(); return; }
     try {
       const me = W.address, list = await listed();
@@ -219,11 +401,7 @@
       const rank = (v) => (v.retired ? 3 : v.launch ? 2 : v.v4 && !v.official ? 1 : 0);
       VAULTS.sort((a, b) => rank(a) - rank(b) || (b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));
       await tokens(VAULTS.flatMap((v) => [v.c0, v.c1]));
-      try {   // since-launch result vs holding, computed by the indexer every ~3 min
-        const d = await (await fetch("data/stats.json", { cache: "no-store" })).json();
-        PERF = Object.fromEntries((d.vaults?.list || []).filter((x) => x.perf).map((x) => [x.vault.toLowerCase(), x.perf]));
-        STATS = Object.fromEntries((d.vaults?.list || []).map((x) => [x.vault.toLowerCase(), x]));
-      } catch {}
+      await loadStats();   // since-launch result vs holding, computed by the indexer every ~3 min
       NONE = !VAULTS.length;
     } catch (e) {
       // the public Elysium RPC sheds load in bursts: keep what we had and try again shortly
@@ -257,6 +435,7 @@
 
   /** est. APR for this vault: the shared in-range estimate (PM.plan) at the vault's width, after its performance fee */
   function estApr(v) {
+    if (!DEPTH && SNAP) return SNAP.apr[v.addr] ?? null;
     const q = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && (p.hooks || NATIVE) === v.hooks);
     if (!q || q.thin) return null;
     const w = Math.pow(1.0001, (v.upper - v.lower) / 2) - 1;
@@ -328,7 +507,11 @@
   }
   const pausedWord = PAUSED ? "Deposits paused" : "Paused";
   /** V9: why this vault takes no deposit right now (null = it does, or it is not a V9 vault) */
-  const waiting = (v) => (v.v9 && v.official && !PAUSED ? V9.closed(v) : null);
+  const waiting = (v) => (!v.v9 || !v.official || PAUSED ? null : v.snap && LATE ? delayed(v) : V9.closed(v));
+  const delayed = (v) => ({ key: "delayed", button: "Waiting for live numbers", badge: "Live numbers delayed",
+    text: `The Elysium network is slow to answer. These numbers are from ${new Date(v.snap * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Deposits wait until the live ones are here.` });
+  /** the wallet's part of a vault while it is still being read */
+  const youWait = (v) => V9ON && !!W.address && !known(v);
   /** the Deposit button on cards, rows and the vault page: off with the reason while the vault takes no deposits */
   const depBtn = (i, off, label = "Deposit") => {
     const w = !PAUSED && waiting(VAULTS[i]);
@@ -336,7 +519,7 @@
       : `<button class="btn gold" data-dep="${i}" ${off ? "disabled" : ""}>${label}</button>`;
   };
   /** Withdraw is on for everybody with shares, also when they are all parked in an order: the dialog then helps to get them back first */
-  const wdBtn = (v, i) => `<button class="btn${V9ON && v.retired && v.mine + v.parked > 0n ? " gold" : ""}" data-wd="${i}" ${v.mine + v.parked > 0n ? "" : "disabled"}>Withdraw</button>`;
+  const wdBtn = (v, i) => `<button class="btn${V9ON && v.retired && v.mine + v.parked > 0n ? " gold" : ""}" data-wd="${i}" ${v.mine + v.parked > 0n || youWait(v) ? "" : "disabled"}>Withdraw</button>`;
   const toolsBtn = (v, i) => (v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : "");
   const showPaused = () => show(`<h3>Deposits paused</h3><p class="sub">${V9ON ? "Vault deposits are paused at the moment." : "Vault deposits are paused while we do a full security review, followed by an external audit."} Withdrawals stay open.</p>
     <button class="btn full" type="button" data-ui="close">Close</button>`);
@@ -494,7 +677,7 @@
         ${PAUSED || (V9ON && v.retired) ? "" : y.real != null
           ? `<div><dt>Earned 7d</dt><dd class="apr-hi">${realTxt(y.real)}</dd><small>APR, realised · est. ${aprTxt(y.est)}</small></div>`
           : `<div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(y.est)}</dd><small>${y.tracked || PERF[v.addr.toLowerCase()] ? `Earned: new · tracking${y.days ? ` (${y.days.toFixed(1)}d)` : ""}` : "24h fees, if in range"}</small></div>`}
-        <div><dt>You</dt><dd>${W.address ? (share > 0 ? usd(tvl != null ? tvl * share : null) : "—") : "—"}</dd><small>${W.address ? (share > 0 ? youLine(v, share) : "no shares yet") : "connect wallet"}</small></div>
+        <div><dt>You</dt><dd>${youWait(v) ? "…" : W.address ? (share > 0 ? usd(tvl != null ? tvl * share : null) : "—") : "—"}</dd><small>${youWait(v) ? "reading your shares" : W.address ? (share > 0 ? youLine(v, share) : "no shares yet") : "connect wallet"}</small></div>
       </div>
       ${rangeBar(v)}
       <p class="range-cap">Range ${px(v.lower)} – ${px(v.upper)} ${esc(t1.sym)} per ${esc(t0.sym)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
@@ -514,19 +697,26 @@
     </article>`;
   }
 
+  /** writes the page's HTML only when it changed, so a refresh does not flicker or close what is open. True if written */
+  function put(el, html) {
+    if (el.drawn === html) return false;
+    el.innerHTML = html; el.drawn = html;
+    return true;
+  }
+
   /** home page: one line per live vault, linking to the Vaults page */
   function renderVaultMini() {
     const el = $("#vaultMini");
     if (!el) return;
     if (!C.factory) { el.innerHTML = `<p class="muted">Vaults are opening soon.</p>`; return; }
-    if (!VAULTS.length) { el.innerHTML = `<p class="muted">${NONE ? "The first vaults open soon." : "Loading vaults…"}</p>`; return; }
-    el.innerHTML = VAULTS.filter((v) => !v.retired && !hiddenCommunity(v)).map((v) => {
+    if (!VAULTS.length) { put(el, `<p class="muted">${NONE ? "The first vaults open soon." : "Loading vaults…"}</p>`); return; }
+    put(el, VAULTS.filter((v) => !v.retired && !hiddenCommunity(v)).map((v) => {
       const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
       const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
       // same words as the cards in the app; the type tells two vaults on one pair apart
       return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}</span>
         <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span>${v.launch ? `<span class="apr-hi"></span>` : ((h) => `<span class="apr-hi" title="${h[3]}">${h[2]}${h[1] === "earned 7d" ? " 7d" : ""}</span>`)(headYield(v))}<span class="go-arrow">${PAUSED ? "deposits paused" : waiting(v) ? waiting(v).badge.toLowerCase() : v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
-    }).join("") || (V9ON ? `<p class="muted">The first vaults open soon.</p>` : "");
+    }).join("") || (V9ON ? `<p class="muted">The first vaults open soon.</p>` : ""));
   }
 
   // what kind of vault it is decides where it sits, so similar vaults are never confused
@@ -602,6 +792,7 @@
     </article>`;
   }
 
+  let stakeAt = 0;
   function renderApp(shown, loading) {
     const view = viewNow(), app = $(".app"), el = $("#vaultList");
     app.dataset.view = view.startsWith("v/") ? "vault" : view;
@@ -613,7 +804,7 @@
       const k = a.dataset.cat, n = lists[k];
       a.classList.toggle("on", k === view || k === backTo);
       const em = a.querySelector("em");
-      if (em) em.textContent = loading || (k === "mine" && !W.address) ? "" : n ? n.length : "";
+      if (em) em.textContent = loading || (k === "mine" && (!W.address || looking())) ? "" : n ? n.length : "";
       if (k === "old") a.hidden = !n.length;
       if (k === "stake") a.hidden = !C.staking;
       if (k === "single") a.hidden = !C.factoryV5;
@@ -635,35 +826,43 @@
     const oldNote = V9ON && nOld && view !== "old" && backTo !== "old" ? `<aside class="old-note"><p><b>You still have ${oldUsd >= 0.01 ? `about ${usd(oldUsd)}` : "shares"} in ${nOld === 1 ? "an older vault" : `${nOld} older vaults`}.</b> ${nOld === 1 ? "It takes" : "They take"} no new deposits. You can withdraw any time.</p><a class="btn gold" href="#old">See and withdraw</a></aside>` : "";
     let html;
     LINK_DETAILS = !view.startsWith("v/");
-    if (view.startsWith("v/")) html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
+    const wait = looking();
+    if (view.startsWith("v/")) html = !hit && wait ? `<p class="muted">Reading this vault…</p>` : !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
     else if (view === "pactolus") html = head(view) + grid(lists.pactolus, V9ON ? "The first vault opens soon." : "No Pactolus vaults yet.");
     else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet." + (PAUSED ? "" : " Open the first one with the button above."));
     else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet." + (PAUSED ? "" : " Create the first one with the button above: one token, no swap."));
     else if (view === "old") html = head(view) + (V9ON && !W.address ? `<div class="app-empty">Connect a wallet to see what you have in older vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
-      : grid(lists.old, V9ON ? "This wallet has nothing in older vaults." : "Nothing to withdraw from older versions."));
+      : (wait && lists.old.length ? `<p class="muted">Looking for more…</p>` : "") + grid(lists.old, wait ? "Looking for your older vaults…" : V9ON ? "This wallet has nothing in older vaults." : "Nothing to withdraw from older versions."));
     else if (view === "mine") {
       const myUsd = lists.mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * shareOf(v), 0);
       html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
-        : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${lists.mine.length}</dd></div></div><div id="myPnl"></div>` : "")
-          + grid(lists.mine, `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
+        : (lists.mine.length ? `<div class="app-tiles"><div><dt>Your deposits</dt><dd>${wait ? "…" : usd(myUsd)}</dd></div><div><dt>Vaults</dt><dd>${wait ? "…" : lists.mine.length}</dd></div></div><div id="myPnl"></div>` : "")
+          + grid(lists.mine, wait ? "Reading your vaults…" : `You don't hold shares in any vault yet. <a href="#pactolus">Find one</a>.`));
     } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
     else if (view === "ranking") html = head(view) + `<div id="rankBox"><p class="muted">Reading…</p></div>`;
     else if (view === "swap") html = head(view) + `<div id="swapBox"><p class="muted">Loading…</p></div>`;
     else if (view === "orders") html = "";
     else html = head(view);
-    el.innerHTML = (view === "orders" ? "" : oldNote) + html;
-    bindCards(el);
-    if (hit && view.startsWith("v/") && window.V7) window.V7.mount(hit[0], tokenCache[hit[0].c0], tokenCache[hit[0].c1], loadVaults).catch(() => {});
+    html = (view === "orders" ? "" : oldNote) + html;
+    const changed = put(el, html);
+    if (changed) {
+      bindCards(el);
+      el.querySelectorAll("[data-v7box]").forEach((box) => { box.innerHTML = window.V7?.cached(VAULTS[box.dataset.v7box]) || box.innerHTML; });
+    }
+    // the tools read the chain themselves: again only when the vault was read again, never from a snapshot
+    const stale = (box, v) => box && box.of !== v && (!W.address || !V9ON || known(v)) && (box.of = v);
+    if (hit && view.startsWith("v/") && window.V7 && stale($("#v7tools"), hit[0])) window.V7.mount(hit[0], tokenCache[hit[0].c0], tokenCache[hit[0].c1], loadVaults).catch(() => {});
     if (window.V7) el.querySelectorAll("[data-v7box]").forEach((box) => {
       const v = VAULTS[box.dataset.v7box];
+      if (!stale(box, v)) return;
       window.V7.mount(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults, box).catch(() => { box.innerHTML = `<p class="muted small">The Elysium RPC is busy; reload in a moment.</p>`; });
     });
-    if (view === "stake" && window.V7) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
+    if (view === "stake" && window.V7 && (changed || Date.now() - stakeAt > 25_000) && (stakeAt = Date.now())) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
     if (view === "ranking") renderRanking($("#rankBox"));
     if (view === "mine") renderMine($("#myPnl"));
-    if (view === "swap" && window.SWAPR) window.SWAPR.render($("#swapBox"));
-    el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
-    $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
+    if (view === "swap" && changed && window.SWAPR) window.SWAPR.render($("#swapBox"));
+    if (changed) el.querySelectorAll("[data-create]").forEach((b) => b.addEventListener("click", () => (b.dataset.create === "launch" ? openLaunchCreate() : openCreate())));
+    if (changed) $("#appConnect")?.addEventListener("click", () => window.UI.openWallets());
   }
 
   /** TVL ranking: wallets by the USD value of their vault shares (data/leaderboard.json, written by the indexer) */
@@ -701,7 +900,7 @@
   /** income mode + stop-loss, shown in the card itself for every V7 vault you hold shares in */
   // (and wherever an order of yours is open, old vaults included: cancelling must always be in reach)
   const toolsIn = (v) => !!(window.V7 && W.address && ((v.v7 && !v.retired && v.mine > 0n) || v.parked > 0n));
-  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}">${window.V7.cached(v) || `<p class="muted small">Reading your Income and stop-loss…</p>`}</div>` : "");
+  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}"><p class="muted small">Reading your Income and stop-loss…</p></div>` : "");
 
   /** realised vs estimated yield, for the vault's own page */
   function yieldRows(v, row) {
@@ -744,9 +943,11 @@
   }
 
   /** My vaults: each position's value now vs holding the tokens deposited (data/positions.json, from the indexer) */
+  let PNL = {};
   async function renderMine(box) {
     const me = (W.address || "").toLowerCase();
     if (!box || !me) return;
+    if (!box.innerHTML && PNL.me === me) box.innerHTML = PNL.html;     // the page was redrawn: no gap while the file is asked for
     let d;
     try { d = await (await fetch("data/positions.json", { cache: "no-store" })).json(); } catch { box.innerHTML = ""; return; }
     if (!box.isConnected) return;
@@ -767,6 +968,7 @@
         <thead><tr><th>Vault</th><th class="num">Now</th><th class="num">If held</th><th class="num">vs holding</th><th class="num" title="On shares you already withdrew: what you got out vs holding their deposited tokens">Withdrawn</th></tr></thead>
         <tbody>${rows}</tbody></table></div>
       <p class="muted rank-note">Overall vs just holding the tokens you put in: ${sgn(tot)}. "If held" = the exact tokens you deposited, at today's prices; includes fees earned and price moves. Shares sent to another wallet (e.g. a stop-loss order) take their share of the basis with them. Updated ${ago < 1 ? "just now" : `${ago} min ago`}.</p>`;
+    PNL = { me, html: box.innerHTML };
   }
 
   /** one vault on its own: the card plus everything worth checking before depositing */
@@ -816,18 +1018,18 @@
     if (!VAULTS.length) {
       // the guide needs no chain data: show it right away, also while the vaults load or the RPC is busy
       if ($("#appSide")) { if (viewNow() === "guide" || viewNow() === "orders") return renderApp([], true); $(".app").dataset.view = "loading"; }
-      if (!NONE) { el.innerHTML = `<p class="muted">Loading vaults…</p>`; return; }
+      if (!NONE) { put(el, `<p class="muted">Loading vaults…</p>`); return; }
     }
     const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine + v.parked > 0n)) && !(hiddenCommunity(v) && !(v.mine + v.parked > 0n)));
     if ($("#appSide")) { renderApp(shown); return; }
-    el.innerHTML = GROUPS.map(([g, title, blurb]) => {
+    const html = GROUPS.map(([g, title, blurb]) => {
       const list = shown.filter(([v]) => groupOf(v) === g);
       if (!list.length) return "";
       return groupBlock(title, blurb, list);
     }).join("") || `<p class="muted">No vaults to show here yet.</p>`;
-    if (E && V9ON && VAULTS.some((v) => v.retired && !v.stranger && v.mine + v.parked > 0n)) el.insertAdjacentHTML("afterbegin",
-      `<aside class="old-note"><p><b>You still have shares in an older vault.</b> It takes no new deposits. You can withdraw any time.</p><a class="btn gold" href="https://pactolus.fun/app#old" target="_blank" rel="noopener">See and withdraw</a></aside>`);
-    bindCards(el);
+    const note = E && V9ON && VAULTS.some((v) => v.retired && !v.stranger && v.mine + v.parked > 0n) ?
+      `<aside class="old-note"><p><b>You still have shares in an older vault.</b> It takes no new deposits. You can withdraw any time.</p><a class="btn gold" href="https://pactolus.fun/app#old" target="_blank" rel="noopener">See and withdraw</a></aside>` : "";
+    if (put(el, note + html)) bindCards(el);
   }
 
   function bindCards(el) {
@@ -846,7 +1048,7 @@
     el.querySelectorAll("[data-calc]").forEach((inp) => { inp.addEventListener("input", () => calc(inp)); calc(inp); });
     el.querySelectorAll("[data-wd]").forEach((b) => b.addEventListener("click", () => openWithdraw(VAULTS[b.dataset.wd])));
     el.querySelectorAll("[data-tools]").forEach((b) => b.addEventListener("click", () => {
-      const v = VAULTS[b.dataset.tools], go = () => window.V7.open(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults);
+      const v0 = VAULTS[b.dataset.tools], go = async () => { const v = await fresh(v0, "Stop-loss &amp; income"); if (v) window.V7.open(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults); };
       W.address ? go() : window.UI.openWallets(go);
     }));
   }
@@ -878,6 +1080,7 @@
     if (waiting(v)) return show(`<h3>${waiting(v).badge}</h3><p class="sub">${waiting(v).text}</p><button class="btn full" type="button" data-ui="close">Close</button>`);
     if (v.launch) return openLaunchDeposit(v);
     if (!W.address) return window.UI.openWallets(() => openDeposit(v));
+    if (!known(v) && V9ON) { const now = await fresh(v, `Deposit · ${esc(tokenCache[v.c0].sym)} / ${esc(tokenCache[v.c1].sym)}`); return now && openDeposit(now); }
     const LP = window.LP, CFG = window.PACTOLUS;
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], T = [t0, t1], C2 = [v.c0, v.c1];
     const px = [priceUsd(v.c0), priceUsd(v.c1)];                       // USD per whole token
@@ -1143,6 +1346,7 @@
           say("Checking the vault…");
           const [now] = await readState([v.entry]);
           if (!now?.ok) throw new Error("The Elysium network is busy right now. Try again in a moment.");
+          if (now.gone) throw new Error("This vault takes no deposits any more. Nothing was sent.");
           if ((now.supply > 1000n) !== seeded) throw new Error("This vault just changed. Close this window and open it again.");
           Object.assign(v, now);
           const w = V9.closed(v);
@@ -1242,6 +1446,8 @@
   }
 
   async function openWithdraw(v) {
+    v = await fresh(v, `Withdraw · ${esc(tokenCache[v.c0].sym)} / ${esc(tokenCache[v.c1].sym)}`);
+    if (!v) return;
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const inOrder = v.parked > 0n ? `<p class="wait-line">${v.mine > 0n ? "Some" : "All"} of your shares are parked in a stop-loss / take-profit order. Cancel the order to get them back, then withdraw. <button type="button" class="btn sm" id="wdOrders">Show my orders</button></p>` : "";
     const toOrders = () => $("#wdOrders")?.addEventListener("click", () => window.V7 ? window.V7.open(v, t0, t1, loadVaults) : window.open("https://pactolus.fun/app#v/" + v.addr, "_blank", "noopener"));
@@ -1510,7 +1716,11 @@
 
   window.addEventListener("hashchange", () => { if ($("#appSide")) { renderVaults(); window.scrollTo({ top: 0 }); } });
   const wantsVaults = $("#vaultList") || $("#vaultMini");
-  loadPools().then(() => wantsVaults && loadVaults());
+  if (V9ON && wantsVaults) {
+    kept(); draw();                                                   // what this browser saw last, before anything is asked
+    loadPools().finally(() => { FILES = true; useCards(); draw(); if (LIVE.length && LIVE.every((v) => !v.snap)) keep(); });
+    loadVaults();
+  } else loadPools().then(() => wantsVaults && loadVaults());
   if (wantsVaults) setInterval(loadVaults, 30_000);
   setInterval(loadPools, 5 * 60_000);
 })();

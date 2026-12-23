@@ -3,7 +3,7 @@
   const { usd, esc, loadDepth } = window.PM, { batchCall, dec, SEL } = window.ETH;
   const $ = (id) => document.getElementById(id);
   const json = async (u) => { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(u); return r.json(); };
-  const stats = json("data/stats.json");
+  const stats = window.PACTOLUS.stats || json("data/stats.json");
   // the indexer writes these files every few minutes; if they stop moving, say from when the figures are
   const old = (ts) => Date.now() / 1000 - ts > 3600;
   const when = (ts) => { const d = new Date(ts * 1000), t = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -61,7 +61,7 @@
     if (old(R.updated)) return;      // an old price against today's range would mislead
     try {   // the largest HYPE / USDC vault's range, from the vault itself; after the list, so it never delays it
       await vaultsRead;
-      const C = window.PACTOLUS, own = C.v9on && C.openVaults ? [...C.openVaults] : null;
+      const C = window.PACTOLUS, own = C.v9on ? C.listed || [] : null;
       const v = (await stats).vaults.list.filter((x) => x.symbol === "pHYPE-USDC" && x.tvl > 0 && (!own || own.includes(x.vault.toLowerCase()))).sort((a, b) => b.tvl - a.tvl)[0];
       if (!v) return;
       const r = await batchCall([{ to: v.vault, data: SEL.lower }, { to: v.vault, data: SEL.upper }]);

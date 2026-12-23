@@ -58,6 +58,9 @@ window.PACTOLUS = {
   poolsUrl: "data/pools.json",
   keeperUrl: "data/keeper.json",
 };
+// asked for before the other scripts are even read: the vault list starts from this file
+if (/^\/($|app|embed|index)/.test(location.pathname)) window.PACTOLUS.stats = fetch("data/stats.json", { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error("stats " + r.status); return r.json(); });
+window.PACTOLUS.stats?.catch(() => {});
 // White-label page (/embed): partner, name, token, accent come from the URL, validated here.
 if (/\/embed(\.html)?$/.test(location.pathname)) {
   const q = new URLSearchParams(location.search), A = /^0x[0-9a-fA-F]{40}$/;

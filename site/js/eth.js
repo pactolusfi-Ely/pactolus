@@ -9,10 +9,15 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
   const isRateLimit = (e) => /rate limit|too many|exceeded|busy|429|timeout|failed to fetch|network/i.test(String(e?.message || e));
-  let rpcId = 0, queue = Promise.resolve();
+  let rpcId = 0;
+  // up to LANES requests at a time, first come first served; what does not fit waits its turn
+  const LANES = 6, waiting = [];
+  let busy = 0;
+  const lane = () => (busy < LANES ? (busy++, Promise.resolve()) : new Promise((ok) => waiting.push(ok)));
+  const leave = () => (waiting.length ? waiting.shift()() : busy--);
 
   async function rawRpc(method, params) {
-    // calls run one at a time, so a request the node never answers must not hold up every read behind it
+    // a request the node never answers must not hold up the reads behind it
     const r = await fetch(C.rpc, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
@@ -28,8 +33,9 @@
   }
 
   /** one JSON-RPC call, queued behind the others, retried on rate limits (up to ~20 s) */
-  function rpc(method, params) {
-    const run = async () => {
+  async function rpc(method, params) {
+    await lane();
+    try {
       for (let i = 0; ; i++) {
         try { return await rawRpc(method, params); }
         catch (e) {
@@ -37,10 +43,7 @@
           await sleep(500 * 2 ** i + Math.random() * 300);
         }
       }
-    };
-    const p = queue.then(run, run);
-    queue = p.catch(() => {});
-    return p;
+    } finally { leave(); }
   }
 
   // aggregate3((address target, bool allowFailure, bytes callData)[]) -> (bool success, bytes returnData)[]
@@ -67,13 +70,9 @@
 
   /** calls: [{to, data}] -> results (hex, or null where that call reverted). One eth_call per 120 reads. */
   async function batchCall(calls, size = 120) {
-    const out = [];
-    for (let s = 0; s < calls.length; s += size) {
-      const chunk = calls.slice(s, s + size);
-      const res = await rpc("eth_call", [{ to: MULTICALL3, data: encAggregate3(chunk) }, "latest"]);
-      out.push(...decAggregate3(res));
-    }
-    return out;
+    const chunks = Array.from({ length: Math.ceil(calls.length / size) }, (_, k) => calls.slice(k * size, (k + 1) * size));
+    const got = await Promise.all(chunks.map((c) => rpc("eth_call", [{ to: MULTICALL3, data: encAggregate3(c) }, "latest"])));
+    return got.flatMap(decAggregate3);
   }
 
   // ---- ABI helpers (static types only)

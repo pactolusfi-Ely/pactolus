@@ -48,6 +48,12 @@
     } catch { return false; }       // then the pages find them
   }
 
+  /** V9: every vault the factory's owner ever named official, from the events alone. Whether one still is, the caller asks on-chain. */
+  async function named() {
+    const logs = await rpc("eth_getLogs", [{ address: C.factory, topics: [T_OFFICIAL], fromBlock: FROM_BLOCK, toBlock: "latest" }]);
+    return [...new Set(logs.map((l) => "0x" + l.topics[1].slice(26).toLowerCase()))];
+  }
+
   let scan = null, line = Promise.resolve();
   /** -> [{ addr, factory, old }]. Comes back after the first page; `onMore` is called when a later page adds a vault. */
   const read = (me, onMore) => { const p = line.then(() => readNow(me, onMore)); line = p.catch(() => {}); return p; };   // one at a time
@@ -113,5 +119,5 @@
     } catch { return []; }
   }
 
-  window.VLIST = { read, wanted, orders, sales };
+  window.VLIST = { read, wanted, named, orders, sales, settled: () => scan || Promise.resolve(), scanning: () => !!scan };
 })();

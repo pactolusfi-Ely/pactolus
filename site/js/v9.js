@@ -5,25 +5,22 @@
   const S = { oracle: "0x7dc0d1d0", ref: "0x29bbfb30", anchor: "0xf13a5921", recentLow: "0x57773324", recentHigh: "0x04d5d0a2", used: "0x98f3da8c", usedAt: "0x7640fa32",
     maxDev: "0x3ee7a701", feeTo: "0x46904840" };
   const PASSES = "0x4bd65495", MARKS = "0x1b1a1e24", MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11", NOW = "0x0f28c97d";
-  const FIELDS = Object.keys(S), Q96 = 1n << 96n, E18 = 10n ** 18n;
+  const FIELDS = Object.keys(S), CLOCK = { to: MULTICALL3, data: NOW }, Q96 = 1n << 96n, E18 = 10n ** 18n;
 
-  /** adds v.nine to each V9 vault: its prices, what its price check says about the pool now, and the chain's clock */
-  async function load(vaults) {
-    if (!vaults.length) return;
-    const r = await batchCall([{ to: MULTICALL3, data: NOW }, ...vaults.flatMap((v) => FIELDS.map((f) => ({ to: v.addr, data: S[f] })))]);
-    const now = r[0] ? Number(dec.uint(r[0])) : Math.floor(Date.now() / 1000);
-    vaults.forEach((v, i) => {
-      const x = Object.fromEntries(FIELDS.map((f, j) => [f, r[1 + i * FIELDS.length + j]]));
-      if (FIELDS.some((f) => !x[f])) { v.nine = null; return; }
-      v.nine = { now, readAt: Date.now(), oracle: dec.addr(x.oracle), feeTo: dec.addr(x.feeTo), ...Object.fromEntries(["ref", "anchor", "recentLow", "recentHigh", "used"].map((f) => [f, dec.uint(x[f])])),
-        usedAt: Number(dec.uint(x.usedAt)), maxDev: Number(dec.uint(x.maxDev)), mark: 0n, passes: null, why: "" };
-    });
+  /** v.nine: a V9 vault's prices. `x`: its raw answers by name (S), `now`: the chain's clock, or null */
+  function take(v, x, now) {
+    if (FIELDS.some((f) => !x[f])) { v.nine = null; return; }
+    v.nine = { now: now || Math.floor(Date.now() / 1000), readAt: Date.now(), oracle: dec.addr(x.oracle), feeTo: dec.addr(x.feeTo), ...Object.fromEntries(["ref", "anchor", "recentLow", "recentHigh", "used"].map((f) => [f, dec.uint(x[f])])),
+      usedAt: Number(dec.uint(x.usedAt)), maxDev: Number(dec.uint(x.maxDev)), mark: 0n, passes: null, why: "" };
+    if (x.passes) { v.nine.passes = dec.bool(x.passes); v.nine.why = "0x" + x.passes.slice(66, 74); }
+    if (x.mark) v.nine.mark = dec.uint(x.mark);
+  }
+  /** what each vault's price check says about the pool's price just read (kept in v.raw as well) */
+  async function check(vaults) {
     const ok = vaults.filter((v) => v.nine);
+    if (!ok.length) return;
     const c = await batchCall(ok.flatMap((v) => [{ to: v.nine.oracle, data: PASSES + enc.addr(v.addr) + enc.uint(v.sqrtP) }, { to: v.nine.oracle, data: MARKS + enc.addr(v.addr) }]));
-    ok.forEach((v, i) => {
-      if (c[2 * i]) { v.nine.passes = dec.bool(c[2 * i]); v.nine.why = "0x" + c[2 * i].slice(66, 74); }
-      if (c[2 * i + 1]) v.nine.mark = dec.uint(c[2 * i + 1]);
-    });
+    ok.forEach((v, i) => { v.raw.passes = c[2 * i]; v.raw.mark = c[2 * i + 1]; take(v, v.raw, v.nine.now); });
   }
   const clock = (n) => n.now + Math.floor((Date.now() - n.readAt) / 1000);
 
@@ -95,5 +92,5 @@
   /** part of today's allowance for one-sided deposits that is left, 0 to 1 */
   const allowanceLeft = (v) => 1 - Number(quote(v, 0n, 0n).used) / Number(LIMIT);
 
-  window.V9 = { load, closed, quote, mostOf, allowanceLeft, sharesFor };
+  window.V9 = { S, CLOCK, take, check, closed, quote, mostOf, allowanceLeft, sharesFor };
 })();

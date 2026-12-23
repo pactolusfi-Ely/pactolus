@@ -527,6 +527,34 @@ class Files(Case):
             self.assertFalse(ok)
             self.assertIn(ours, vaults)
 
+    def test_v9_cards_are_complete_or_left_out(self):
+        f, v1, v2, oracle, st = "0x" + "9" * 40, "0x" + "a1" * 20, "0x" + "b2" * 20, "0x" + "c3" * 20, {}
+        st["vaults"] = {f: [v1, v2], "0x" + "8" * 40: ["0x" + "d4" * 20]}         # the last one: a factory that is not V9
+        gone, asked = set(), []
+
+        def read(calls, **kw):
+            asked.extend(calls)
+            name = {sel: k for k, sel in ix.V9_CARD.items()}
+            out = []
+            for to, d in calls:
+                if d == ix.SEL_NOW:
+                    out.append("0x" + W(1234))
+                elif d[:10] == ix.SEL_PASSES:
+                    out.append(None if to != oracle or d[10:] != W(int(v1, 16)) + W(77) else "0x" + W(1) + W(0))
+                elif d[:10] == ix.SEL_MARKS:
+                    out.append(None)
+                else:
+                    out.append(None if (to, name[d]) in gone else "0x" + W(int(oracle, 16) if name[d] == "oracle" else 77))
+            return out
+        with patch.dict(ix.V9_FACTORIES, {f: 5}, clear=True), patch.object(ix, "multicall", read):
+            self.assertEqual(ix.v9_cards({}), {})
+            self.assertEqual(asked, [])                                           # nothing to ask, no request
+            gone.add((v2, "upper"))
+            c = ix.v9_cards(st)
+            self.assertEqual(set(c), {v1})                                        # v2 did not answer everything
+            self.assertEqual(set(c[v1]), set(ix.V9_CARD) | {"now", "passes", "mark"})
+            self.assertEqual((c[v1]["now"], c[v1]["passes"], c[v1]["mark"]), ("0x" + W(1234), "0x" + W(1) + W(0), None))
+
     def test_fields_the_site_reads(self):
         d = self.run_once()
         self.assertEqual(set(d), {"updated", "block", "hypeUsd", "venues", "pools", "tokens"})

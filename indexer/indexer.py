@@ -1188,6 +1188,7 @@ def _hours(st, p, hype_usd):
 
 # ---------------------------------------------------------------- Pactolus TVL (vaults + tagged direct positions)
 MAX_VAULTS = 500            # per factory, oldest first
+MAX_CARDS = 40              # official V9 vaults with their full state in stats.json
 FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pools)
              "0xd3d4ca4bc6ec2c1220b1c0d7d594f309ac7ad27b",   # V8 (reviewed hooks: Montra)
              "0x58e818697231845c458cf3fb69542d7808378aa2",   # first community factory (no vaults)
@@ -1198,6 +1199,18 @@ FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pool
 V9_FACTORIES = {"0x37cc8642cd80d6a35b98a985a4d98600cb3058bc": 30013257}
 T_OFFICIAL = "0x602f2bd3d4accc0599d0fac860f8ebbd5f3e244cb5f93ead955b22dec0ce8b3e"      # OfficialSet(vault indexed, on)
 SEL_OFFICIAL = "0x0b676d88"                 # official(address)
+# What the site needs to draw a V9 vault before it has asked the chain itself: name in the site's code -> function.
+# The answers go into stats.json as they are ("card"); the site decodes them like its own reads and replaces them at once.
+V9_CARD = {
+    "currency0": "0x79f1232b", "currency1": "0x10d737b8", "fee": "0xddca3f43", "tickSpacing": "0xd0c93a7c", "hooks": "0xcd7033c4",
+    "lower": "0xb951486d", "upper": "0x4bdf4a6d", "getTotalAmounts": "0xc4a7761e", "totalSupply": "0x18160ddd", "sqrtPrice": "0xb83d2683",
+    "maxTotalSupply": "0x2ab4d052", "paused": "0x5c975abb", "name": "0x06fdde03", "symbol": "0x95d89b41", "performanceFeeBps": "0xb9d4e879",
+    "refUpdatedAt": "0x3b0b3260", "maxRefAge": "0x777a8e5b", "limitLower": "0x51e87af7", "limitUpper": "0x0f35bcac",
+    "limitLiquidity": "0xde961d93", "creator": "0x02d05d3f", "pricer": "0xa6138ed9", "module": "0xb86d5298",
+    "oracle": "0x7dc0d1d0", "ref": "0x29bbfb30", "anchor": "0xf13a5921", "recentLow": "0x57773324", "recentHigh": "0x04d5d0a2",
+    "used": "0x98f3da8c", "usedAt": "0x7640fa32", "maxDev": "0x3ee7a701", "feeTo": "0x46904840",
+}
+SEL_PASSES, SEL_MARKS, SEL_NOW = "0x4bd65495", "0x1b1a1e24", "0x0f28c97d"     # price check: passes(vault, price), marks(vault); Multicall3: block time
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
 T_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -1303,6 +1316,22 @@ def official_vaults(st, f, born):
     seen.update({"last": tip, "vaults": named})
     st["vaults"][f] = [v for v, r in zip(named, res) if u(r)]
     return st["vaults"][f]
+
+
+def v9_cards(st):
+    """{vault: raw answers} for the official V9 vaults. Only complete ones: a vault without a card is drawn once the site has read it."""
+    ours = list(dict.fromkeys(v for f in V9_FACTORIES for v in st.get("vaults", {}).get(f, [])))[:MAX_CARDS]
+    if not ours:
+        return {}
+    names, n = list(V9_CARD), len(V9_CARD)
+    r = multicall([(MULTICALL3, SEL_NOW)] + [(v, V9_CARD[k]) for v in ours for k in names])
+    out = {v: dict(zip(names, r[1 + n * i: 1 + n * (i + 1)])) for i, v in enumerate(ours)}
+    out = {v: c for v, c in out.items() if r[0] and all(x and len(x) <= 2 + 64 * 12 for x in c.values())}
+    say = multicall([q for v, c in out.items() for q in ((addr(c["oracle"][2:]), SEL_PASSES + v[2:].rjust(64, "0") + c["sqrtPrice"][2:66]),
+                                                         (addr(c["oracle"][2:]), SEL_MARKS + v[2:].rjust(64, "0")))])
+    for i, c in enumerate(out.values()):
+        c.update({"now": r[0], "passes": say[2 * i], "mark": say[2 * i + 1]})
+    return out
 
 
 def scan_vault_events(st, vaults, tip):
@@ -1533,6 +1562,14 @@ def build_stats(st, data, state_dir):
                                "pend": (u(word(r[n * i + 5], 0)), u(word(r[n * i + 5], 1))) if r[n * i + 5] else (0, 0),
                                "perfBps": u(word(r[n * i + 6], 0)) if r[n * i + 6] else 0}
             vrows.append(row)
+
+    try:   # an extra for the site's first picture; never blocks the figures
+        cards = v9_cards(st)
+        for row in vrows:
+            if row["vault"].lower() in cards:
+                row["card"] = cards[row["vault"].lower()]
+    except (RpcDown, TypeError, ValueError, IndexError) as e:
+        warn(f"no vault cards this run: {e}")
 
     # direct positions minted from the site (+ any listed by hand in extra_positions.json)
     ids = set(st.get("pactolus_ids", []))
