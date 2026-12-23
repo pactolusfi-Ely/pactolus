@@ -1193,6 +1193,11 @@ FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pool
              "0x58e818697231845c458cf3fb69542d7808378aa2",   # first community factory (no vaults)
              "0xf7581ddc5eb9a122585fd0f5c6ca1f3fe647c40b",   # community (permissionless, Montra pools; fees to router V2)
              "0x7f055ce3c20ca04e3c1f2b6bb91b5937e888bfda"]   # Nest (V8 vaults on Nest pools)
+# V9 factories: {"0x… (lower case)": block it was deployed in}. Anyone can open a vault there, so only the ones its owner
+# made official are followed. They come from its OfficialSet events, never from the list of all vaults, which can get endless.
+V9_FACTORIES = {}
+T_OFFICIAL = "0x602f2bd3d4accc0599d0fac860f8ebbd5f3e244cb5f93ead955b22dec0ce8b3e"      # OfficialSet(vault indexed, on)
+SEL_OFFICIAL = "0x0b676d88"                 # official(address)
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
 PACTOLUS_TAG = "706163746f6c7573"          # "pactolus" in the hookData of mints made from the site
 T_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -1275,7 +1280,29 @@ def read_vaults(st):
             ok = False
             warn(f"factory {f}: no vault list this run")
         out += known.get(f, [])
+    for f, born in V9_FACTORIES.items():
+        try:
+            out += official_vaults(st, f, born)
+        except (RpcDown, TypeError, ValueError) as e:
+            ok = False
+            warn(f"factory {f}: no official vaults read this run: {e}")
+            out += known.get(f, [])
     return out, ok
+
+
+def official_vaults(st, f, born):
+    """The vaults a V9 factory calls official right now. Events say which were ever named, official() has the last word."""
+    seen = st.setdefault("v9named", {}).setdefault(f, {"last": born - 1, "vaults": []})
+    tip = u(rpc("eth_blockNumber", []))
+    a = max(born, seen["last"] - 200)                         # the last blocks again: they can be replaced
+    logs = logs_range({"address": f, "topics": [T_OFFICIAL]}, a, tip, chunk=CHUNK_WIDE) if a <= tip else []
+    named = list(dict.fromkeys(seen["vaults"] + [addr(l["topics"][1][2:]) for l in logs]))
+    res = multicall([(f, SEL_OFFICIAL + v[2:].rjust(64, "0")) for v in named])
+    if any(r is None for r in res):
+        raise ValueError("incomplete answer")
+    seen.update({"last": tip, "vaults": named})
+    st["vaults"][f] = [v for v, r in zip(named, res) if u(r)]
+    return st["vaults"][f]
 
 
 def scan_vault_events(st, vaults, tip):

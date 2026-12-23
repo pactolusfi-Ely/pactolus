@@ -888,7 +888,7 @@
     // can be at most 20% of what's inside, so it first needs a balanced deposit, exactly like a new vault
     const seeded = v.supply > 1000n;
     const LIMITS = v.v9 && seeded && v.nine ? [V9.mostOf(v, 0), V9.mostOf(v, 1)] : null;   // V9: how much of one token alone fits now, raw
-    const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio && seeded };
+    const S = { mode: null, bal: [0n, 0n], noswap: !!v.anyRatio && seeded, picked: false };
     const mix = !!v.anyRatio && seeded;                 // any mix needs a first, balanced deposit to price against
     const sp = Number(v.sqrtP) / 2 ** 96, pRaw = sp * sp;
     // swap fee in millionths: a dynamic-fee pool (Montra) stores the flag 0x800000, not a fee, so use what it
@@ -898,6 +898,9 @@
     // V6: one token can go in as it is; the unbalanced part may be at most 20% of the vault per deposit
     const vaultUsd = vaultValue(v), oldCap = vaultUsd != null ? vaultUsd * 0.2 : null;
     const capFor = (k) => (LIMITS ? (px[k] ? toUnits(LIMITS[k], T[k].dec) * px[k] : null) : oldCap);
+    // V9: one token alone fits only up to a daily part of the vault. In a small vault that is next to nothing, so "swap part of it" is on there from the start
+    const SMALL = 25, tight = (k) => !!v.v9 && seeded && capFor(k) != null && capFor(k) < SMALL;
+    const start = () => { if (v.v9 && !S.picked && S.mode !== "both") S.noswap = mix && !tight(S.mode); };
     // ratio the vault takes deposits at: token1 raw per token0 raw (its holdings, or its range when empty)
     let ratio;
     if (v.supply > (v.v9 ? 1000n : 0n) && v.total0 > 0n) ratio = Number(v.total1) / Number(v.total0);
@@ -921,7 +924,8 @@
       const n = sp + dx / L; return { out: L * (1 / sp - 1 / n), impact: 1 - (sp / n) ** 2 };
     };
 
-    function render() {
+    function render(keep) {
+      start();
       const capUsd = S.mode === "both" ? null : capFor(S.mode);
       const modes = [[0, `Only ${esc(t0.sym)}`], [1, `Only ${esc(t1.sym)}`], ["both", `${esc(t0.sym)} + ${esc(t1.sym)}`]];
       const one = S.mode !== "both", i = S.mode;
@@ -930,14 +934,14 @@
           <div class="wraprow"><input id="wrapIn" inputmode="decimal" placeholder="HYPE to wrap"><button type="button" class="btn sm" id="wrapGo">Wrap to WHYPE</button></div>
           <small class="muted" id="wrapSt"></small></div>` : ""}
         <div class="field"><span>Pay with</span><div class="zoom paywith" role="group">${modes.map(([m, l]) => `<button type="button" data-mode="${m}" class="${String(m) === String(S.mode) ? "on" : ""}">${l}</button>`).join("")}</div></div>
-        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. ${v.v9 ? `The part that does not match the vault's mix pays 0.30% to the other holders.${capUsd != null ? ` Room right now: about ${usd(capUsd)}. It refills over 24 hours.` : ""}` : `Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}`}</span></label>` : ""}
+        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. ${v.v9 ? `The part that does not match the vault's mix pays 0.30% to the other holders.${capUsd != null ? ` ${tight(i) ? `This vault is still small, so there is room for only about ${usd(capUsd)} this way today.` : `Room right now: about ${usd(capUsd)}. It refills over 24 hours.`}` : ""}` : `Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}`}</span></label>` : ""}
             <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(toUnits(spendable(i), T[i].dec) * (px[i] || 0))}</button></span>
-            <input id="usdIn" inputmode="decimal" placeholder="10" value="10"></label>
+            <input id="usdIn" inputmode="decimal" placeholder="10" value="${keep || 10}"></label>
             <p class="note" id="eq"></p>`
           : `<label class="field"><span>${esc(t0.sym)} <button type="button" data-max="0">Balance ${num(toUnits(S.bal[0], t0.dec))}</button></span><input id="a0" inputmode="decimal" placeholder="0.0"></label>
              <label class="field"><span>${esc(t1.sym)} <button type="button" data-max="1">Balance ${num(toUnits(S.bal[1], t1.dec))}</button></span><input id="a1" inputmode="decimal" placeholder="0.0"></label>`}
         <ol class="flow-steps" id="steps"></ol>
-        ${v.v9 ? `<p class="note" id="get"></p>` : ""}
+        ${v.v9 ? `<p class="note" id="get"></p><div class="ways" id="ways" hidden></div>` : ""}
         <p class="err" id="st"></p>
         <button class="btn gold full" type="button" id="go">Deposit</button>
         ${v.v9 ? `<p class="note muted">The contracts have not been audited by an outside firm yet. Deposit only what you can afford to lose.</p>` : ""}
@@ -947,6 +951,7 @@
           ? `One click does it all: the Troy Router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
           : mix ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.30% to its other holders.`
           : `Both tokens go in at the vault's current ratio.${v.c0 === NATIVE ? " Unused HYPE is refunded in the same transaction." : ""}${v.anyRatio ? " This vault is empty: the first deposit sets the ratio, after that any mix works." : ""}`}</p>`);
+      if (v.v9 && !seeded && one) $("#steps").insertAdjacentHTML("beforebegin", `<p class="note">This vault is still empty. Its first deposit needs both tokens, so part of your ${esc(T[i].sym)} is swapped into ${esc(T[1 - i].sym)} for you.</p>`);
       $("#dlgBody").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode === "both" ? "both" : +b.dataset.mode; render(); }));
       $("#wrapGo")?.addEventListener("click", async () => {
         const ws = $("#wrapSt"), b = $("#wrapGo");
@@ -961,7 +966,7 @@
         } catch (e) { ws.textContent = friendly(e); b.disabled = false; }
       });
       if (one) {
-        $("#noswap")?.addEventListener("change", (e) => { S.noswap = e.target.checked; render(); });
+        $("#noswap")?.addEventListener("change", (e) => { S.noswap = e.target.checked; S.picked = true; render(v.v9 && $("#usdIn").value); });
         $("#usdIn").addEventListener("input", preview);
         $("#maxUsd").addEventListener("click", () => { $("#usdIn").value = (Math.floor(toUnits(spendable(i), T[i].dec) * (px[i] || 0) * 100) / 100).toString(); preview(); });
       } else {
@@ -1006,13 +1011,42 @@
     function v9Quote(m0, m1) {
       if (!v.v9 || !seeded || (m0 === 0n && m1 === 0n)) return {};
       const q = V9.quote(v, m0, m1), room = v.cap > v.supply ? v.cap - v.supply : 0n, k = m0 === 0n ? 1 : 0, alone = m0 === 0n || m1 === 0n;
-      if (q.refused) return { err: alone
-        ? `That is more ${T[k].sym} alone than the vault takes right now${capFor(k) != null ? ` (about ${usd(capFor(k))})` : ""}. Deposit less, untick "No swap", or bring both tokens.`
-        : "These amounts are too far from the vault's mix. Bring more of the other token, or deposit less." };
+      if (q.refused) return alone
+        ? { ways: ["swap", "both"], err: `The vault has room for only about ${capFor(k) != null ? usd(capFor(k)) : "a small amount"} of ${T[k].sym} alone right now. This works for any amount up to the vault's cap:` }
+        : { ways: ["match"], err: "These two amounts are too far from the vault's mix. Bring them in line and it works:" };
       if (q.shares > room) return { err: `That is more than the vault's deposit cap leaves room for${vaultUsd != null ? ` (about ${usd(vaultUsd * Number(room) / Number(v.supply))})` : ""}. Deposit less.` };
       const part = Number(q.shares) / Number(v.supply + q.shares), inUsd = px[0] != null && px[1] != null ? toUnits(m0, t0.dec) * px[0] + toUnits(m1, t1.dec) * px[1] : null;
       const cost = inUsd != null && vaultUsd != null ? inUsd - part * (vaultUsd + inUsd) : null;
-      return { text: `You get about ${(part * 100).toFixed(part < 0.01 ? 4 : 2)}% of the vault.${cost > 0.005 ? ` Cost of bringing an uneven mix: about ${usd(cost)}, paid to the other holders.` : ""}` };
+      return { text: `You get about ${(part * 100).toFixed(part < 0.01 ? 4 : 2)}% of the vault.${cost > 0.005 ? ` Cost of bringing an uneven mix: about ${usd(cost)}, paid to the other holders.` : ""}`, ways: alone && q.takeover ? ["swap", "both"] : null };
+    }
+    /** V9: buttons for the ways that do work, shown when the amounts typed do not fit */
+    function showWays(ways) {
+      const el = $("#ways"), k = S.mode;
+      el.hidden = !ways;
+      if (!ways) return;
+      if (k !== "both" && spendable(1 - k) === 0n) ways = ways.filter((w) => w !== "both");   // nothing of the other token in the wallet
+      const label = { swap: `Swap part into ${k === "both" ? "" : esc(T[1 - k]?.sym)} for me`, both: `Use ${esc(t0.sym)} + ${esc(t1.sym)}`, match: "Match the vault's mix" };
+      el.innerHTML = ways.map((w) => `<button class="btn sm" type="button" data-way="${w}">${label[w]}</button>`).join("");
+      el.querySelectorAll("[data-way]").forEach((b) => b.addEventListener("click", () => {
+        const w = b.dataset.way;
+        if (w === "swap") { S.noswap = false; S.picked = true; return render($("#usdIn").value); }
+        if (w === "both") {   // the same money, split in the vault's mix, as far as the wallet has both
+          const have = swapPlan().have || 0n, whole = Number(v.total0) * pRaw + Number(v.total1), part = whole > 0 ? (k === 0 ? Number(have) * pRaw : Number(have)) / whole : 0;
+          const cut = (x, j) => { const n = BigInt(Math.floor(Number(x) * part)); return n > spendable(j) ? spendable(j) : n; };
+          S.mode = "both"; render();
+          return fill(trim(cut(v.total0, 0), cut(v.total1, 1)));
+        }
+        fill(trim(...typedAmounts()));
+      }));
+    }
+    const exact = (x, d) => { const t = x.toString().padStart(d + 1, "0"); return d ? `${t.slice(0, -d)}.${t.slice(-d)}`.replace(/\.?0+$/, "") : t; };
+    const fill = (m) => { m.forEach((x, k) => { $("#a" + k).value = x > 0n ? exact(x, T[k].dec) : ""; }); preview(); };
+    /** the largest part of these amounts that is exactly in the vault's mix; the rest stays in the wallet */
+    function trim(m0, m1) {
+      if (v.total0 === 0n) return [0n, m1];
+      if (v.total1 === 0n) return [m0, 0n];
+      const other = m0 * v.total1 / v.total0;
+      return other <= m1 ? [m0, other] : [m1 * v.total0 / v.total1, m1];
     }
     const typedAmounts = () => [$("#a0"), $("#a1")].map((el, k) => { try { return fromUnits(el.value || "0", T[k].dec); } catch { return 0n; } });
 
@@ -1023,6 +1057,7 @@
         S.fit = v9Quote(m0, m1);
         $("#get").textContent = S.fit.err || S.fit.text || "";
         $("#get").className = S.fit.err ? "note warn-line" : "note";
+        showWays(S.fit.ways);
         btn.disabled = !!S.fit.err;
       }
       if (S.mode === "both") {
@@ -1164,14 +1199,29 @@
           let left = p.have - p.swapIn;
           if (left > S.bal[p.i]) left = S.bal[p.i];
           if (C2[p.i] === NATIVE) left = left > 10n ** 15n ? left - 10n ** 15n : 0n;   // tiny margin for gas
-          await depositAmounts(p.i === 0 ? left : got, p.i === 0 ? got : left, true, k, say);
+          let put = p.i === 0 ? [left, got] : [got, left];
+          if (v.v9) {   // the swap may have moved the vault's mix a little: what does not fit any more stays in the wallet
+            S.swapped = put;
+            const [now] = await readState([v.entry]);
+            if (now?.ok && (now.supply > 1000n) === seeded) Object.assign(v, now);
+            if (seeded && v.nine && V9.quote(v, ...put).short) S.swapped = put = trim(...put);
+          }
+          await depositAmounts(...put, true, k, say);
         }
         st.className = "ok"; st.innerHTML = `Deposited. Your gold is in the river. See it under <a href="#mine">My vaults</a>.`;
         S.done = true; S.busy = false;
         btn.textContent = "Done"; btn.disabled = false;
         loadVaults(); document.dispatchEvent(new Event("pactolus:stats"));
         return;
-      } catch (e) { say(friendly(e)); }
+      } catch (e) {
+        if (S.swapped && st.isConnected) {   // the swap is done, the deposit is not: go on with both tokens, never swap a second time
+          const m = S.swapped, why = friendly(e);
+          S.swapped = null; S.busy = false; S.mode = "both"; render(); fill(m);
+          $("#st").textContent = `${why} The swap went through and both tokens are in your wallet. Press Deposit to put them in.`;
+          return;
+        }
+        say(friendly(e));
+      }
       S.busy = false;
       btn.disabled = false;
     }

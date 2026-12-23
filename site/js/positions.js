@@ -63,7 +63,7 @@
       ${!p.inRange && p.L > 0n ? `<p class="note warn-note">Price is outside your range, so this position earns nothing right now. Remove it and add again around today's price to earn again.</p>` : ""}
       <dl class="kv">
         <div><dt>Value</dt><dd>${usd(p.value)}</dd></div>
-        <div><dt>Fees to collect</dt><dd>${p.feeValue == null ? "—" : p.feeValue > 0 && p.feeValue < 0.01 ? "$" + PM.plain(p.feeValue, 2) : usd(p.feeValue)}</dd></div>
+        <div><dt>Fees to collect</dt><dd>${p.feeValue == null ? "—" : p.feeValue > 0 && p.feeValue < 0.0001 ? "&lt;$0.0001" : p.feeValue > 0 && p.feeValue < 0.01 ? "$" + PM.plain(p.feeValue, 2) : usd(p.feeValue)}</dd></div>
         <div><dt>Holding</dt><dd class="small-dd">${amt(p.a0 / 10 ** t0.dec)} ${esc(t0.sym)}<br>${amt(p.a1 / 10 ** t1.dec)} ${esc(t1.sym)}</dd></div>
         <div><dt>Range</dt><dd class="small-dd">${pr(p.tickLower)} – ${pr(p.tickUpper)}<br><small class="muted">${esc(t1.sym)} per ${esc(t0.sym)}</small></dd></div>
       </dl>
@@ -228,7 +228,7 @@
         <div><dt>Value</dt><dd>${usd(v.value)}</dd></div>
         <div><dt>Your share</dt><dd>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%${v.parked > 0n ? `<small> · ${v.parked === v.mine ? "all" : "part"} parked in an order</small>` : ""}</dd></div>
         <div><dt>Holding</dt><dd class="small-dd">${amt(human(v.a0, t0.dec))} ${esc(t0.sym)}<br>${amt(human(v.a1, t1.dec))} ${esc(t1.sym)}</dd></div>
-        <div><dt>Fees earned</dt><dd>${v.feeValue == null ? "—" : v.feeValue > 0 && v.feeValue < 0.01 ? "$" + PM.plain(v.feeValue, 2) : usd(v.feeValue)}</dd></div>
+        <div><dt>Fees earned</dt><dd>${v.feeValue == null ? "—" : v.feeValue > 0 && v.feeValue < 0.0001 ? "&lt;$0.0001" : v.feeValue > 0 && v.feeValue < 0.01 ? "$" + PM.plain(v.feeValue, 2) : usd(v.feeValue)}</dd></div>
       </dl>
       ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${amt(human(v.fees.f0, t0.dec))} ${esc(t0.sym)} + ${amt(human(v.fees.f1, t1.dec))} ${esc(t1.sym)}.
         They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : ""}

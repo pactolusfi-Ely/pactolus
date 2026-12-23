@@ -100,5 +100,18 @@
     }).filter((o) => o && o.shares > 0n);
   }
 
-  window.VLIST = { read, wanted, orders };
+  const T_FIRED = "0x9ce3c3f767d514acd99b9f0ea540265dc891e2ae4b9b728ef262aaa8b572d0f9";   // Fired(id, owner, lower, amount0, amount1)
+  /** V9: the wallet's stop-loss / take-profit sales of the last 30 days, newest first. Nice to know, so a busy node just means none. */
+  async function sales(me) {
+    if (!C.v9on || !me) return [];
+    try {
+      const logs = (await rpc("eth_getLogs", [{ address: C.exits, topics: [T_FIRED, null, "0x" + enc.addr(me)], fromBlock: FROM_BLOCK, toBlock: "latest" }])).slice(-5).reverse();
+      const o = await batchCall(logs.map((l) => ({ to: C.exits, data: S.orders + enc.uint(BigInt(l.topics[1])) })));
+      const at = await Promise.all(logs.map(async (l) => Number(l.blockTimestamp || (await rpc("eth_getBlockByNumber", [l.blockNumber, false])).timestamp)));
+      return logs.map((l, i) => ({ vault: o[i] ? "0x" + o[i].slice(2 + 64 + 24, 2 + 128).toLowerCase() : "", at: at[i], stop: w(l.data, 0) === 1n, a0: w(l.data, 1), a1: w(l.data, 2) }))
+        .filter((x) => Date.now() / 1000 - x.at < 30 * 86400);
+    } catch { return []; }
+  }
+
+  window.VLIST = { read, wanted, orders, sales };
 })();

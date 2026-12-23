@@ -4,6 +4,7 @@
     python3 indexer/test_indexer.py
 """
 import contextlib, importlib.util, io, json, math, os, tempfile, time, unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("indexer", os.path.join(HERE, "indexer.py"))
@@ -509,6 +510,22 @@ class Files(Case):
                 self.assertEqual([l["n"] for l in ix.get_logs({}, 0, 15)], [i for i in range(16) if i != 7])
         finally:
             ix.rpc = was
+
+    def test_v9_factory_counts_only_official_vaults(self):
+        f, ours, was, st = "0x" + "9" * 40, "0x" + "a1" * 20, "0x" + "b2" * 20, {}
+        say = {ours: 1, was: 0}                                       # was: official once, taken back since
+        logs, read = self.node.eth_getLogs, self.node.read
+        self.node.eth_getLogs = lambda q: [{"topics": [ix.T_OFFICIAL, "0x" + W(int(v, 16))]} for v in say] if q["topics"][0] == ix.T_OFFICIAL else logs(q)
+        self.node.read = lambda to, d: ("0x" + W(say["0x" + d[-40:]]), 10_000) if to == f and d[:10] == ix.SEL_OFFICIAL else read(to, d)
+        with patch.dict(ix.V9_FACTORIES, {f: 5}):
+            vaults, ok = ix.read_vaults(st)
+            self.assertTrue(ok)
+            self.assertIn(ours, vaults)
+            self.assertNotIn(was, vaults)
+            self.node.read = lambda to, d: (None, 10_000) if to == f else read(to, d)      # no answer: the known ones stay
+            vaults, ok = ix.read_vaults(st)
+            self.assertFalse(ok)
+            self.assertIn(ours, vaults)
 
     def test_fields_the_site_reads(self):
         d = self.run_once()

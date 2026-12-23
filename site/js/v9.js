@@ -73,10 +73,10 @@
     const used = q.used > refill ? q.used - refill : 0n;
     if (all <= balanced) return { shares: all, extra: 0n, market, used };
     let extra = all - balanced, paid = all;
-    const room = (LIMIT - used) * q.supply / E18;
-    if (extra > room) { extra = room; paid = balanced + extra; }
-    if (paid < market * 9900n / 10_000n) return all / 50n < q.supply ? { refused: true, market, used, extra } : { shares: all * 10_000n / 14_000n, extra: 0n, market, used, takeover: true };
-    return { shares: paid - up(extra, 30n, 10_000n), extra, market, used };
+    const room = (LIMIT - used) * q.supply / E18, short = extra > room;   // short: part of the money would get no shares
+    if (short) { extra = room; paid = balanced + extra; }
+    if (paid < market * 9900n / 10_000n) return all / 50n < q.supply ? { refused: true, market, used, extra, short } : { shares: all * 10_000n / 14_000n, extra: 0n, market, used, short, takeover: true };
+    return { shares: paid - up(extra, 30n, 10_000n), extra, market, used, short };
   }
   /** the deposit (a0, a1) into v at the prices last read. Only for vaults that hold deposits (supply > 1000). */
   function quote(v, a0, a1) {

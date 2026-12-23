@@ -1826,6 +1826,8 @@ h2 { font-size: clamp(28px, 3vw, 40px); }
 @media (max-width: 760px) { .pause-note { margin-bottom: 16px; padding: 12px 14px; } .pause-note p { font-size: 15px; } }
 
 /* V9: a vault that takes no deposits right now says why; money in an older vault is pointed out on every page */
+.ways { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.ways[hidden] { display: none; }
 .wait-line { margin: 0 0 12px; padding: 10px 12px; background: var(--paper-2); border-left: 3px solid var(--gold); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
 .old-note { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 0 0 24px; padding: 14px 18px; background: var(--paper-2); border: 1px solid var(--gold); color: var(--ink); }
 .old-note p { margin: 0; font-size: 16px; line-height: 1.5; text-wrap: pretty; }

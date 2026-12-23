@@ -83,6 +83,7 @@
       }).filter((x) => x.shares > 0n && x.vault.toLowerCase() === v.addr.toLowerCase());
     }
     if (C.v9on) orders = (await window.VLIST.orders(W.address)).filter((o) => o.vault === v.addr.toLowerCase());   // the current contract and the earlier ones
+    const sold = v.v9 ? (await window.VLIST.sales(W.address)).filter((x) => x.vault === v.addr.toLowerCase()) : [];
     const parked = orders.reduce((a, o) => a + o.shares, 0n);
     const pct = (s) => { const all = v.mine + parked; return all > 0n ? (Number(s * 10000n / all) / 100).toFixed(0) + "%" : "—"; };
     const priceNow = human(v.sqrtP, t0, t1);
@@ -96,7 +97,8 @@
         <p class="muted small">${v.v9 ? "Sells your share of the vault into one token when the price stays past your line. Not a guaranteed price." : "Exit into one token when the price stays below or above your line."} Now: ${fmt(priceNow)} ${esc(t1.sym)} per ${esc(t0.sym)}.${v.retired && C.v9on ? " This older vault takes no new orders; you can cancel yours any time." : PAUSED ? " New orders are paused; you can cancel an existing one any time." : ""}</p>
         ${orders.map((o) => `<p class="small v7order">${o.lo ? `stop at ≤ <b>${fmt(human(o.lo, t0, t1))}</b>` : ""}${o.lo && o.hi ? " · " : ""}${o.hi ? `take at ≥ <b>${fmt(human(o.hi, t0, t1))}</b>` : ""}
           → ${esc((o.to1 ? t1 : t0).sym)} · ${pct(o.shares)} of your position${C.v9on ? status(o) : o.armed ? ` · <span class="badge">triggering</span>` : ""}
-          <button class="btn sm" data-cancel="${o.id}" data-exits="${o.exits || C.exits}">Cancel</button></p>`).join("")}</div>
+          <button class="btn sm" data-cancel="${o.id}" data-exits="${o.exits || C.exits}">Cancel</button></p>`).join("")}
+        ${sold.map((x) => `<p class="small v7sold"><b>Sold</b> by your ${x.stop ? "stop-loss" : "take-profit"} on ${new Date(x.at * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: ${[[x.a0, t0], [x.a1, t1]].filter(([a]) => a > 0n).map(([a, t]) => `<b>${fmt(units(a, t.dec))} ${esc(t.sym)}</b>`).join(" + ")} sent to your wallet.</p>`).join("")}</div>
         <div class="v7acts">${v.retired && C.v9on ? `<button class="exitNew" hidden></button>` : NO_NEW ? `<button class="btn sm dep-off exitNew" disabled>Paused</button>` : `<button class="btn sm gold exitNew" ${v.mine > 0n && C.exits ? "" : "disabled"}>Add</button>`}</div></div>
       <p class="err small v7st"></p>`;
     if (box.dataset.v7box) LAST[v.addr] = box.innerHTML;
