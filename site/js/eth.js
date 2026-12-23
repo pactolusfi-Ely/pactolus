@@ -291,10 +291,16 @@
 
   /** while deposits are paused, no page can send a vault deposit, a new vault or a new stop-loss order, whatever button started it */
   const PAUSED_CALLS = new Set([SEL.deposit, SEL.createVault, SEL.createVaultFor, SEL.createLaunchVault, SEL.createLaunchVault52].filter(Boolean));
-  const EXIT_PLACE = "0x2a3a5718";
+  const EXIT_PLACE = "0x2a3a5718", EXIT_PLACE_V9 = "0x74616c4d";
   function checkPaused(to, data) {
-    if (!C.depositsPaused) return;
     const sel = String(data || "").slice(0, 10).toLowerCase();
+    if (C.v9on) {   // V9: deposits only into our own V9 vaults (app.js fills the list), never anywhere else; orders only for V9
+      const own = C.openVaults?.has(String(to).toLowerCase());
+      if (PAUSED_CALLS.has(sel) && !(sel === SEL.deposit && own)) throw new Error("This vault takes no deposits. Nothing was sent.");
+      if (sel === EXIT_PLACE) throw new Error("This vault takes no new orders. Nothing was sent.");
+    }
+    if (!C.depositsPaused) return;
+    if (sel === EXIT_PLACE_V9) throw new Error("New stop-loss / take-profit orders are paused.");
     if (PAUSED_CALLS.has(sel)) throw new Error("Deposits paused.");
     if (sel === EXIT_PLACE && C.exits && String(to).toLowerCase() === C.exits.toLowerCase()) throw new Error("New stop-loss / take-profit orders are paused.");
   }

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter+Tight:wght@600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/pactolus.css?v=20261222v97">
+  <link rel="stylesheet" href="css/pactolus.css?v=20261223v101">
 </head>
 <body class="is-app">
   <header class="top">
@@ -38,7 +38,7 @@
       <a href="#community" class="side-cat" data-cat="community" hidden><span class="side-ic">◇</span>Community vaults<em></em></a>
       <a href="#single" class="side-cat" data-cat="single" hidden><span class="side-ic">▲</span>Single-sided<em></em></a>
       <a href="#stake" class="side-cat" data-cat="stake" hidden><span class="side-ic">$</span>Stake PCTLS</a>
-      <a href="#old" class="side-cat" data-cat="old" hidden><span class="side-ic">↺</span>Older versions<em></em></a>
+      <a href="#old" class="side-cat" data-cat="old" hidden><span class="side-ic">↺</span><span data-v9="off">Older versions</span><span data-v9="on" hidden>Older vaults</span><em></em></a>
       <p class="side-h">Ranking</p>
       <a href="#ranking" class="side-cat" data-cat="ranking"><span class="side-ic">≡</span>TVL ranking</a>
       <p class="side-h">You</p>
@@ -58,6 +58,8 @@
     <div class="drawer-scrim" hidden></div>
     <main class="app-main">
       <aside class="pause-note" data-deposits="paused" aria-label="Notice"><p>Vault deposits are paused while we do a full security review, followed by an external audit. Withdrawals stay open. $PCTLS staking keeps running.</p></aside>
+      <aside class="pause-note" data-deposits="open" aria-label="Notice" hidden><p>The new V9 vaults are open. They have not been audited by an outside firm yet: an external audit is being prepared. Every vault has a deposit cap. Older vaults are withdraw only. <a href="#old">Find your older vaults</a></p></aside>
+      <aside class="pause-note" data-deposits="stopped" aria-label="Notice" hidden><p>Vault deposits are paused at the moment. Withdrawals stay open. Older vaults are withdraw only. <a href="#old">Find your older vaults</a></p></aside>
       <div id="vaultList" class="vgroups"><p class="muted">Loading vaults…</p></div>
       <section id="viewOrders" class="ro-page app-orders">
     <section class="ro-top">
@@ -124,18 +126,23 @@
         <div>
           <h2>How a vault works</h2>
           <ol class="steps">
-            <li><b>Deposit</b> and receive vault shares. "Any mix" vaults take one token or both, with no swap. Other vaults take both tokens in their current ratio, or one token while the site swaps half for you. HYPE goes in natively.</li>
+            <li data-v9="on" hidden><b>Deposit</b> one token or both and receive vault shares. The part that matches the vault's mix costs nothing. The rest pays 0.30% to the people already in the vault, and all such one-token deposits share a daily allowance. HYPE goes in natively.</li>
+            <li data-v9="off"><b>Deposit</b> and receive vault shares. "Any mix" vaults take one token or both, with no swap. Other vaults take both tokens in their current ratio, or one token while the site swaps half for you. HYPE goes in natively.</li>
             <li><b>Earn</b> swap fees from Uniswap v4 traders while price sits inside the vault's range. Fees are collected and added back into the vault automatically, so there is <b>nothing to claim</b>: each of your shares simply becomes worth more, and you receive the fees when you withdraw.</li>
             <li><b>Re-centre.</b> When price nears an edge, the vault withdraws, swaps just enough to restore the ratio, and re-deposits around its anchor price, which follows the market by at most 5% a day. Anything that doesn't fit goes into a reserve range right next to the price, so it keeps earning instead of sitting idle. That keeps it earning, but it also locks in any loss from the move (impermanent loss).</li>
             <li><b>Withdraw</b> any time, even if the vault is paused: you get your share of both tokens plus fees.</li>
           </ol>
           <h3>Before you deposit</h3>
           <ul class="risks">
-            <li><b>Unaudited and capped.</b> The contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap.</li>
+            <li data-v9="on" hidden><b>Not externally audited yet.</b> An outside audit is being prepared. Until then every vault has a deposit cap. Deposit only what you can afford to lose.</li>
+            <li data-v9="on" hidden><b>Deposits can wait.</b> The vault takes deposits only while it has a fresh price that two separate keys agree on. If that is missing, deposits wait. Withdrawals never do.</li>
+            <li data-v9="off"><b>Unaudited and capped.</b> The contracts are tested on a fork of Elysium mainnet but not audited, so each vault has a small deposit cap.</li>
             <li><b>Price moves can cost more than fees earn,</b> especially in a strong trend.</li>
             <li><b>Keeper trust.</b> The keeper only decides when to re-centre; the contract picks the range and the swap price. It cannot withdraw your funds. <a href="/docs#reference">How it is bounded</a></li>
+            <li data-v9="on" hidden><b>Stop-loss is not a guaranteed price.</b> In a fast move a sale can come late and well below your line. <a href="/docs#tools">How it works</a></li>
             <li><b>No deposit or withdrawal fees.</b> <a href="/docs#fees">How fees work</a></li>
-            <li><b>Community vaults</b> are opened by other users. Pactolus runs them with the same keeper and safety limits but has not reviewed their pools or tokens. They open for deposits once we set a cap.</li>
+            <li data-v9="on" hidden><b>Only our own vaults are listed.</b> Anyone can open a vault with our contracts. The site shows the ones Pactolus runs, plus any vault you already have shares in.</li>
+            <li data-v9="off"><b>Community vaults</b> are opened by other users. Pactolus runs them with the same keeper and safety limits but has not reviewed their pools or tokens. They open for deposits once we set a cap.</li>
           </ul>
           <p><a href="/docs">Full documentation →</a></p>
         </div>
@@ -155,15 +162,17 @@
   </dialog>
 
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261222v97"></script>
-  <script src="js/eth.js?v=20261222v100"></script>
+  <script src="js/config.js?v=20261223v101"></script>
+  <script src="js/eth.js?v=20261223v101"></script>
   <script src="js/lp.js?v=20261220v88"></script>
   <script src="js/poolmath.js?v=20261220v88"></script>
-  <script src="js/wallet.js?v=20261222v100"></script>
-  <script src="js/v7.js?v=20261222v100"></script>
+  <script src="js/wallet.js?v=20261223v101"></script>
+  <script src="js/v7.js?v=20261223v101"></script>
   <script src="js/kyber.js?v=20261222v100"></script>
   <script src="js/swap.js?v=20261222v100"></script>
-  <script src="js/app.js?v=20261222v100"></script>
+  <script src="js/vaultlist.js?v=20261223v101"></script>
+  <script src="js/v9.js?v=20261223v101"></script>
+  <script src="js/app.js?v=20261223v101"></script>
   <script src="js/orders-sim.js?v=20261220v88"></script>
   <script src="js/orders.js?v=20261222v100"></script>
 </body>

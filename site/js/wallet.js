@@ -10,10 +10,22 @@
   const short = (a) => a.slice(0, 6) + "…" + a.slice(-4);
   const txLink = (h) => `<a href="${C.explorer}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}…</a>`;
 
+  const V9_ERRORS = [
+    [/NoFreshPrice|0xec35c292|OneKeyForBoth|0xe1b22495|StaleReference|0x84a3d11a/i, "Deposits are waiting for a fresh price. Try again in a few minutes. Withdrawals work as usual."],
+    [/OracleDisagrees|0x34b0b712/i, "The outside price feeds do not confirm the pool's price right now. Try again in a few minutes. Withdrawals work as usual."],
+    [/CheckDisagrees|0xae70ae1b|PriceDeviation|0x94e8dec3/i, "The pool's price does not match the rest of the market right now. Try again in a few minutes. Withdrawals work as usual."],
+    [/CapExceeded|0xa4875a49/i, "That is more than the vault's deposit cap leaves room for. Deposit less."],
+    [/IsPaused|0x1309a563/i, "We have paused deposits into this vault. Withdrawals work as usual."],
+    [/ImbalanceTooLarge|0xd688a1df/i, "That is more of one token than the vault takes right now. Deposit less, or bring both tokens."],
+    [/ZeroShares|0x9811e0c7/i, "This amount is too small."],
+    [/Slippage|0x7dd37f70|PriceMoved|0x38aa5c15/i, "The price moved while you were confirming. Nothing was taken. Try again."],
+  ];
   function friendly(e) {
     const m = e?.message || String(e);
     if (/user rejected|denied|4001/i.test(m)) return "Cancelled in the wallet.";
     if (/insufficient funds/i.test(m)) return "Not enough HYPE for this amount plus gas.";
+    // V9 vaults name their reason; the data is only there when the node passes it on
+    if (C.v9on) for (const [k, text] of V9_ERRORS) if (k.test(m)) return text;
     if (/StaleReference|stale/i.test(m)) return "The vault's reference price is refreshing. Try again in a minute.";
     if (/PriceDeviation/i.test(m)) return "Pool price is moving fast right now. Try again shortly.";
     if (/CapExceeded/i.test(m)) return "This deposit would exceed the vault's cap.";

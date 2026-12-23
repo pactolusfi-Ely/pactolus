@@ -36,13 +36,15 @@
   </header>
 
   <aside class="pause-note" data-deposits="paused" aria-label="Notice"><p>Vault deposits are paused while we do a full security review, followed by an external audit. Withdrawals stay open. $PCTLS staking keeps running.</p></aside>
+  <aside class="pause-note" data-deposits="open" aria-label="Notice" hidden><p>The new V9 vaults are open. They have not been audited by an outside firm yet: an external audit is being prepared. Every vault has a deposit cap. Older vaults are withdraw only. <a href="/app#old">Find your older vaults</a></p></aside>
+  <aside class="pause-note" data-deposits="stopped" aria-label="Notice" hidden><p>Vault deposits are paused at the moment. Withdrawals stay open. Older vaults are withdraw only. <a href="/app#old">Find your older vaults</a></p></aside>
 
   <main id="main">
   <section class="hero">
     <div class="hero-text">
       <h1><span>The price moves.</span> <span>Your liquidity follows.</span></h1>
-      <p data-deposits="paused">Pactolus keeps your tokens working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
-      <p data-deposits="open" hidden>Deposit one token. Pactolus keeps it working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
+      <p data-deposits="paused stopped">Pactolus keeps your tokens working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
+      <p data-deposits="open" hidden>Deposit one token or two. Pactolus keeps it working in a Uniswap v4 position on Elysium, moves it with the price and reinvests the swap fees.</p>
       <div class="cta">
         <a class="btn ink" href="/app">Choose a vault</a>
         <a class="btn line" href="/app#orders">Place a Range Order</a>
@@ -60,12 +62,12 @@
       <g><path d="M0 48C160 18 300 24 470 48S820 81 1010 55 1310 20 1440 40"/><path d="M0 58C170 30 300 36 470 58S830 87 1010 66 1310 32 1440 52"/><path d="M0 66C180 44 310 48 480 64S840 88 1020 74 1310 46 1440 62"/></g>
     </svg>
     <div class="wrap gold-in">
-      <h2 id="h-vaults"><span data-deposits="paused">The vaults</span><span data-deposits="open" hidden>Open vaults</span></h2>
+      <h2 id="h-vaults"><span data-deposits="paused stopped">The vaults</span><span data-deposits="open" hidden>Open vaults</span></h2>
       <div class="v-head" aria-hidden="true"><span>Pair</span><span>Pool fee</span><span>Deposits</span><span><span data-deposits="open" hidden>APR</span></span></div>
       <div id="vaultMini" class="v-list"><p class="note">Reading the vaults…</p></div>
       <div class="v-foot">
         <p class="note" data-deposits="open" hidden>Fees only, shown as a yearly rate, after our cut. It will change, and it does not count price losses.<span id="aprAt"></span></p>
-        <p class="note"><span id="tvlLine" hidden><b id="tvl"></b> is deposited in Pactolus<span id="tvlAt"></span>. </span>The contracts are new and unaudited, so each vault has a small cap.</p>
+        <p class="note"><span id="tvlLine" hidden><b id="tvl"></b> is deposited in Pactolus<span id="tvlAt"></span>. </span><span data-v9="off">The contracts are new and unaudited, so each vault has a small cap.</span><span data-v9="on" hidden>The contracts are new and not externally audited yet, so each vault has a deposit cap.</span></p>
         <a class="btn line" id="allVaults" href="/app">See every vault</a>
       </div>
     </div>
@@ -122,7 +124,7 @@
     <div class="wrap stake-text">
       <h2 id="h-stake">Stake PCTLS, share the fees</h2>
       <p>Stakers split their part of the vault fees, paid in HYPE and USDC. There is no lock, and the staking contract has no owner.</p>
-      <p class="note">Fees from vaults on Nest pools don't reach stakers yet.</p>
+      <p class="note" data-v9="off">Fees from vaults on Nest pools don't reach stakers yet.</p>
       <div class="cta"><a class="btn ink" href="/app#stake">Stake PCTLS</a><a class="more" href="/docs#staking">How staking works</a></div>
     </div>
   </section>
@@ -160,7 +162,7 @@
       <h2 id="h-risk">Weigh it first</h2>
       <dl>
         <div><dt>You can lose money</dt><dd>When the price moves, a position sells what rises and holds what falls. In a strong trend, fees may not make up for it.</dd></div>
-        <div><dt>The contracts are unaudited</dt><dd>They are new, and tested on a fork of Elysium but not audited. Bugs are possible. That is why each vault has a small cap.</dd></div>
+        <div><dt>The contracts are unaudited</dt><dd data-v9="off">They are new, and tested on a fork of Elysium but not audited. Bugs are possible. That is why each vault has a small cap.</dd><dd data-v9="on" hidden>They are new. No outside firm has audited them yet; an external audit is being prepared. Bugs are possible. That is why each vault has a deposit cap.</dd></div>
         <div><dt>Yesterday is not tomorrow</dt><dd>APR figures look backwards. Volume dries up, and small pools can show numbers that don't last.</dd></div>
         <div><dt>You can always withdraw</dt><dd>There is no lock. Withdrawals work even when a vault is paused.</dd></div>
       </dl>
@@ -193,11 +195,13 @@
   </dialog>
 
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261222v97"></script>
-  <script src="js/eth.js?v=20261222v100"></script>
+  <script src="js/config.js?v=20261223v101"></script>
+  <script src="js/eth.js?v=20261223v101"></script>
   <script src="js/poolmath.js?v=20261220v88"></script>
-  <script src="js/wallet.js?v=20261222v100"></script>
-  <script src="js/app.js?v=20261222v100"></script>
-  <script src="js/home.js?v=20261221v93"></script>
+  <script src="js/wallet.js?v=20261223v101"></script>
+  <script src="js/vaultlist.js?v=20261223v101"></script>
+  <script src="js/v9.js?v=20261223v101"></script>
+  <script src="js/app.js?v=20261223v101"></script>
+  <script src="js/home.js?v=20261223v101"></script>
 </body>
 </html>

@@ -38,7 +38,7 @@
       if (/\d/.test(rate)) a.innerHTML = `${esc(rate)}<small>${real ? "earned, 7 days" : "estimate, 24 h"}</small>`;
       if (r.children[4].textContent === "→") r.children[4].textContent = "";
     });
-    $("allVaults").textContent = `See all ${rows.length} vaults`;
+    $("allVaults").textContent = rows.length === 1 && window.PACTOLUS.v9on ? "See the vault" : `See all ${rows.length} vaults`;
     listed();
   }).observe(list, { childList: true });
 
@@ -61,7 +61,8 @@
     if (old(R.updated)) return;      // an old price against today's range would mislead
     try {   // the largest HYPE / USDC vault's range, from the vault itself; after the list, so it never delays it
       await vaultsRead;
-      const v = (await stats).vaults.list.filter((x) => x.symbol === "pHYPE-USDC" && x.tvl > 0).sort((a, b) => b.tvl - a.tvl)[0];
+      const C = window.PACTOLUS, own = C.v9on && C.openVaults ? [...C.openVaults] : null;
+      const v = (await stats).vaults.list.filter((x) => x.symbol === "pHYPE-USDC" && x.tvl > 0 && (!own || own.includes(x.vault.toLowerCase()))).sort((a, b) => b.tvl - a.tvl)[0];
       if (!v) return;
       const r = await batchCall([{ to: v.vault, data: SEL.lower }, { to: v.vault, data: SEL.upper }]);
       if (!r[0] || !r[1]) return;

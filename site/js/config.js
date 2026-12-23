@@ -1,8 +1,19 @@
 // Pactolus site config. FACTORY stays null until the vault factory is deployed;
 // the Vaults section then shows the planned vaults as "opening soon".
 window.PACTOLUS = {
+  // ---------------------------------------------------------------- V9: the one place to switch it on
+  // Put in the three addresses from the deployment. As long as one is missing (null) or not an address, V9 is off and
+  // the site stays as it was: old vaults, deposits paused. With all three, V9 is the only version that takes deposits,
+  // every earlier vault becomes withdraw only, and the V9 texts show (data-v9="on" / data-deposits in the pages).
+  v9: {
+    factory: null,        // PactolusFactoryV9     "0x…"
+    exits: null,          // PactolusExitsV9       "0x…"   stop-loss / take-profit for V9 vaults
+    feeRouter: null,      // PactolusFeeRouterV3   "0x…"   where the vaults' performance fee goes
+  },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
-  // To reopen: set it to false and raise config.js?v= on every page. Withdrawals, cancels, staking and swap never depend on it.
+  // To open V9: fill in `v9` above, set this to false and raise config.js?v= on every page. Without V9 it stays true
+  // whatever is written here: earlier vaults never take deposits again.
+  // Withdrawals, cancels, staking and swap never depend on it.
   depositsPaused: true,
   chainId: 99901,
   chainHex: "0x1863d",
@@ -25,6 +36,11 @@ window.PACTOLUS = {
   whype: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",            // Nest pools use wrapped HYPE
   legacyFactories: ["0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",  // v7: moved to v8 (2026-12-19), withdraw only
                     "0x404cded4099020b772be60c1353dabf40a3efb38"], // v4: withdraw only
+  // even earlier factories (V6, V5.2, V3, V1) and stop-loss contract: read only once V9 is on, so that anybody who still
+  // has something there finds it
+  olderFactories: ["0xffd65a99da2e2bf198fcdf19e01f0a433c66588c", "0x81eb20914796f83defaf3970402a89aef88e8413",
+                   "0x1032d872335c5db0b213366e4932b652e4cd8a15", "0x06e04ad789ba9597c6fa26d992eebd43d505221e"],
+  olderExits: ["0x4d7108b347b05b3b4b329c13efd78551f064d484"],
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
   // V7 set: stop-loss / take-profit contract, PCTLS staking (null until deployed: the UI hides these tools)
@@ -68,7 +84,27 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("ro")) P.rangeOrders = q.get("ro");
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
+  if (q.get("v9")) [P.v9.factory, P.v9.exits, P.v9.feeRouter] = q.get("v9").split(",");   // ?v9=factory,exits,feeRouter
   if (q.has("paused")) P.depositsPaused = q.get("paused") !== "0";
 }
-// The HTML is written for the paused state, so the notice never flashes in; once reopened, swap to the normal texts.
-if (!window.PACTOLUS.depositsPaused) document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = el.dataset.deposits === "paused"; });
+// V9 on or off, and what follows from it. Everything else on the site reads the results.
+{
+  const P = window.PACTOLUS, isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || "") && !/^0x0{40}$/.test(a);
+  P.v9on = [P.v9.factory, P.v9.exits, P.v9.feeRouter].every(isAddr);
+  P.oldExits = [];
+  if (P.v9on) {
+    // all that came before: withdraw only
+    P.legacyFactories = [...new Set([P.factory, P.nestFactory, P.communityFactory, P.factoryV5, ...P.moreFactories, ...P.legacyFactories, ...P.olderFactories].filter(Boolean))];
+    P.oldExits = [P.exits, ...P.olderExits].filter(Boolean);
+    P.retiredNest = P.nestFactory;
+    Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: [], communityFactory: null, nestFactory: null, factoryV5: null });
+  } else P.depositsPaused = true;
+  // The HTML is written for V9 off (paused), so nothing flashes; otherwise swap the texts.
+  // data-deposits: "paused" = before V9, "open" = V9 takes deposits, "stopped" = V9 is on but its deposits are paused
+  if (P.v9on) {
+    const state = P.depositsPaused ? "stopped" : "open";
+    document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = !el.dataset.deposits.split(" ").includes(state); });
+    document.querySelectorAll("[data-v9]").forEach((el) => { el.hidden = el.dataset.v9 !== "on"; });
+    document.querySelectorAll("[data-v9-addr]").forEach((el) => { el.textContent = P.v9[el.dataset.v9Addr]; });
+  }
+}

@@ -133,7 +133,7 @@
   }
 
   // ---------------------------------------------------------------- vault deposits (Pactolus vault shares)
-  const VSEL = { allVaults: "0x063effeb", c0: "0x79f1232b", c1: "0x10d737b8", fee: "0xddca3f43", lower: "0xb951486d", upper: "0x4bdf4a6d",
+  const VSEL = { c0: "0x79f1232b", c1: "0x10d737b8", fee: "0xddca3f43", lower: "0xb951486d", upper: "0x4bdf4a6d",
     sqrtPrice: "0xb83d2683", totals: "0xc4a7761e", supply: "0x18160ddd", paused: "0x5c975abb", bal: "0x70a08231",
     pending: "0x224438d1", perf: "0xb9d4e879" };
   const T_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -163,28 +163,33 @@
     return { f0: e0 + p0, f1: e1 + p1, pend0: p0, pend1: p1 };
   }
 
-  async function readVaults(me) {
-    // same set as the app: the current factory, the still-active earlier ones and the single-sided one; then retired ones
+  async function readVaults(me, onMore) {
+    // same set as the app, read in pages: official vaults and whatever this wallet has shares in, retired ones last
     const C = window.PACTOLUS;
-    const active = [C.factory, ...(C.moreFactories || []), C.factoryV5].filter(Boolean), old = (C.legacyFactories || []).filter(Boolean);
-    if (!active.length) return [];
-    const lists = await E.batchCall([...active, ...old].map((to) => ({ to, data: VSEL.allVaults })));
-    if (!lists[0] || lists[0] === "0x" || lists.slice(0, active.length).some((l) => !l)) throw new Error("The Elysium network is busy right now. Try again in a moment.");
-    const arr = (l) => (l && l !== "0x" ? E.dec.addrArray(l) : []);
-    const legacy = new Set(lists.slice(active.length).flatMap(arr).map((a) => a.toLowerCase()));
-    const single = new Set(C.factoryV5 ? arr(lists[active.indexOf(C.factoryV5)]).map((a) => a.toLowerCase()) : []);
-    const vaults = [...new Set([...lists.slice(0, active.length).flatMap(arr), ...legacy])];
+    if (!C.factory) return [];
+    const orders = C.v9on ? await window.VLIST.orders(me).catch(() => []) : [];
+    if (!await window.VLIST.read(me, onMore)) return null;            // the wallet changed meanwhile
+    const shown = [C.factory, ...C.moreFactories, C.factoryV5, ...C.legacyFactories].filter(Boolean).map((a) => a.toLowerCase());
+    const all = window.VLIST.wanted(orders.map((o) => o.vault)).filter((x) => shown.includes(x.factory.toLowerCase()));
+    all.sort((a, b) => a.old - b.old);
+    const v5 = (C.factoryV5 || "").toLowerCase(), legacy = new Set(all.filter((x) => x.old || (C.v9on && !x.official)).map((x) => x.addr));
+    const single = new Set(all.filter((x) => v5 && x.factory.toLowerCase() === v5).map((x) => x.addr));
+    const vaults = all.map((x) => x.addr);
     const f = ["c0", "c1", "fee", "lower", "upper", "sqrtPrice", "totals", "supply", "paused", "pending", "perf"];
     const r = await calls(vaults.flatMap((v) => [...f.map((k) => [v, VSEL[k]]), [v, VSEL.bal + me.slice(2).padStart(64, "0")]]));
     const n = f.length + 1, out = [];
     vaults.forEach((v, i) => {
-      const x = Object.fromEntries(f.map((k, j) => [k, r[i * n + j]])), mine = r[i * n + f.length] ? E.dec.uint(r[i * n + f.length]) : 0n;
-      if (!mine) return;
+      const x = Object.fromEntries(f.map((k, j) => [k, r[i * n + j]]));
+      let mine = r[i * n + f.length] ? E.dec.uint(r[i * n + f.length]) : 0n;
+      const parked = orders.filter((o) => o.vault === v.toLowerCase()).reduce((t, o) => t + o.shares, 0n);
+      if (!mine && !parked) return;
+      mine += parked;                                                  // shares parked in a stop-loss order are still yours
+      if (!x.supply || !x.sqrtPrice || !x.totals) return;
       const supply = E.dec.uint(x.supply);
-      out.push({ addr: v, mine, supply, c0: E.dec.addr(x.c0), c1: E.dec.addr(x.c1), fee: Number(E.dec.uint(x.fee)),
+      out.push({ addr: v, mine, parked, supply, c0: E.dec.addr(x.c0), c1: E.dec.addr(x.c1), fee: Number(E.dec.uint(x.fee)),
         lower: Number(E.dec.int(x.lower)), upper: Number(E.dec.int(x.upper)), tick: Number(E.dec.int(x.sqrtPrice, 1)),
         a0: supply ? E.dec.uint(x.totals, 0) * mine / supply : 0n, a1: supply ? E.dec.uint(x.totals, 1) * mine / supply : 0n,
-        retired: legacy.has(v.toLowerCase()), single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
+        retired: legacy.has(v.toLowerCase()), stranger: C.v9on && !all[i].old && !all[i].official, single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
         perf: x.perf ? Number(E.dec.uint(x.perf)) : 1000 });
     });
     await ensureTokens(out.flatMap((v) => [v.c0, v.c1]));
@@ -215,13 +220,13 @@
     const { t0, t1 } = v, share = Number(v.mine) / Number(v.supply || 1n);
     return `<article class="vault pos">
       <div class="pair"><h3>${esc(t0.sym)}/${esc(t1.sym)}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
-      <p class="sub">${v.retired ? "Older vault version, withdraw only. Take your funds out in the app" + (window.PACTOLUS.depositsPaused ? " any time." : " and deposit into a current vault.")
+      <p class="sub">${v.stranger ? "Not a Pactolus vault: somebody else opened it. You can withdraw in the app any time." : v.retired ? "Older vault version, withdraw only. Take your funds out in the app" + (window.PACTOLUS.depositsPaused || window.PACTOLUS.v9on ? " any time." : " and deposit into a current vault.")
         : v.single ? `Pactolus single-sided vault · Uniswap v4 ${feeLabel(v.fee)}`
         : `Pactolus vault · Uniswap v4 ${feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
       ${vaultRange(v)}
       <dl class="kv">
         <div><dt>Value</dt><dd>${usd(v.value)}</dd></div>
-        <div><dt>Your share</dt><dd>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%</dd></div>
+        <div><dt>Your share</dt><dd>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%${v.parked > 0n ? `<small> · ${v.parked === v.mine ? "all" : "part"} parked in an order</small>` : ""}</dd></div>
         <div><dt>Holding</dt><dd class="small-dd">${amt(human(v.a0, t0.dec))} ${esc(t0.sym)}<br>${amt(human(v.a1, t1.dec))} ${esc(t1.sym)}</dd></div>
         <div><dt>Fees earned</dt><dd>${v.feeValue == null ? "—" : v.feeValue > 0 && v.feeValue < 0.01 ? "$" + PM.plain(v.feeValue, 2) : usd(v.feeValue)}</dd></div>
       </dl>
@@ -238,7 +243,8 @@
       if (!me) { el.innerHTML = ""; opts.onState?.(null); return; }
       el.innerHTML = `<p class="muted">Reading your vault deposits…</p>`;
       try {
-        const list = await readVaults(me);
+        const list = await readVaults(me, load);
+        if (!list || E.W.address !== me) return;
         opts.onState?.(list);
         el.innerHTML = list.length ? list.map(vaultCard).join("") : (opts.empty || `<p class="muted">No vault deposits yet.</p>`);
       } catch (e) { el.innerHTML = `<p class="muted">Couldn't read your vault deposits: ${esc(UI.friendly(e))}</p>`; }
