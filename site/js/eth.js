@@ -16,34 +16,123 @@
   const lane = () => (busy < LANES ? (busy++, Promise.resolve()) : new Promise((ok) => waiting.push(ok)));
   const leave = () => (waiting.length ? waiting.shift()() : busy--);
 
-  async function rawRpc(method, params) {
-    // a request the node never answers must not hold up the reads behind it
-    const r = await fetch(C.rpc, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
-      signal: AbortSignal.timeout ? AbortSignal.timeout(20_000) : undefined,
-    }).catch((e) => { throw e?.name === "TimeoutError" ? new Error(`RPC ${method} stalled`) : e; });
-    if (r.status === 429) throw new Error("rate limit (429)");
-    const d = await r.json();
-    if (d.error) {   // keep the revert data: callers map custom-error selectors to plain words
-      const data = typeof d.error.data === "string" ? d.error.data : d.error.data?.data;
-      throw Object.assign(new Error((d.error.message || "RPC error") + (data ? ` [${data}]` : "")), { code: d.error.code, data });
-    }
-    return d.result;
+  // ---- two ways to the same chain. Reads start at the site's relay. When it has not answered after SLOW, or answers badly, the
+  // same read also goes to the network's public address and the first good answer counts. Whoever was quick is asked first for
+  // KEEP; after that one small question in the background finds out whether the relay is well again. Transactions never come here.
+  const SLOW = 1200, KEEP = 90_000, TRIES = 6, SPARE_LANES = 3;
+  const RELAY = { url: C.rpc, seen: 0, rest: 0, fails: 0 }, SPARE = C.rpcSpare && C.rpcSpare !== C.rpc ? { url: C.rpcSpare, seen: 0, rest: 0, fails: 0, chain: null, spare: true } : null;
+  const NOTE = "pactolus.rpc", note = { get: () => { try { return Number(sessionStorage.getItem(NOTE)) || 0; } catch { return 0; } },
+    set: (t) => { try { t ? sessionStorage.setItem(NOTE, t) : sessionStorage.removeItem(NOTE); } catch {} } };
+  let spareUntil = SPARE && note.get() > Date.now() ? Math.min(note.get(), Date.now() + KEEP) : 0, asking = false, spareBusy = 0;
+  const spareQueue = [];
+  const prefer = (e) => { if (SPARE) note.set(spareUntil = e.spare ? Date.now() + KEEP : 0); };
+
+  /** the newest block any answer came from. A read that starts now must not be answered from an older one. */
+  let newest = 0, newestAt = 0, says = false;      // says: the answers name their block
+  /** false: no block of this chain can be that far ahead (about 10 a second), so the answer is not trusted */
+  function saw(e, block) {
+    if (newest && block > newest + 20_000 + (Date.now() - newestAt) / 1000 * 40) return false;
+    if (e) e.seen = Math.max(e.seen, block);
+    if (block > newest) { newest = block; newestAt = Date.now(); }
+    return true;
   }
 
-  /** one JSON-RPC call, queued behind the others, retried on rate limits (up to ~20 s) */
-  async function rpc(method, params) {
-    await lane();
+  // `again`: not a real answer, worth another try there or elsewhere. Anything else the node says (a revert) is an answer.
+  const again = (m, x) => Object.assign(new Error(m), { again: true }, x);
+  const isNodeTrouble = /header not found|unknown block|block not found|internal error|not available|unavailable|temporar|upstream|gateway|missing trie/i;
+
+  async function rawRpc(e, method, params, stop) {
+    // a request the node never answers must not hold up the reads behind it
+    // (plain text to the public address: the browser then sends the read at once instead of asking for permission before each one)
+    const end = new AbortController(), t = setTimeout(() => end.abort(), 20_000), halt = () => end.abort();
+    stop?.addEventListener("abort", halt);
     try {
-      for (let i = 0; ; i++) {
-        try { return await rawRpc(method, params); }
-        catch (e) {
-          if (!isRateLimit(e) || i >= 6) throw isRateLimit(e) ? new Error("The Elysium network is busy right now. Wait a few seconds and try again.") : e;
-          await sleep(500 * 2 ** i + Math.random() * 300);
-        }
+      let r, d;
+      try {
+        r = await fetch(e.url, { method: "POST", headers: { "content-type": e.spare ? "text/plain" : "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+          signal: end.signal, ...(e.spare ? { credentials: "omit", referrerPolicy: "no-referrer" } : {}) });
+        if (r.status !== 429) d = await r.json();
+      } catch (x) { throw again(end.signal.aborted ? `RPC ${method} stalled` : `no answer: ${x?.message || x}`, { stalled: end.signal.aborted }); }
+      if (r.status === 429) throw again("rate limit (429)", { limit: true });
+      if (!d || typeof d !== "object" || !(d.error || "result" in d)) throw again("not an answer");
+      if (d.error) {   // keep the revert data: callers map custom-error selectors to plain words
+        const data = typeof d.error.data === "string" ? d.error.data : d.error.data?.data, m = d.error.message || "RPC error", limit = !/revert/i.test(m) && isRateLimit(m);
+        throw Object.assign(new Error(m + (data ? ` [${data}]` : "")), { code: d.error.code, data, limit, again: !data && !/revert/i.test(m) && (limit || isNodeTrouble.test(m)) });
       }
-    } finally { leave(); }
+      if (!r.ok) throw again(`HTTP ${r.status}`);
+      if (method === "eth_call" && !/^0x([0-9a-f]{2})*$/i.test(d.result)) throw again("not an answer");
+      return d.result;
+    } finally { clearTimeout(t); stop?.removeEventListener("abort", halt); }
+  }
+
+  /** ask one of the two once: the right chain, not behind `floor`, and a good answer */
+  async function ask(e, method, params, floor, use, stop) {
+    if (e.spare && spareBusy >= SPARE_LANES) await new Promise((ok) => spareQueue.push(ok)); else if (e.spare) spareBusy++;
+    try {
+      if (stop.aborted) throw again("not needed any more");
+      const chain = e.spare ? (e.chain ||= rawRpc(e, "eth_chainId", []).catch((x) => { e.chain = null; throw x; })) : C.chainId;   // asked once, alongside
+      if (e.spare) chain.catch(() => {});
+      const right = async (x) => { if (Number(await chain) !== C.chainId) { e.off = true; throw again("another chain", { stalled: true }); } return x; };
+      // answers that do not say their block: the node must have reached `floor` first
+      if (!use && floor > e.seen && method !== "eth_getTransactionReceipt") {
+        const b = Number(await right(await rawRpc(e, "eth_blockNumber", [], stop)));
+        if (!(b > 0) || !saw(e, b)) throw again("not an answer");
+        if (b < floor) throw again("behind", { behind: true });
+      }
+      const r = await right(await rawRpc(e, method, params, stop)), got = use ? use(r, floor, e) : r;
+      e.fails = 0;
+      return got;
+    } finally { if (e.spare) spareQueue.length ? spareQueue.shift()() : spareBusy--; }
+  }
+
+  /** one read, from whichever of the two is first with a good answer */
+  function read(method, params, use) {
+    const floor = newest, spareFirst = SPARE && !SPARE.off && spareUntil > 0, first = spareFirst ? SPARE : RELAY, other = spareFirst ? RELAY : SPARE;
+    if (spareFirst && Date.now() > spareUntil) checkRelay();
+    return new Promise((ok, no) => {
+      const stop = new AbortController(), from = Date.now();
+      let open = 0, done = false, second = null;
+      const end = (f, x) => { if (done) return; done = true; clearTimeout(timer); stop.abort(); f(x); };
+      const helper = () => { if (!done && other && !other.off && !second) { second = true; run(other); } };
+      async function run(e) {
+        open++;
+        for (let i = 0; !done; i++) {
+          const pause = e.rest - Date.now();
+          if (pause > 0) { if (e === first) helper(); await sleep(pause + Math.random() * 200); if (done) return; }
+          try {
+            const r = await ask(e, method, params, floor, use, stop.signal);
+            if (!done && e !== first && first.rest < Date.now()) prefer(e);      // not when the other one only asked for a pause
+            return end(ok, r);
+          } catch (x) {
+            if (done) return;
+            if (!x.again) return end(no, x);                      // the chain's own answer, a revert for example
+            if (x.limit && e.rest < Date.now()) e.rest = Date.now() + Math.min(16_000, 1000 * 2 ** e.fails++);
+            if (e === first) helper();
+            if (x.stalled || i >= TRIES || Date.now() - from > 30_000) break;
+            if (!x.limit) await sleep(x.behind ? 300 : 500 * 2 ** i + Math.random() * 300);
+          }
+        }
+        if (!--open) end(no, new Error("The Elysium network is busy right now. Wait a few seconds and try again."));
+      }
+      const timer = setTimeout(helper, SLOW);
+      run(first);
+    });
+  }
+
+  /** the time with the public address is over: is the relay quick again? Reads stay where they are until it says so itself. */
+  function checkRelay() {
+    spareUntil = Date.now() + KEEP;
+    if (asking) return;
+    asking = true;
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), SLOW);
+    rawRpc(RELAY, "eth_blockNumber", [], stop.signal).then((b) => { if (Number(b) > 0) { saw(RELAY, Number(b)); RELAY.rest = RELAY.fails = 0; prefer(RELAY); } }, () => prefer(SPARE))
+      .finally(() => { clearTimeout(t); asking = false; });
+  }
+
+  /** one JSON-RPC call, queued behind the others */
+  async function rpc(method, params, use) {
+    await lane();
+    try { return await read(method, params, use); } finally { leave(); }
   }
 
   // aggregate3((address target, bool allowFailure, bytes callData)[]) -> (bool success, bytes returnData)[]
@@ -60,6 +149,7 @@
   function decAggregate3(hex) {
     const h = hex.slice(2), W = (o) => parseInt(h.slice(o * 2, o * 2 + 64).slice(-12), 16); // offsets/lengths fit in 48 bits
     const base = W(0), n = W(base), out = [];
+    if (!(n * 64 <= h.length)) throw new Error("not a list");
     for (let i = 0; i < n; i++) {
       const t = base + 32 + W(base + 32 + 32 * i);
       const ok = W(t) !== 0, bo = t + W(t + 32), len = W(bo);
@@ -68,11 +158,22 @@
     return out;
   }
 
+  const BLOCK = { to: "0x0000000000000000000000000000000000000064", data: "0xa3b1b31d" };   // Elysium's own block number: every answer says how new it is
   /** calls: [{to, data}] -> results (hex, or null where that call reverted). One eth_call per 120 reads. */
   async function batchCall(calls, size = 120) {
     const chunks = Array.from({ length: Math.ceil(calls.length / size) }, (_, k) => calls.slice(k * size, (k + 1) * size));
-    const got = await Promise.all(chunks.map((c) => rpc("eth_call", [{ to: MULTICALL3, data: encAggregate3(c) }, "latest"])));
-    return got.flatMap(decAggregate3);
+    const got = await Promise.all(chunks.map((c) => rpc("eth_call", [{ to: MULTICALL3, data: encAggregate3([...c, BLOCK]) }, "latest"], (hex, floor, e) => {
+      let r = null;
+      try { r = decAggregate3(hex); } catch {}
+      if (r?.length !== c.length + 1) throw again("not an answer");
+      const block = Number(r.pop() || 0);                         // 0: this chain never says (a local fork)
+      if (!block && says) throw again("not an answer");
+      if (block) says = true;
+      if (block && !saw(e, block)) throw again("not an answer");
+      if (block && block < floor) throw again("behind", { behind: true });
+      return r;
+    })));
+    return got.flat();
   }
 
   // ---- ABI helpers (static types only)
@@ -325,6 +426,7 @@
       try { rc = await provider.request({ method: "eth_getTransactionReceipt", params: [hash] }); } catch {}
       if (!rc && i % 3 === 2) try { rc = await rpc("eth_getTransactionReceipt", [hash]); } catch {}      // the wallet may have moved to another network
       if (rc) {
+        if (Number(rc.blockNumber) > 0) saw(null, Number(rc.blockNumber));                                // what is read from here on includes this transaction
         if (rc.status !== "0x1") throw new Error("Transaction reverted.");
         return hash;
       }

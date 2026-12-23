@@ -21,6 +21,8 @@ window.PACTOLUS = {
   // Reads go through the site's own /rpc relay, which adds the Conduit API key on the server (never in the browser).
   // Local previews have no relay, so they use the public node. Wallets are given the public node to add Elysium.
   rpc: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? "https://rpc.elysium.kinetiq.xyz" : location.origin + "/rpc",
+  // The public node again, asked only when the relay is slow or down (reads only, see eth.js). null on localhost: it is the first one there.
+  rpcSpare: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? null : "https://rpc.elysium.kinetiq.xyz",
   walletRpc: "https://rpc.elysium.kinetiq.xyz",
   explorer: "https://elysium.kinetiq.xyz",
   // WalletConnect (Reown) project id: public by design, restricted to pactolus.fun in the Reown dashboard
