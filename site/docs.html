@@ -251,10 +251,11 @@
           <li><b>Buy Order:</b> USDC in a price band <b>below</b> the HYPE price. As the price falls through the band, your USDC is swapped into HYPE.</li>
           <li><b>Sell Order:</b> HYPE in a band <b>above</b> the price. As the price rises through it, your HYPE is swapped into USDC.</li>
         </ul>
-        <p>The order is a one-sided liquidity range, so every trade that passes through your band pays you the pool fee. When the price has crossed the whole band it is <b>settled</b>: taken out of the pool, so it cannot swap back if the price returns. Settling is permissionless; the Pactolus keeper does it within a block or so. You then claim the other token plus the fees it earned.</p>
-        <p><b>Follow the price (optional, Buy Orders).</b> If HYPE rallies, an opted-in Buy Order that has not started filling can trail up behind it, keeping the gap you chose, up to the limit you set. The contract bounds this: at most about 5% a day, never closer than a buffer to the recent low the contract has seen, and never past your limit.</p>
-        <p><b>Cancel any time</b> and get back what is in the order (both tokens if it is partly filled) plus its fees. Pausing only stops new orders; cancel and claim always work.</p>
-        <p><b>Fee:</b> 10% of the swap fees an order earns, never of your principal. <b>Launch caps:</b> while the contract is new, at most 5,000 USDC can be open in Buy Orders and 75 HYPE in Sell Orders in total.</p>
+        <p>The order is a one-sided liquidity range, so it earns its share of the pool fee on every trade inside your band. When the price has crossed the whole band, the order can be <b>settled</b>: taken out of the pool, so it cannot swap back if the price returns. Anyone may settle; the Pactolus keeper looks about once a second and normally does it within seconds. If the price returns before that, the order changes back step by step and stays open. You then claim the other token plus the fees it earned.</p>
+        <p data-follow="off"><b>Following the price</b> is not available for new orders at the moment: an order stays in the band you pick. A Buy Order that was placed with it earlier can still be moved up behind the price, at most about 5% a day, never closer than about 1% to the lowest price in its current record, and never past the limit its owner set.</p>
+        <p data-follow="on" hidden><b>Follow the price (optional, Buy Orders).</b> If HYPE rallies, an opted-in Buy Order that has not started filling can trail up behind it, up to the limit you set. The contract bounds this: at most about 5% a day, never closer than about 1% to the lowest price in its current record, and never past your limit. A record has to be some time old before the band may move and is replaced after about 6 hours. So the band moves in steps, hours apart, and lags behind a fast rally.</p>
+        <p><b>Cancel any time</b> and get back what is in the order (both tokens if it is partly filled) plus its fees. Pausing stops new orders and following the price; cancel and claim always work. When you press the button, the page reads the order again and asks you if it is worth clearly less by then. If the price jumps after that, nothing is closed: a cancel that was already sent still costs the network's gas, and you can try again. Both pay out USDC and HYPE, so USDC itself has to work: if its transfers are stopped, the payout has to wait.</p>
+        <p><b>Fee:</b> 10% of the swap fees an order earns, never of your principal. <b>Launch caps:</b> while the contract is new, at most 5,000 USDC can be open in Buy Orders and 75 HYPE in Sell Orders in total. The contract also sets a smallest order; the order form shows it.</p>
         <p class="note">Unaudited. A filled Buy Order means you hold HYPE at that price even if it keeps falling. Fees depend on trading volume and are not a promise of returns.</p>
       </section>
 
@@ -418,7 +419,7 @@
           <li data-v9="off"><b>Keeper downtime.</b> If the keeper stops, the position stays where it is: price may leave the range and stop earning, and deposits stop once the reference goes stale. Withdrawals keep working.</li>
           <li data-v9="on" hidden><b>Downtime.</b> If the keeper or the second key stops, the position stays where it is: price may leave the range and stop earning, deposits wait, and stop-loss orders do not sell. Withdrawals keep working.</li>
           <li><b>Token risk.</b> A vault is only as safe as the tokens in it. If either token loses its value or is a malicious contract, the vault's value falls with it.</li>
-          <li><b>Range Orders.</b> A new, unaudited contract with launch caps. A filled order holds the other token at your price, wherever the market goes next. The keeper can trail opted-in Buy Orders within on-chain limits; a second, independent watcher records the price so the keeper cannot hide a low.</li>
+          <li><b>Range Orders.</b> A new, unaudited contract with launch caps. A filled order holds the other token, bought or sold at the average price of your band, wherever the market goes next. Settling depends on a bot: if it is down, a filled order can turn back. The keeper can move Buy Orders that follow the price, within on-chain limits. A second program with its own key records the price, too. Both programs are run by us, on the same machine, so this lowers the risk of a wrong move but does not rule it out. Payouts need USDC itself to work.</li>
           <li><b>Chain and Uniswap risk.</b> Pactolus depends on Elysium and the Uniswap v4 PoolManager working correctly.<span data-on="Ramses" hidden> Vaults on Ramses depend on the Ramses contracts instead.</span></li>
         </ul>
       </section>
@@ -592,7 +593,7 @@
     </form>
   </dialog>
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261224v110"></script>
+  <script src="js/config.js?v=20261224v113"></script>
   <script src="js/eth.js?v=20261224v110"></script>
   <script src="js/poolmath.js?v=20261224v111"></script>
   <script src="js/wallet.js?v=20261223v101"></script>

@@ -7,7 +7,8 @@
   const $ = (s) => document.querySelector(s);
   const svg = $("#dipSvg");
   if (!svg) return;
-  const N = 240, X0 = 56, X1 = 740, Y0 = 18, Y1 = 262;
+  const N = 240, X0 = 44, Y0 = 26;
+  let X1 = 740, Y1 = 262;      // the drawing is as wide as its place on the page, so its text keeps its size
   const S = { side: "buy", path: "through", dist: 5, width: 5, lock: true, t: 1000, playing: 0 };
 
   // a deterministic wiggle, so the same settings always draw the same path
@@ -55,11 +56,22 @@
     return { fill, avg, locked, lockAt };
   }
 
+  /** the first of the places where the text is clear of the price line */
+  function put(text, cls, line, places, short) {
+    const w = text.length * 7.6, hit = ([px, py, end]) => { const l = end ? px - w : px; return line.filter(([x, y]) => x > l - 4 && x < l + w + 4 && y > py - 13 && y < py + 6).length + (l < X0 || l + w > X1 ? 1000 : 0) + (py < 12 ? 1000 : 0); };
+    const [n, [px, py, end]] = places.map((p) => [hit(p), p]).sort((a, b) => a[0] - b[0])[0];
+    if (n && short) return put(short, cls, line, places);
+    return `<text class="${cls}" x="${px.toFixed(1)}" y="${py.toFixed(1)}"${end ? ' text-anchor="end"' : ""}>${text}</text>`;
+  }
+
   function draw() {
+    const wide = Math.round(Math.max(290, Math.min(760, svg.clientWidth || 760))), high = Math.round(Math.max(230, wide * 0.4));
+    svg.setAttribute("viewBox", `0 0 ${wide} ${high}`); X1 = wide - 10; Y1 = high - 18;
     const path = makePath(), k = Math.round(S.t / 1000 * (N - 1)), [lo, hi] = band();
     const lowV = Math.min(...path, lo) - 2, highV = Math.max(...path, hi) + 2;
     const x = (i) => X0 + i / (N - 1) * (X1 - X0), y = (v) => Y1 - (v - lowV) / (highV - lowV) * (Y1 - Y0);
     const r = simulate(path, k), tp = S.side === "tp" ? " tp" : "";
+    const line = path.map((v, i) => [x(i), y(v)]), buy = S.side === "buy";
     const pts = (from, to) => path.slice(from, to + 1).map((v, j) => `${x(from + j).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
     // segments of the walked path that sat inside the band (where trades swapped against the order)
     let segs = "", cur = [];
@@ -73,13 +85,13 @@
     for (let v = Math.ceil(lowV / 5) * 5; v <= highV; v += 5) ticks.push(v);
     svg.innerHTML = `${ticks.map((v) => `<line class="grid" x1="${X0}" x2="${X1}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${X0 - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}%</text>`).join("")}
       <rect class="band${tp}" x="${X0}" width="${X1 - X0}" y="${y(hi).toFixed(1)}" height="${(y(lo) - y(hi)).toFixed(1)}"/>
-      <text class="lbl" x="${X1 - 6}" y="${(y(S.side === "buy" ? lo : hi) + (S.side === "buy" ? -6 : 14)).toFixed(1)}" text-anchor="end">${S.side === "buy" ? "your Buy Order band (USDC waiting)" : "your Sell Order band (HYPE waiting)"}</text>
+      ${put(buy ? "your band (USDC waiting)" : "your band (HYPE waiting)", "lbl", line, [[X1 - 6, y(lo) - 6, true], [X1 - 6, y(hi) + 14, true], [X0 + 6, y(lo) - 6], [X0 + 6, y(hi) + 14]], "your band")}
       <line class="start" x1="${X0}" x2="${X1}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>
-      <text class="lbl" x="${X0 + 6}" y="${(y(0) + (S.side === "buy" ? -6 : 14)).toFixed(1)}">price today</text>
+      ${put("price today", "lbl", line, [[X0 + 6, y(0) + (buy ? -8 : 16)], [X1 - 6, y(0) + (buy ? -8 : 16), true], [X0 + 6, y(0) + (buy ? 18 : -10)], [X1 - 6, y(0) + (buy ? 18 : -10), true], [X0 + 6, y(0) + (buy ? -20 : 28)], [X1 - 6, y(0) + (buy ? -20 : 28), true]])}
       <polyline class="path-ghost" points="${pts(0, N - 1)}"/>
       <polyline class="path" points="${pts(0, k)}"/>
       ${segs}
-      ${r.locked && r.lockAt <= k ? `<text class="lbl" x="${Math.min(X1 - 90, x(r.lockAt) + 6).toFixed(1)}" y="${(y(path[r.lockAt]) + (S.side === "buy" ? 16 : -8)).toFixed(1)}">filled · settled</text>` : ""}
+      ${r.locked && r.lockAt <= k ? put("filled · settled", "lbl", line, [[x(r.lockAt) - 10, y(path[r.lockAt]) + (buy ? 18 : -10), true], [x(r.lockAt) + 12, y(path[r.lockAt]) + (buy ? 30 : -22)], [x(r.lockAt) - 10, y(path[r.lockAt]) + (buy ? 34 : -26), true]]) : ""}
       <circle class="dot" cx="${x(k).toFixed(1)}" cy="${y(path[k]).toFixed(1)}" r="5"/>`;
     const from = S.side === "buy" ? "USDC" : "HYPE", to = S.side === "buy" ? "HYPE" : "USDC";
     $("#dipFill").textContent = `${Math.round(r.fill * 100)}%`;
@@ -118,5 +130,7 @@
     };
     S.playing = requestAnimationFrame(step);
   });
+  let width = 0;
+  if (window.ResizeObserver) new ResizeObserver(() => { if (svg.clientWidth && svg.clientWidth !== width) { width = svg.clientWidth; draw(); } }).observe(svg);
   draw();
 })();

@@ -40,11 +40,11 @@
           <p class="eyebrow">Pactolus Range Orders · HYPE / USDC</p>
           <h1>Limit orders that earn fees</h1>
           <p class="lede">Set a price band. Your order waits there as Uniswap v4 liquidity, fills bit by bit as HYPE moves through it,
-            and every trade that crosses it pays you the swap fee.</p>
+            and earns its share of the swap fee on every trade in there.</p>
           <ul class="ro-points">
             <li><b>Buy Order</b><span>USDC below the price. Buy the dip.</span></li>
             <li><b>Sell Order</b><span>HYPE above the price. Take profit.</span></li>
-            <li><b>Filled = more</b><span>The other token plus the fees, settled so it can't flip back.</span></li>
+            <li><b>Filled</b><span>You get the other token plus the fees. Once settled, it can't turn back.</span></li>
           </ul>
         </div>
         <div class="ro-chart" id="dipBox">
@@ -77,7 +77,7 @@
       <div class="ro-steps">
         <article><span>1</span><h3>Pick a band</h3><p>"Buy HYPE between 5% and 10% below today." Your USDC waits in that band in the HYPE / USDC 0.3% pool. Nothing is bought yet.</p></article>
         <article><span>2</span><h3>Price walks in</h3><p>As HYPE falls through the band, traders swap against your USDC, so it turns into HYPE step by step, like a ladder of small buys.</p></article>
-        <article><span>3</span><h3>Earn, then settle</h3><p>Every one of those trades pays your order the swap fee. Once fully filled it is taken out of the pool, so a bounce can't sell it back.</p></article>
+        <article><span>3</span><h3>Earn, then settle</h3><p>Your order earns its share of the swap fee on each of those trades. When the price is past the whole band, a bot takes it out of the pool, normally within seconds. From then on a bounce can't turn it back.</p></article>
       </div>
     </section>
 
@@ -85,11 +85,12 @@
       <h2 id="faq">Good to know</h2>
       <div class="ro-faq">
         <details><summary>What if the price never gets there?</summary><p>You keep your tokens, plus whatever fees trades paid while passing through. Cancel any time.</p></details>
-        <details><summary>What is "Follow the price"?</summary><p>If HYPE runs away from an unfilled Buy Order, the keeper can move the band up behind it, keeping your gap, a bounded step at a time (about 5% a day at most) and never past the limit you set. Off by default.</p></details>
-        <details><summary>Can it fill only partly?</summary><p>Yes. If the price stops inside the band you hold a mix of both tokens until it moves on or you cancel.</p></details>
+        <details data-follow="off"><summary>Does my order follow the price?</summary><p>No. A new order stays in the band you pick; following the price is not available at the moment. To move it, cancel it and place a new one.</p></details>
+        <details data-follow="on" hidden><summary>What is "Follow the price"?</summary><p>If HYPE runs away from an unfilled Buy Order, the keeper can move the band up behind it, until your first gap is back, about 5% a day at most and never past the limit you set. It moves in steps, hours apart, and stays at least about 1% below the lowest price of the last hours. If HYPE moves fast, it lags behind. For Buy Orders only, off by default.</p></details>
+        <details><summary>Can it fill only partly?</summary><p>Yes. If the price stops inside the band you hold a mix of both tokens until it moves on or you cancel. If it turns back before the order is settled, even a full one, it changes back step by step and you keep the fees.</p></details>
         <details><summary>What are the risks?</summary><p>A filled Buy Order holds HYPE even if it keeps falling; a Sell Order can sell before a bigger rally. Fees depend on trading, so there is no promised return. The contract is new and unaudited, so open orders are capped while it beds in.</p></details>
-        <details><summary>What does Pactolus take?</summary><p>10% of the swap fees an order earns. Never any of your tokens, and no fee to place, cancel or claim.</p></details>
-        <details><summary>Can I always get my money out?</summary><p>Yes. Cancel and claim are never blocked by a pause, the keeper or the owner.</p></details>
+        <details><summary>What does Pactolus take?</summary><p>10% of the swap fees an order earns. Never any of the tokens you put in, and no fee to place, cancel or claim. You pay the network's gas.</p></details>
+        <details><summary>Can I always get my money out?</summary><p>No pause, keeper or owner can block cancel and claim. They pay out both tokens, so USDC itself has to work: if its transfers are stopped, the payout has to wait until they work again. When you press the button, this page reads the order again and asks you if it is worth clearly less by then. If the price jumps after that, nothing is closed: a cancel that was already sent still costs the network's gas, and you can try again.</p></details>
       </div>
     </section>
   </main>
@@ -106,12 +107,12 @@
   </dialog>
 
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261224v110"></script>
+  <script src="js/config.js?v=20261224v113"></script>
   <script src="js/eth.js?v=20261224v110"></script>
   <script src="js/lp.js?v=20261220v88"></script>
   <script src="js/poolmath.js?v=20261224v111"></script>
   <script src="js/wallet.js?v=20261223v101"></script>
-  <script src="js/orders-sim.js?v=20261220v88"></script>
-  <script src="js/orders.js?v=20261222v100"></script>
+  <script src="js/orders-sim.js?v=20261224v112"></script>
+  <script src="js/orders.js?v=20261224v113"></script>
 </body>
 </html>

@@ -61,6 +61,9 @@ window.PACTOLUS = {
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus Range Orders (PactolusRangeOrders, HYPE / USDC 0.3% hookless pool); null = orders.html shows "Opening soon"
   rangeOrders: "0x084a1ae4fd0ce89778dd52da4e9881539824ecc7",
+  // "Follow the price" for new Range Orders. false = not offered, and the texts say so (data-follow in the pages). Orders that
+  // already have it are shown and closed as before. To offer it: true, and raise config.js?v= on every page.
+  ordersFollow: false,
   // Pactolus fee on the swapped half when you add liquidity with one token (Uniswap router PAY_PORTION)
   swapFeeBps: 15,
   swapFeeRecipient: "0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639",
@@ -98,12 +101,15 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
   if (q.get("ro")) P.rangeOrders = q.get("ro");
+  if (q.has("follow")) P.ordersFollow = q.get("follow") === "1";
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
   if (q.get("v9")) [P.v9.factory, P.v9.exits, P.v9.feeRouter] = q.get("v9").split(",");   // ?v9=factory,exits,feeRouter
   if (q.has("v9more")) P.v9.more = q.get("v9more").split(";").map((x) => x.split(",")).map(([name, factory, exits, kind, ...vaults]) => ({ name, factory, exits, kind, ...(vaults.length && { vaults: vaults.filter(Boolean) }) }));   // ?v9more=Nest,factory,exits;Ramses,factory,exits,cl,vault,…
   if (q.has("paused")) P.depositsPaused = q.get("paused") !== "0";
 }
+// The HTML is written for orders without "Follow the price"
+if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").forEach((el) => { el.hidden = el.dataset.follow !== "on"; });
 // V9 on or off, and what follows from it. Everything else on the site reads the results.
 {
   const P = window.PACTOLUS, isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || "") && !/^0x0{40}$/.test(a);
