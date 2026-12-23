@@ -1,0 +1,11 @@
+{
+  "name": "pactolus-dip-keeper",
+  "private": true,
+  "type": "module",
+  "description": "Keeper for PactolusRangeOrders (buy-the-dip / take-profit). Uses ../node_modules (viem).",
+  "scripts": {
+    "start": "node dip-keeper.js",
+    "test": "node --test test/*.test.js",
+    "e2e": "node e2e.js"
+  }
+}

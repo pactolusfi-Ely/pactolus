@@ -14,8 +14,7 @@ as soon as it has fully converted, so it can't flip back when the price returns.
 | Buy the dip | `false` | USDC | below the price (`upper <= tick`) | `tick < lower` | HYPE + fees |
 | Take profit | `true` | HYPE | above the price (`tick < lower`) | `tick >= upper` | USDC + fees |
 
-Backtested defaults (see the research report): dip = offset 0-2% below the price, width 2-5%, trailing on (at most
-~5%/day); take-profit = 5% above, 5% wide, no trailing. 1% is ~100 ticks; ticks must be multiples of 60.
+1% is ~100 ticks; ticks must be multiples of 60.
 
 ## Design: one position per order
 
@@ -56,15 +55,11 @@ The keeper may move a band, same width, toward the price, only if:
 - the observation window is at least `minObsAge` old (default 10 min), else `ObsNotReady`.
 
 **Observation window.** `obs = (low, high, start)`: the lowest/highest tick seen by `poke()`, `place()` and
-`trail()` since `start`. Observations inside a live window only widen it; the first observation after `maxObsAge`
-(default 6 h) starts a new window. Why: before the review fix a keeper could push the spot price up, trail a dip
-band to just under it and sell back into the band in one block (D-1). Now the band is measured against the window
-low, which includes every observation over at least `minObsAge`; one honest observation at the real price (any
-`poke()`, any user's `place()`) caps it, and a same-block push can only raise spot, not the low. A keeper that is
-the only observer could still seed a new window with a pushed price (see the residual risk below). Anyone can
-`poke()`; widening a window only restricts trailing, and a live window can't be restarted, so poking is not a
-griefing lever. The owner sets `setTrailGuard(buffer, minAge, maxAge)`: buffer 10..2000 ticks (new orders
-only), minAge 1 min..1 day, maxAge in (minAge, 7 days].
+`trail()` since `start`. Observations inside a live window only widen it, which only makes following stricter; the
+first observation after `maxObsAge` (default 6 h) starts a new window. Anyone can `poke()`. The band is measured
+against the window, not against the price of the moment, so a short move does not carry it along. The owner sets
+`setTrailGuard(buffer, minAge, maxAge)`: buffer 10..2000 ticks (new orders only), minAge 1 min..1 day, maxAge in
+(minAge, 7 days].
 
 Removing and re-adding collects fees; fees in the input token go back into the band, fees in the output token stay
 credited to the order.
@@ -81,15 +76,12 @@ credited to the order.
 
 ## Safety notes
 
-- **Residual trailing risk (review D-1, accepted).** There is no manipulation-resistant oracle on Elysium (the pool
-  is hookless, no TWAP). A *malicious keeper that is the only observer* can seed a window with a pushed price
-  (pump, `poke`, dump back), wait `minObsAge`, pump again, trail up to one day of drift above the real price and
-  sell into the band. `test_residual_looseCapSoleObserver` measures it on a 100k USDC dip with a loose cap:
-  keeper about +630 USDC, owner about 95 bps under spot. The profit grows with order size while the pump cost does
-  not. Bounds and mitigations: the keeper is owner-appointed; per-order drift snapshot (one day max per trail);
-  `capTick`; any honest observation in the window (keeper bot, frontend backend, any user's `place()` or `poke()`)
-  defeats it (`test_regression_keeperPumpTrailDump`). Owners who don't trust the keeper should use a tight cap
-  (`floor(tick)`) or no trailing. A real fix needs an oracle (for example a v3 TWAP), which is not done here.
+- **How following is protected.** The pool has no price oracle, so several limits work together: opt-in per order;
+  the owner's `capTick`, which nothing can pass; at most one day of `drift` per move; the observation window with its
+  minimum age and `trailBuffer`; and two programs with separate keys, the keeper that moves bands and an observer that
+  only records prices (`keeper/dip-keeper/poker.js`). The observation window is only as good as the prices recorded in
+  it, so following relies on these programs, both run by Pactolus, or on anybody else who calls `poke()`. If you don't
+  want to rely on that, place the order without following, or with a tight `capTick`. Orders without it never move.
 
 - **Hookless pools only** (constructor refuses a hooked key): a hook could block removals or skim liquidity.
 - One vault per pool; the vault holds every order's claimable balance in the same contract. `_deploy` reverts if a
@@ -116,15 +108,13 @@ un-convert); take-profit mirror (sold >5% above start); `settleMany` skipping un
 different prices stay isolated; cancel of an unfilled order returns the input; partial fill cancel returns both
 tokens with slippage guard; fee accounting (perf fee = 10% of collected fees, solvency check, protocol claim);
 perf fee and drift/buffer snapshots; trailing for both sides, including above the placement price on a rally (rate limit, one-day cap, keeper only, opt-in, capTick
-validation and limit, observation window and buffer, not once partly filled); the review PoC for D-1 as a
-regression test (`test_regression_keeperPumpTrailDump`) and the measured residual
-(`test_residual_looseCapSoleObserver`); access control and pause; place validation; re-entrancy from native HYPE transfers on cancel
+validation and limit, observation window and buffer, not once partly filled); access control and pause; place validation; re-entrancy from native HYPE transfers on cancel
 and claim.
 
 ## Not done / open
 
 - Deployment: `script/DeployRangeOrders.s.sol`; keeper: `keeper/dip-keeper/` (settles fills every block, pokes the
-  observation window, trails opted-in dip orders; see its README and CONTRACT-NOTES.txt).
+  observation window, trails opted-in dip orders; see its README).
 - The keeper can still re-pause after the owner unpauses (only `place`/`trail` are blocked); the owner replaces the
   keeper if that happens.
 - Orders are not transferable (no ERC721); `owner` is fixed at placement.
@@ -132,35 +122,14 @@ and claim.
 - Single pool per deployment; no factory.
 - Not audited.
 
-## Changes after review
+## Notes for integrators
 
-Fixes for the private review (D-1 Medium, D-3 Low, D-4/D-5 Info). Interface changes for keepers, UIs and scripts:
-
-- `place(...)` signature unchanged, but with `trailing = true` it now reverts `BadRange` unless `capTick` is a
-  multiple of `tickSpacing` and `upper <= capTick <= currentTick + maxCapOffsetTicks` (dip) /
-  `currentTick - maxCapOffsetTicks <= capTick <= lower` (take profit). `capTick = 0` / `type(int24).max` no
-  longer work as "no limit". With `trailing = false` `capTick` is ignored and stored as 0. UI: default a trailing
-  dip's cap to e.g. `floor(tick) + ~1000` (aligned) or let the user pick, within the offset.
-- New `maxCapOffsetTicks()` (default 2000), `MAX_CAP_OFFSET` (4000), owner `setMaxCapOffsetTicks(uint16)`.
-- `trail(id, newLower)` signature unchanged; new revert `ObsNotReady()` (observation window younger than
-  `minObsAge`: call `poke()` and retry after `minObsAge`) and a new `NotTrailable` condition: dip
-  `newUpper + o.trailBuffer <= obs.low`, take profit `newLower - o.trailBuffer >= obs.high` (the window includes the
-  current tick).
-- New `poke()` (permissionless), `obs()` view returning `(int24 low, int24 high, uint64 start)`,
-  `minObsAge()`, `maxObsAge()`, `trailBufferTicks()`, constants `MIN_TRAIL_BUFFER`/`MAX_TRAIL_BUFFER`, owner
-  `setTrailGuard(uint16 buffer, uint32 minAge, uint32 maxAge)`, event `ObservationWindow(int24 tick, uint64 start)`.
-- `Order` struct gains two fields, `uint16 drift`, `uint16 trailBuffer` (per-order snapshots), placed **right after
-  `liquidity`** (so they pack into the same storage slot), i.e. the tuple is now `(owner, sell0, trail, status,
-  perfFeeBps, lower, upper, capTick, movedAt, liquidity, drift, trailBuffer, amountIn, owed0, owed1)`. The ABI of
-  `getOrder(id)` and of the public `orders(id)` getter changes accordingly: decoders that only append two fields
-  read wrong values without reverting.
-- Drift is per order: `setMaxDriftTicksPerDay` only affects orders placed afterwards.
-- `transferOwnership` emits `OwnershipTransferStarted(from, to)`.
-- Constructor unchanged (guard defaults: buffer 100 ticks, minObsAge 10 min, maxObsAge 6 h; the first window
-  starts at deployment).
-
-Keeper loop after the change: if `block.timestamp > obs.start + maxObsAge`, `poke()`; once
-`block.timestamp >= obs.start + minObsAge`, for each trailing dip order target
-`newUpper = min(capTick, floor(obs.low - trailBuffer), upper + drift allowance)` (tick-aligned, never lower than
-the current upper) and call `trail(id, newUpper - width)`; read `obs.low` fresh since the call adds the current
-tick. Mirror for take-profit orders with `obs.high`.
+- With `trailing = true`, `place(...)` reverts `BadRange` unless `capTick` is a multiple of `tickSpacing` and within
+  `maxCapOffsetTicks()` of the price. `0` or `type(int24).max` don't work as "no limit".
+- `trail(id, newLower)` reverts `ObsNotReady` while the window is younger than `minObsAge` or over (`poke()`, then retry
+  after `minObsAge`) and `NotTrailable` when one of the limits above is not kept. The window includes the current tick.
+- `getOrder(id)` returns `(owner, sell0, trail, status, perfFeeBps, lower, upper, capTick, movedAt, liquidity, drift,
+  trailBuffer, amountIn, owed0, owed1)`. `drift` and `trailBuffer` come right after `liquidity`.
+- To follow a dip order: once `block.timestamp >= obs.start + minObsAge`, the highest allowed upper edge is
+  `min(capTick, floor(obs.low - trailBuffer), upper + drift allowance)`, tick-aligned. Mirror it with `obs.high` for
+  take-profit orders.
