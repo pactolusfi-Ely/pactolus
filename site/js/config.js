@@ -6,15 +6,15 @@ window.PACTOLUS = {
   // the site stays as it was: old vaults, deposits paused. With all three, V9 is the only version that takes deposits,
   // every earlier vault becomes withdraw only, and the V9 texts show (data-v9="on" / data-deposits in the pages).
   v9: {
-    factory: null,        // PactolusFactoryV9     "0x…"
-    exits: null,          // PactolusExitsV9       "0x…"   stop-loss / take-profit for V9 vaults
-    feeRouter: null,      // PactolusFeeRouterV3   "0x…"   where the vaults' performance fee goes
+    factory: "0x37CC8642cD80d6a35b98A985A4D98600CB3058BC",        // PactolusFactoryV9     "0x…"
+    exits: "0x2fbBcDDfd811911Dc48586f8A2aFC6dd650a71BE",          // PactolusExitsV9       "0x…"   stop-loss / take-profit for V9 vaults
+    feeRouter: "0x3aAefef8Ea5C0128Ea3802C417453A4A894BBdd8",      // PactolusFeeRouterV3   "0x…"   where the vaults' performance fee goes
   },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
   // To open V9: fill in `v9` above, set this to false and raise config.js?v= on every page. Without V9 it stays true
   // whatever is written here: earlier vaults never take deposits again.
   // Withdrawals, cancels, staking and swap never depend on it.
-  depositsPaused: true,
+  depositsPaused: false,
   chainId: 99901,
   chainHex: "0x1863d",
   chainName: "Elysium",

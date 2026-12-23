@@ -1195,7 +1195,7 @@ FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pool
              "0x7f055ce3c20ca04e3c1f2b6bb91b5937e888bfda"]   # Nest (V8 vaults on Nest pools)
 # V9 factories: {"0x… (lower case)": block it was deployed in}. Anyone can open a vault there, so only the ones its owner
 # made official are followed. They come from its OfficialSet events, never from the list of all vaults, which can get endless.
-V9_FACTORIES = {}
+V9_FACTORIES = {"0x37cc8642cd80d6a35b98a985a4d98600cb3058bc": 30013257}
 T_OFFICIAL = "0x602f2bd3d4accc0599d0fac860f8ebbd5f3e244cb5f93ead955b22dec0ce8b3e"      # OfficialSet(vault indexed, on)
 SEL_OFFICIAL = "0x0b676d88"                 # official(address)
 POSM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"
