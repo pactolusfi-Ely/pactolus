@@ -730,7 +730,7 @@
       <p class="range-cap">Range ${pxRange(v, v.lower, v.upper)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
       ${perfLine(v)}
       ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming && !PAUSED ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
-      ${v.nest && v.paused && !PAUSED ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
+      ${v.nest && v.paused && !PAUSED && !(V9ON && v.retired) ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
       ${wait ? `<p class="wait-line">${wait.text}</p>` : ""}
       ${PAUSED || wait ? "" : pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
       ${v.retired || PAUSED ? "" : `<details class="calc"><summary>Estimate earnings · holds ${two(v, (t, k) => `${num(toUnits(k ? v.total1 : v.total0, t.dec))} ${esc(t.sym)}`, " + ")}</summary>
