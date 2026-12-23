@@ -1025,6 +1025,11 @@
   /** one vault on its own: the card plus everything worth checking before depositing */
   /** USD of token k alone that fits into a V9 vault now */
   const oneRoom = (v, k) => { const p = priceUsd(k ? v.c1 : v.c0); return p == null ? null : toUnits(V9.mostOf(v, k), tokenCache[k ? v.c1 : v.c0].dec) * p; };
+  function aloneTxt(v) {
+    const sym = (k) => esc(tokenCache[k ? v.c1 : v.c0].sym), no = order(v).filter((k) => V9.moved(v, k)), yes = order(v).filter((k) => !no.includes(k));
+    return `Pays 0.30% to the other holders.${yes.length ? ` Room today: about ${yes.map((k) => `${usd(oneRoom(v, k))} in ${sym(k)}`).join(" or ")}` : ""}${no.length
+      ? `${yes.length ? "." : ""} After the recent price move the vault does not take ${no.map(sym).join(" or ")} alone right now. Both tokens in the vault's own mix always work` : ""}`;
+  }
   function vaultDetail([v, i], g) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], pool = poolFor(v);
     const back = { official: "pactolus", community: "community", launch: "single", old: "old" }[g];
@@ -1042,7 +1047,7 @@
           ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal`)}
           ${v.launch ? "" : yieldRows(v, row)}
           ${v.v9 && v.nine ? row("Fee goes to", `${v.nine.feeTo.toLowerCase() === C.v9.feeRouter.toLowerCase() ? "The fee router, for PCTLS stakers" : "Another address"} · ${link(v.nine.feeTo)}`) : ""}
-          ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && v.supply > 1000n ? row("One token alone", `Pays 0.30% to the other holders. Room today: about ${two(v, (t, k) => `${usd(oneRoom(v, k))} in ${esc(t.sym)}`, " or ")}`) : ""}
+          ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && v.supply > 1000n ? row("One token alone", aloneTxt(v)) : ""}
           ${v.v9 ? row("Outside audit", "Not yet. One is being prepared") : ""}
           ${row("Withdraw", "Any time, even when paused")}
         </table>
@@ -1154,6 +1159,7 @@
     const capFor = (k) => (LIMITS ? (px[k] ? toUnits(LIMITS[k], T[k].dec) * px[k] : null) : oldCap);
     // V9: one token alone fits only up to a daily part of the vault. In a small vault that is next to nothing, so "swap part of it" is on there from the start
     const SMALL = 25, tight = (k) => !!v.v9 && seeded && capFor(k) != null && capFor(k) < SMALL;
+    const moved = (k) => !!LIMITS && V9.moved(v, k, LIMITS[k]);          // one token alone is not taken at all, after a big price move
     const start = () => { if (v.v9 && !S.picked && S.mode !== "both") S.noswap = mix && !tight(S.mode); };
     // ratio the vault takes deposits at: token1 raw per token0 raw (its holdings, or its range when empty)
     let ratio;
@@ -1194,7 +1200,7 @@
           <div class="wraprow"><input id="wrapIn" inputmode="decimal" placeholder="HYPE to wrap"><button type="button" class="btn sm" id="wrapGo">Wrap to WHYPE</button></div>
           <small class="muted" id="wrapSt"></small></div>` : ""}
         <div class="field"><span>Pay with</span><div class="zoom paywith" role="group">${modes.map(([m, l]) => `<button type="button" data-mode="${m}" class="${String(m) === String(S.mode) ? "on" : ""}">${l}</button>`).join("")}</div></div>
-        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. ${v.v9 ? `The part that does not match the vault's mix pays 0.30% to the other holders.${capUsd != null ? ` ${tight(i) ? `This vault is still small, so there is room for only about ${usd(capUsd)} this way today.` : `Room right now: about ${usd(capUsd)}. It refills over 24 hours.`}` : ""}` : `Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}`}</span></label>` : ""}
+        ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. ${v.v9 ? `The part that does not match the vault's mix pays 0.30% to the other holders.${capUsd != null ? ` ${moved(i) ? `Not possible right now, after the recent price move.` : tight(i) ? `This vault is still small, so there is room for only about ${usd(capUsd)} this way today.` : `Room right now: about ${usd(capUsd)}. It refills over 24 hours.`}` : ""}` : `Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}`}</span></label>` : ""}
             <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(Math.min(toUnits(spendable(i), T[i].dec) * (px[i] || 0), S.noswap ? Infinity : roomUsd()))}</button></span>
             <input id="usdIn" inputmode="decimal" placeholder="10" value="${keep || 10}"></label>
             <p class="note" id="eq"></p>`
@@ -1269,7 +1275,7 @@
       if (!px[i]) return { err: "No price for this token right now." };
       let have = fromUnits((dollars / px[i]).toFixed(Math.min(T[i].dec, 12)), T[i].dec);
       if (have > spendable(i)) return { err: `You have ${usd(toUnits(spendable(i), T[i].dec) * px[i])} of ${T[i].sym} to spend (keeping a little HYPE for gas).`, have };
-      const swapIn = BigInt(Math.floor(LP.zapSplit(have, i, 1, ratio, pRaw, swapFee)));
+      const swapIn = BigInt(Math.floor(LP.zapSplit(have, i, ratio === Infinity ? 0 : 1, ratio === Infinity ? 1 : ratio, pRaw, swapFee)));
       const q = quote(i, swapIn), feeOut = feeTo ? q.out * feeBps / 10_000 : 0;
       return { i, have, dollars, swapIn, out: q.out - feeOut, impact: q.impact, minOut: BigInt(Math.floor(q.out * 0.99)) };
     }
@@ -1288,13 +1294,31 @@
       if (f && (nat ? m1 : m0) > f.hype && toUnits(nat ? m0 : m1, T[h1].dec) > roomOf(h1)) return overCap();
       if (!v.v9 || !seeded || (m0 === 0n && m1 === 0n)) return {};
       const q = V9.quote(v, m0, m1), room = v.cap > v.supply ? v.cap - v.supply : 0n, k = m0 === 0n ? 1 : 0, alone = m0 === 0n || m1 === 0n;
-      if (q.refused) return alone
+      if (q.refused) return alone && moved(k)
+        ? { ways: ["swap", "both"], err: `The price has moved a lot, so the vault does not take ${T[k].sym} alone right now. It counts a single token at the least favourable price of the past days, and you would get too little for it. This ends by itself, within about a week. The vault's own mix always works. ${mixTxt(m0, m1)}` }
+        : alone
         ? { ways: ["swap", "both"], err: `The vault has room for only about ${capFor(k) != null ? usd(capFor(k)) : "a small amount"} of ${T[k].sym} alone right now. This works for any amount up to the vault's cap:` }
-        : { ways: ["match"], err: "These two amounts are too far from the vault's mix. Bring them in line and it works:" };
+        : { ways: ["match"], err: `These two amounts are too far from the vault's mix. ${mixTxt(m0, m1)}` };
       if (q.shares > room) return overCap();
       const part = Number(q.shares) / Number(v.supply + q.shares), inUsd = px[0] != null && px[1] != null ? toUnits(m0, t0.dec) * px[0] + toUnits(m1, t1.dec) * px[1] : null;
       const cost = inUsd != null && vaultUsd != null ? inUsd - part * (vaultUsd + inUsd) : null;
       return { text: `You get about ${(part * 100).toFixed(part < 0.01 ? 4 : 2)}% of the vault.${cost > 0.005 ? ` Cost of bringing an uneven mix: about ${usd(cost)}, paid to the other holders.` : ""}`, ways: alone && q.takeover ? ["swap", "both"] : null };
+    }
+    /** the worth of these amounts, split in the vault's own mix, raw */
+    function inMix(m0, m1) {
+      const whole = Number(v.total0) * pRaw + Number(v.total1), part = whole > 0 ? (Number(m0) * pRaw + Number(m1)) / whole : 0;
+      return held().map((x) => BigInt(Math.floor(Number(x) * part)));
+    }
+    /** what the vault holds, without a token that is under 1/10,000 of it: the vault does not count that one either */
+    function held() {
+      const a = Number(v.total0) * pRaw, b = Number(v.total1), dust = (a + b) / 10_000;
+      return [a <= dust ? 0n : v.total0, b <= dust ? 0n : v.total1];
+    }
+    const mixFor = (m0, m1) => trim(...inMix(m0, m1).map((n, j) => (n > spendable(j) ? spendable(j) : n)));   // as far as the wallet has both
+    const mixOf = (m0, m1) => { const m = inMix(m0, m1); return order(v).filter((k) => m[k] > 0n).map((k) => `${num(toUnits(m[k], T[k].dec))} ${T[k].sym}`).join(" + "); };
+    function mixTxt(m0, m1) {
+      const worth = px[0] != null && px[1] != null ? toUnits(m0, t0.dec) * px[0] + toUnits(m1, t1.dec) * px[1] : null;
+      return `For ${worth != null ? usd(worth) : "this amount"} that is ${mixOf(m0, m1)}:`;
     }
     /** V9: buttons for the ways that do work, shown when the amounts typed do not fit */
     function showWays(ways) {
@@ -1308,22 +1332,22 @@
         const w = b.dataset.way;
         if (w === "swap") { S.noswap = false; S.picked = true; return render($("#usdIn").value); }
         if (w === "both") {   // the same money, split in the vault's mix, as far as the wallet has both
-          const have = swapPlan().have || 0n, whole = Number(v.total0) * pRaw + Number(v.total1), part = whole > 0 ? (k === 0 ? Number(have) * pRaw : Number(have)) / whole : 0;
-          const cut = (x, j) => { const n = BigInt(Math.floor(Number(x) * part)); return n > spendable(j) ? spendable(j) : n; };
+          const have = swapPlan().have || 0n;
           S.mode = "both"; render();
-          return fill(trim(cut(v.total0, 0), cut(v.total1, 1)));
+          return fill(mixFor(k ? 0n : have, k ? have : 0n));
         }
-        fill(trim(...typedAmounts()));
+        fill(mixFor(...typedAmounts()));
       }));
     }
     const exact = (x, d) => { const t = x.toString().padStart(d + 1, "0"); return d ? `${t.slice(0, -d)}.${t.slice(-d)}`.replace(/\.?0+$/, "") : t; };
     const fill = (m) => { m.forEach((x, k) => { $("#a" + k).value = x > 0n ? exact(x, T[k].dec) : ""; }); preview(); };
     /** the largest part of these amounts that is exactly in the vault's mix; the rest stays in the wallet */
     function trim(m0, m1) {
-      if (v.total0 === 0n) return [0n, m1];
-      if (v.total1 === 0n) return [m0, 0n];
-      const other = m0 * v.total1 / v.total0;
-      return other <= m1 ? [m0, other] : [m1 * v.total0 / v.total1, m1];
+      const [h0, h1] = held();
+      if (h0 === 0n) return [0n, m1];
+      if (h1 === 0n) return [m0, 0n];
+      const other = m0 * h1 / h0;
+      return other <= m1 ? [m0, other] : [m1 * h0 / h1, m1];
     }
     const typedAmounts = () => [$("#a0"), $("#a1")].map((el, k) => { try { return fromUnits(el.value || "0", T[k].dec); } catch { return 0n; } });
 
@@ -1333,6 +1357,10 @@
         const p = S.mode === "both" ? null : S.noswap ? swapPlan() : { err: 1 }, [m0, m1] = S.mode === "both" ? typedAmounts() : p.err ? [0n, 0n] : S.mode === 0 ? [p.have, 0n] : [0n, p.have];
         S.fit = v9Quote(m0, m1);
         if (S.mode !== "both" && !S.noswap && (swapPlan().dollars || 0) > roomUsd()) S.fit = overCap();   // before anything is swapped
+        else if (S.mode !== "both" && !S.noswap && moved(S.mode)) {
+          const h = swapPlan().have || 0n, k = S.mode;
+          if (h > 0n) S.fit = { text: `The price has moved a lot, so the vault does not take ${T[k].sym} alone right now. The vault's own mix always works. For this amount that is about ${mixOf(k ? 0n : h, k ? h : 0n)}. Part of your ${T[k].sym} is swapped to get there${spendable(1 - k) > 0n ? ", or bring both yourself:" : "."}`, ways: ["both"] };
+        }
         $("#get").textContent = S.fit.err || S.fit.text || "";
         $("#get").className = S.fit.err ? "note warn-line" : "note";
         showWays(S.fit.ways);
@@ -1519,7 +1547,8 @@
             S.swapped = put;
             const [now] = await readState([v.entry]);
             if (now?.ok && (now.supply > 1000n) === seeded) Object.assign(v, now);
-            if (seeded && v.nine && V9.quote(v, ...put).short) S.swapped = put = trim(...put);
+            const q = seeded && v.nine ? V9.quote(v, ...put) : {};
+            if (q.short || q.refused) S.swapped = put = trim(...put);
           }
           await depositAmounts(...put, true, k, say);
         }

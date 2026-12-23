@@ -91,8 +91,14 @@
     for (let k = 0; k < 80 && hi - lo > hi / 10_000n + 1n; k++) { const m = (lo + hi) / 2n; if (fits(m)) lo = m; else hi = m; }
     return lo;
   }
+  /** token i alone is refused in any amount: after a big price move, until the vault's slow prices have followed.
+   *  `most`: mostOf(v, i), if known. Not the case when only today's room is used up (short). */
+  function moved(v, i, most = mostOf(v, i)) {
+    const all = in1(v.total0, v.sqrtP) + v.total1, a = (i ? all : all * Q96 / v.sqrtP * Q96 / v.sqrtP) / 100_000n + 1n, q = quote(v, i ? 0n : a, i ? a : 0n);
+    return most <= a && !!q.refused && !q.short;
+  }
   /** part of today's allowance for one-sided deposits that is left, 0 to 1 */
   const allowanceLeft = (v) => 1 - Number(quote(v, 0n, 0n).used) / Number(LIMIT);
 
-  window.V9 = { S, CLOCK, take, check, closed, quote, mostOf, allowanceLeft, sharesFor };
+  window.V9 = { S, CLOCK, take, check, closed, quote, mostOf, moved, allowanceLeft, sharesFor };
 })();
