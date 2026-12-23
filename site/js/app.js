@@ -124,6 +124,7 @@
     const t = POOLS.tokens?.[addr.toLowerCase()];
     return t && POOLS.hypeUsd ? t.hype * POOLS.hypeUsd : null;
   };
+  C.priceUsd = priceUsd;      // for v7.js
 
   // ------------------------------------------------------------------ vaults
   const VAULT_FIELDS = ["currency0", "currency1", "fee", "tickSpacing", "hooks", "lower", "upper", "getTotalAmounts",
@@ -1543,19 +1544,6 @@
     render();
   }
 
-  /** income a holder of a V7+ vault has earned and not been paid stays theirs after the last share is gone: offer it */
-  async function offerIncome(v, st) {
-    const [x] = await batchCall([{ to: v.addr, data: "0x9b03bea6" + enc.addr(W.address) }]).catch(() => []);
-    if (!x || (dec.uint(x, 0) === 0n && dec.uint(x, 1) === 0n)) return;
-    st.insertAdjacentHTML("afterend", `<p class="note">You still have income from this vault. <button type="button" class="btn sm" id="incPay">Pay it out</button> <small class="muted" id="incSt"></small></p>`);
-    $("#incPay").addEventListener("click", async () => {
-      try { $("#incPay").disabled = true; $("#incSt").textContent = "Confirm in your wallet…";
-        await sendTx({ to: v.addr, data: "0x51d4a4e2" + enc.addr(W.address) + enc.uint(0n) + enc.uint(0n) });
-        $("#incSt").innerHTML = `<span class="ok">Paid out.</span>`;
-      } catch (e) { $("#incSt").textContent = friendly(e); $("#incPay").disabled = false; }
-    });
-  }
-
   async function openWithdraw(v) {
     v = await fresh(v, `Withdraw · ${pair(v)}`);
     if (!v) return;
@@ -1618,7 +1606,6 @@
         await sendTx({ to: v.addr, data, from: me });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
         done = true; go.textContent = "Done"; w0.disabled = w1.disabled = true;
-        if (V9ON && v.income && shares === v.mine) offerIncome(v, st);
         if (hasWh) {
           const after = await balanceOf(C.whype, me), wb = after > whBefore ? after - whBefore : 0n;   // only what came out
           if (wb > 0n) {

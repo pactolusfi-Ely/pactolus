@@ -2,7 +2,7 @@
 // Loaded after eth.js / wallet.js; app.js calls V7.tools(), V7.mount() and V7.stake().
 (() => {
   const C = window.PACTOLUS;
-  const { batchCall, enc, dec, W, sendTx } = window.ETH;
+  const { batchCall, enc, dec, W, sendTx, rpc } = window.ETH;
   const NATIVE = "0x0000000000000000000000000000000000000000";
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -34,6 +34,8 @@
     [/CostTooHigh|0xea51f487/, "The cost limit is below the pool's own swap fee, so the order could never sell. Set it higher."],
     [/StaleReference|0x84a3d11a|NoFreshPrice|0xec35c292/, "Waiting for a fresh price. Try again in a few minutes. Cancelling always works."],
     [/PriceDeviation|0x94e8dec3/, "The price is moving right now; try again in a few minutes."],
+    [/ZeroShares|0x9811e0c7/, "There is nothing to pay out yet."],
+    [/Slippage|0x7dd37f70/, "The price moved while you were confirming. Nothing was paid out. Try again."],
     [/UnknownVault|0x48b946d7/, "Stop-loss and take-profit are not available for this vault."],
   ];
   const err = (e) => {
@@ -59,6 +61,23 @@
   /** placeholder on the vault page; filled by mount() */
   const tools = (v) => (v.v7 || v.parked > 0n ? `<div class="vfacts-box v7tools" id="v7tools"><h3>Your tools</h3><p class="muted small">Reading…</p></div>` : "");
 
+  // Income. incomeOf() knows only the fees the vault has collected already, a payout collects the rest first. So the payout itself
+  // is asked, as a dry run from the holder's own address: what would arrive now? (a payout is worth the fees, in the vault's mix)
+  const CLAIM_GAS = 500_000n;      // a payout takes about this much
+  const claimData = (me, min = [0n, 0n]) => S.claimIncome + enc.addr(me) + min.map((x) => enc.uint(x)).join("");
+  const dryClaim = async (v, me = W.address) => { const r = await rpc("eth_call", [{ from: me, to: v.addr, data: claimData(me) }, "latest"]); if (words(r).length < 2) throw new Error("not an answer"); return [W256(r, 0), W256(r, 1)]; };
+  /** { pay: [raw, raw] } what a payout sends now; { none } nothing; { small } not worth the network fee; { unknown } no answer, or no fresh price */
+  async function incomeNow(v, t0, t1) {
+    try {
+      const [pay, gas] = await Promise.all([dryClaim(v), rpc("eth_gasPrice", []).catch(() => null)]);
+      if (!pay[0] && !pay[1]) return { none: true };
+      const [p0, p1, h] = [v.c0, v.c1, NATIVE].map((a) => C.priceUsd?.(a) ?? null);
+      if (p0 != null && p1 != null && h != null && gas && units(pay[0], t0.dec) * p0 + units(pay[1], t1.dec) * p1 < 2 * units(BigInt(gas) * CLAIM_GAS, 18) * h) return { small: true };
+      return { pay };
+    } catch (e) { return /ZeroShares|0x9811e0c7/.test(String(e?.data || "") + String(e?.message || e)) ? { none: true } : { unknown: true }; }
+  }
+  const small = (x) => (x > 0 && x < 1 && window.PM ? window.PM.plain(x, 3) : fmt(x));
+
   const LAST = {};   // last tools panel per vault, shown while the 30s refresh re-reads it
   const cached = (v) => LAST[v.addr] || "";
 
@@ -72,6 +91,7 @@
     const NO_NEW = PAUSED || v.retired;            // earlier vaults: cancel only
     const on = r[0] && dec.bool(r[0]);
     const e0 = r[1] ? W256(r[1], 0) : 0n, e1 = r[1] ? W256(r[1], 1) : 0n;
+    const due = v.income && v.mine > 0n && (on || e0 || e1) ? incomeNow(v, t0, t1) : null;      // runs beside the reads below
     let orders = [];
     if (C.exits && r[2]) {
       const ids = uintArray(r[2]);
@@ -88,12 +108,16 @@
     const pct = (s) => { const all = v.mine + parked; return all > 0n ? (Number(s * 10000n / all) / 100).toFixed(0) + "%" : "—"; };
     const usdc = !!window.VLIST?.inUsdc(v), shown = (s) => (usdc ? 1 / human(s, t0, t1) : human(s, t0, t1));   // USDC first: price in USDC, so the contract's upper line is the stop-loss
     const priceNow = shown(v.sqrtP), lines = (o) => (usdc ? [o.hi, o.lo] : [o.lo, o.hi]), per = usdc ? [t0, t1] : [t1, t0];
+    const inc = await due, sums = (a, b) => `<b>${small(units(a, t0.dec))} ${esc(t0.sym)} + ${small(units(b, t1.dec))} ${esc(t1.sym)}</b>`;
+    const earned = !inc ? (e0 || e1 ? `Earned, not paid yet: ${sums(e0, e1)}. It can be paid out once you hold shares in your wallet again.` : "")
+      : inc.pay ? `Earned, not paid yet: about ${sums(...inc.pay)}` : inc.none ? "Nothing to pay out yet." : inc.small ? "Too little to pay out yet, compared with the network fee."
+      : e0 || e1 ? `Earned, not paid yet: at least ${sums(e0, e1)}. Newer fees are collected with the next payout.` : "The amount can't be worked out right now. Your fees are collected with the next payout.";
     box.innerHTML = `${box.closest("dialog, .dlg, #dlg") || box.classList.contains("v7in") ? "" : "<h3>Your tools</h3>"}
       ${!v.income || (v.retired && C.v9on && !on && !e0 && !e1) ? `<button class="incToggle" hidden></button>` : `<div class="v7row"><div><b>Pactolus Income</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
         <p class="muted small">${on ? "The fees your shares earn are paid out to you (the keeper sends them weekly, or take them now)." : "Fees compound into your position. Turn this on to have them paid out instead."}${v.v9 && parked > 0n ? " Shares parked in an order earn no income: their fees stay in the vault." : ""}</p>
-        ${on || e0 || e1 ? `<p class="small">Earned, not paid yet: <b>${fmt(units(e0, t0.dec))} ${esc(t0.sym)} + ${fmt(units(e1, t1.dec))} ${esc(t1.sym)}</b></p>` : ""}</div>
+        ${earned ? `<p class="small incDue">${earned}</p>` : ""}</div>
         <div class="v7acts"><button class="btn sm incToggle">${on ? "Turn off" : "Turn on"}</button>
-        ${e0 || e1 ? `<button class="btn sm gold incClaim">Pay out now</button>` : ""}</div></div>`}
+        ${inc?.pay ? `<button class="btn sm gold incClaim">Pay out now</button>` : ""}</div></div>`}
       <div class="v7row"><div><b>Pactolus Stop-Loss / Take-Profit</b>
         <p class="muted small">${v.v9 ? "Sells your share of the vault into one token when the price stays past your line. Not a guaranteed price." : "Exit into one token when the price stays below or above your line."} Now: ${fmt(priceNow)} ${esc(per[0].sym)} per ${esc(per[1].sym)}.${v.retired && C.v9on ? " This older vault takes no new orders; you can cancel yours any time." : PAUSED ? " New orders are paused; you can cancel an existing one any time." : ""}</p>
         ${orders.map((o) => [o, ...lines(o)]).map(([o, lo, hi]) => `<p class="small v7order">${lo ? `stop at ≤ <b>${fmt(shown(lo))}</b>` : ""}${lo && hi ? " · " : ""}${hi ? `take at ≥ <b>${fmt(shown(hi))}</b>` : ""}
@@ -110,8 +134,10 @@
       await sendTx({ to: v.addr, data: S.setIncomeMode + enc.uint(on ? 0n : 1n) });
     }));
     box.querySelector(".incClaim")?.addEventListener("click", () => run(async () => {
+      st("Working out the payout…");
+      const me = W.address, min = (await dryClaim(v, me)).map((x) => x * 97n / 100n);      // as of now, with the same margin as a withdrawal
       st("Confirm in your wallet…");
-      await sendTx({ to: v.addr, data: S.claimIncome + enc.addr(W.address) + enc.uint(0n) + enc.uint(0n) });
+      await sendTx({ to: v.addr, data: claimData(me, min), from: me });
     }));
     box.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => run(async () => {
       st("Confirm in your wallet…");
