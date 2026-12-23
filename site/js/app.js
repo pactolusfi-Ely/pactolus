@@ -614,7 +614,7 @@
       a.classList.toggle("on", k === view || k === backTo);
       const em = a.querySelector("em");
       if (em) em.textContent = loading || (k === "mine" && !W.address) ? "" : n ? n.length : "";
-      if (k === "old") a.hidden = !V9ON && !n.length;
+      if (k === "old") a.hidden = !n.length;
       if (k === "stake") a.hidden = !C.staking;
       if (k === "single") a.hidden = !C.factoryV5;
       if (k === "community") a.hidden = !C.communityFactory;
@@ -636,8 +636,7 @@
     let html;
     LINK_DETAILS = !view.startsWith("v/");
     if (view.startsWith("v/")) html = !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
-    else if (view === "pactolus") html = head(view) + grid(lists.pactolus, V9ON ? "The first vault opens soon." : "No Pactolus vaults yet.")
-      + (V9ON && !W.address ? `<p class="muted old-hint">Used Pactolus before? Older vaults are withdraw only. <a href="#old">Find your shares</a></p>` : "");
+    else if (view === "pactolus") html = head(view) + grid(lists.pactolus, V9ON ? "The first vault opens soon." : "No Pactolus vaults yet.");
     else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet." + (PAUSED ? "" : " Open the first one with the button above."));
     else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet." + (PAUSED ? "" : " Create the first one with the button above: one token, no swap."));
     else if (view === "old") html = head(view) + (V9ON && !W.address ? `<div class="app-empty">Connect a wallet to see what you have in older vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
