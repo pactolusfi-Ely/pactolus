@@ -66,8 +66,8 @@
   /** Fees the last 24h paid while price was inside ±w of today's price. Each ~1h bucket carries the tick
    *  range price moved through and its fees; fees count in proportion to that range's overlap with ours
    *  (a one-tick hour counts fully or not at all). Buckets from before ranges were recorded are scaled in. */
-  function feesInRange(q, w) {
-    const tL = q.tick + Math.log(1 - w) / LN, tH = q.tick + Math.log(1 + w) / LN;
+  function feesInRange(q, w, dn = w) {
+    const tL = q.tick + Math.log(1 - dn) / LN, tH = q.tick + Math.log(1 + w) / LN;
     let known = 0, inFees = 0, unknown = 0, hours = 0, inHours = 0;
     for (const [, lo, hi, f] of q.hours || []) {
       if (lo == null) { unknown += f; continue; }
@@ -79,15 +79,15 @@
   }
 
   /** A new position of `amount` USD over ±w around price, earning its liquidity share of the fees paid
-   *  while price was inside that range. No APR for thin pools. */
-  function plan(q, amount, w) {
-    const sa = q.sp * Math.sqrt(1 - w), sb = q.sp * Math.sqrt(1 + w);
+   *  while price was inside that range. No APR for thin pools. `dn`: how far down it goes, when that is not ±w */
+  function plan(q, amount, w, dn = w) {
+    const sa = q.sp * Math.sqrt(1 - dn), sb = q.sp * Math.sqrt(1 + w);
     const per0 = 1 / q.sp - 1 / sb, per1 = q.sp - sa;                  // raw tokens per unit of L
     const perUsd = per0 * q.u0 + per1 * q.u1;
     if (!(perUsd > 0) || !(amount > 0)) return {};
     const Lnew = amount / perUsd;
     const share = Lnew / (q.L + Lnew);
-    const fr = feesInRange(q, w);
+    const fr = feesInRange(q, w, dn);
     const day = fr.fees * share;
     return { share, day: q.thin ? null : day, apr: q.thin ? null : day * 365 / amount, timeIn: fr.timeIn, rough: fr.rough,
       amt0: Lnew * per0 / 10 ** q.t0.dec, amt1: Lnew * per1 / 10 ** q.t1.dec };

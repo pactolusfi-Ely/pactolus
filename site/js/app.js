@@ -479,13 +479,17 @@
     return { hype, usdc: BigInt(Math.floor(usdc)), usd: p[0] != null && p[1] != null ? usdc / 10 ** tokenCache[v.c0].dec * p[0] + toUnits(hype, tokenCache[v.c1].dec) * p[1] : null };
   }
 
+  /** how far a vault's range goes up and down from its middle: a range twice as high is half as low, not twice */
+  const reach = (v) => { const f = Math.pow(1.0001, (v.upper - v.lower) / 2); return [f - 1, 1 - 1 / f]; };
+  /** the same in words: ±16% for a narrow range, −39% / +65% for a wide one, where the two sides differ */
+  const reachTxt = (v) => { const [up, dn] = reach(v).map((x) => Math.round(x * 100)); return up - dn > 5 ? `−${dn}% / +${up}%` : `±${up}%`; };
+
   /** est. APR for this vault: the shared in-range estimate (PM.plan) at the vault's width, after its performance fee */
   function estApr(v) {
     if (!DEPTH && SNAP) return SNAP.apr[v.addr] ?? null;
     const q = depthOf(v);
     if (!q || q.thin) return null;
-    const w = Math.pow(1.0001, (v.upper - v.lower) / 2) - 1;
-    const r = window.PM.plan(q, Math.max(1000, vaultValue(v) || 0), w);
+    const r = window.PM.plan(q, Math.max(1000, vaultValue(v) || 0), ...reach(v));
     return r.apr == null ? null : r.apr * (1 - v.perf / 10_000);
   }
 
@@ -493,8 +497,7 @@
   function estFor(v, amount) {
     const q = depthOf(v);
     if (!q || !(amount > 0)) return null;
-    const w = Math.pow(1.0001, (v.upper - v.lower) / 2) - 1;
-    const r = window.PM.plan(q, amount, w);
+    const r = window.PM.plan(q, amount, ...reach(v));
     if (r.apr == null) return { thin: true };
     const apr = r.apr * (1 - v.perf / 10_000), tvl = vaultValue(v) || 0;
     return { apr, day: amount * apr / 365, month: amount * apr / 12, share: amount / (tvl + amount), timeIn: r.timeIn };
@@ -708,14 +711,13 @@
     const perShare = !isEmpty(v) && tvl != null ? tvl / Number(v.supply) : null;
     const capUsd = perShare != null ? Number(v.cap) * perShare : null;
     const empty = isEmpty(v), first = firstRoom(v);
-    const widthPct = ((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0);
     const warming = v.cv && !v.cvOpened, wait = waiting(v);
     const opensIn = warming ? Math.max(0, v.cvOpensAt - Date.now() / 1000) : 0;
     const status = v.stranger ? ["out", "Not a Pactolus vault"] : v.retired ? ["soon", "Retired"] : warming ? ["soon", opensIn > 60 ? `Opens in ${opensIn >= 3600 ? Math.floor(opensIn / 3600) + "h " : ""}${Math.ceil(opensIn % 3600 / 60)}m` : "Opening"]
       : wait ? ["soon", wait.badge] : pending ? ["soon", v.v9 ? "Not open yet" : "Awaiting approval"] : v.paused ? ["out", pausedWord] : empty ? ["soon", "New"]
       : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
-      <div class="pair"><h3>${pair(v)}</h3><span class="fee-tag">${vfee(v)} · ±${widthPct}%${detailLink(v)}</span></div>
+      <div class="pair"><h3>${pair(v)}</h3><span class="fee-tag">${vfee(v)} · ${reachTxt(v)}${detailLink(v)}</span></div>
       <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.tag ? `<span class="badge nest" title="Runs on a ${esc(v.tag)} pool">${esc(v.tag)}</span>` : v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.stranger ? `<p class="sub">Not a Pactolus vault: somebody else opened it. Withdraw only here.</p>` : v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
         : PAUSED ? "" : `<p class="depwith"><span>Deposit with</span>${depositWith(v)}</p>`}
