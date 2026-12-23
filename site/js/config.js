@@ -9,6 +9,17 @@ window.PACTOLUS = {
     factory: "0x37CC8642cD80d6a35b98A985A4D98600CB3058BC",        // PactolusFactoryV9     "0x…"
     exits: "0x2fbBcDDfd811911Dc48586f8A2aFC6dd650a71BE",          // PactolusExitsV9       "0x…"   stop-loss / take-profit for V9 vaults
     feeRouter: "0x3aAefef8Ea5C0128Ea3802C417453A4A894BBdd8",      // PactolusFeeRouterV3   "0x…"   where the vaults' performance fee goes
+    // Our vaults on other exchanges, one line each: the name is the tag on the vault, `exits` the stop-loss contract that
+    // belongs to that factory. Only official vaults are listed. Read only with V9 on; a line with a missing or mistyped
+    // part is left out.
+    //   kind: "cl"   v3-style pools (Ramses): PactolusFactoryCL, PactolusExitsCL. Without it: v4-style pools, PactolusFactoryV9.
+    //   vaults: [ ]  the released vaults. One that is not in it is shown nowhere, but it opens at its own address
+    //                (/app#v/0x…) and for wallets that hold shares in it: that is how the first deposit is made before
+    //                everybody else comes. To release a vault, put its address in. Without `vaults` every official one shows.
+    //   { name: "Nest", factory: "0x…", exits: "0x…" },
+    more: [
+      { name: "Ramses", kind: "cl", factory: "0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", exits: "0x62f058236F070F920125937e1A78246a8515EeCd", vaults: [] },
+    ],
   },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
   // To open V9: fill in `v9` above, set this to false and raise config.js?v= on every page. Without V9 it stays true
@@ -90,6 +101,7 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
   if (q.get("v9")) [P.v9.factory, P.v9.exits, P.v9.feeRouter] = q.get("v9").split(",");   // ?v9=factory,exits,feeRouter
+  if (q.has("v9more")) P.v9.more = q.get("v9more").split(";").map((x) => x.split(",")).map(([name, factory, exits, kind, ...vaults]) => ({ name, factory, exits, kind, ...(vaults.length && { vaults: vaults.filter(Boolean) }) }));   // ?v9more=Nest,factory,exits;Ramses,factory,exits,cl,vault,…
   if (q.has("paused")) P.depositsPaused = q.get("paused") !== "0";
 }
 // V9 on or off, and what follows from it. Everything else on the site reads the results.
@@ -97,12 +109,21 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   const P = window.PACTOLUS, isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || "") && !/^0x0{40}$/.test(a);
   P.v9on = [P.v9.factory, P.v9.exits, P.v9.feeRouter].every(isAddr);
   P.oldExits = [];
+  P.v9more = []; P.shown = [];
   if (P.v9on) {
     // all that came before: withdraw only
     P.legacyFactories = [...new Set([P.factory, P.nestFactory, P.communityFactory, P.factoryV5, ...P.moreFactories, ...P.legacyFactories, ...P.olderFactories].filter(Boolean))];
     P.oldExits = [P.exits, ...P.olderExits].filter(Boolean);
     P.retiredNest = P.nestFactory;
-    Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: [], communityFactory: null, nestFactory: null, factoryV5: null });
+    const low = (a) => a.toLowerCase(), taken = new Set([P.v9.factory, ...P.legacyFactories].map(low));
+    for (const m of P.v9.more || []) {
+      const name = String(m?.name || "").replace(/[^\p{L}\p{N} .-]/gu, "").trim().slice(0, 20);
+      if (!name || !isAddr(m.factory) || !isAddr(m.exits) || taken.has(low(m.factory))) { console.warn("config.js: left out an entry of v9.more", m); continue; }
+      taken.add(low(m.factory));
+      P.v9more.push({ name, factory: m.factory, exits: m.exits, kind: m.kind === "cl" ? "cl" : "", vaults: Array.isArray(m.vaults) ? m.vaults.filter(isAddr).map(low) : null });
+    }
+    P.shown = P.v9more.filter((m) => !m.vaults || m.vaults.length);   // exchanges with something to show: only they change texts
+    Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: P.v9more.map((m) => m.factory), communityFactory: null, nestFactory: null, factoryV5: null });
   } else P.depositsPaused = true;
   // The HTML is written for V9 off (paused), so nothing flashes; otherwise swap the texts.
   // data-deposits: "paused" = before V9, "open" = V9 takes deposits, "stopped" = V9 is on but its deposits are paused
@@ -111,5 +132,15 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
     document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = !el.dataset.deposits.split(" ").includes(state); });
     document.querySelectorAll("[data-v9]").forEach((el) => { el.hidden = el.dataset.v9 !== "on"; });
     document.querySelectorAll("[data-v9-addr]").forEach((el) => { el.textContent = P.v9[el.dataset.v9Addr]; });
+    // "Uniswap v4" in a text about all our vaults: <span data-venues="or">Uniswap v4</span> -> "Uniswap v4 or Ramses"
+    document.querySelectorAll("[data-venues]").forEach((el) => {
+      const n = [el.textContent, ...P.shown.map((m) => m.name)], last = n.pop();
+      if (n.length) el.textContent = el.dataset.venues === "list" ? `, ${n.join(", ")} and ${last}` : `${n.join(", ")} ${el.dataset.venues} ${last}`;
+    });
+    document.querySelectorAll("[data-on]").forEach((el) => { el.hidden = !P.shown.some((m) => m.name === el.dataset.on); });   // about one exchange only
+    document.querySelectorAll("[data-v9-more]").forEach((row) => row.before(...P.shown.flatMap((m) => [[`PactolusFactory${m.kind === "cl" ? "CL" : ""}`, `current vaults on ${m.name}`, m.factory], [`PactolusExits${m.kind === "cl" ? "CL" : "V9"}`, `Stop-Loss / Take-Profit for them`, m.exits]].map(([t, what, a]) => {
+      const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), code = document.createElement("code");
+      th.textContent = `${t} (${what})`; code.textContent = a; td.append(code); tr.append(th, td); return tr;
+    }))));
   }
 }

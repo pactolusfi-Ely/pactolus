@@ -216,6 +216,8 @@
     name: "0x06fdde03", symbol: "0x95d89b41", balanceOf: "0x70a08231", performanceFeeBps: "0xb9d4e879",
     refUpdatedAt: "0x3b0b3260", maxRefAge: "0x777a8e5b", pendingFees: "0x224438d1",
     allowance: "0xdd62ed3e", approve: "0x095ea7b3", deposit: "0xfad3cc4b", withdraw: "0xd331bef7",
+    // our vaults on v3-style pools (kind "cl")
+    pool: "0x16f0115b", params: "0xcff0ab96", withdrawCL: "0x1708deda",
     decimals: "0x313ce567",
     // v4 vaults + factory
     limitLower: "0x51e87af7", limitUpper: "0x0f35bcac", limitLiquidity: "0xde961d93", creator: "0x02d05d3f",
@@ -391,7 +393,7 @@
 
   /** while deposits are paused, no page can send a vault deposit, a new vault or a new stop-loss order, whatever button started it */
   const PAUSED_CALLS = new Set([SEL.deposit, SEL.createVault, SEL.createVaultFor, SEL.createLaunchVault, SEL.createLaunchVault52].filter(Boolean));
-  const EXIT_PLACE = "0x2a3a5718", EXIT_PLACE_V9 = "0x74616c4d";
+  const EXIT_PLACE = "0x2a3a5718", EXIT_PLACE_V9 = "0x74616c4d", EXIT_PLACE_CL = "0x8560b11e";
   function checkPaused(to, data) {
     const sel = String(data || "").slice(0, 10).toLowerCase();
     if (C.v9on) {   // V9: deposits only into our own V9 vaults (app.js fills the list), never anywhere else; orders only for V9
@@ -400,7 +402,7 @@
       if (sel === EXIT_PLACE) throw new Error("This vault takes no new orders. Nothing was sent.");
     }
     if (!C.depositsPaused) return;
-    if (sel === EXIT_PLACE_V9) throw new Error("New stop-loss / take-profit orders are paused.");
+    if (sel === EXIT_PLACE_V9 || sel === EXIT_PLACE_CL) throw new Error("New stop-loss / take-profit orders are paused.");
     if (PAUSED_CALLS.has(sel)) throw new Error("Deposits paused.");
     if (sel === EXIT_PLACE && C.exits && String(to).toLowerCase() === C.exits.toLowerCase()) throw new Error("New stop-loss / take-profit orders are paused.");
   }

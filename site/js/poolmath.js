@@ -104,7 +104,7 @@
         const tokens = { "0x0000000000000000000000000000000000000000": { sym: "HYPE", dec: 18, usd: data.hypeUsd } };
         for (const p of pools) for (const t of [p.t0, p.t1]) tokens[t.addr.toLowerCase()] = { sym: t.sym, dec: t.dec, usd: t.hype * data.hypeUsd };
         const byId = (id) => id && pools.find((p) => p.id === id || p.id.startsWith(id));
-        return { data, pools, byId, tokens };
+        return { data, pools, byId, tokens, cl: (data.cl || []).map((p) => prep(p, data.hypeUsd)) };   // cl: v3-style pools our vaults are in
       });
     return depthP;
   }

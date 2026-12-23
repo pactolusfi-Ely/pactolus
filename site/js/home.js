@@ -31,7 +31,7 @@
   new MutationObserver(() => {
     const rows = [...list.querySelectorAll(".mini-row")], held = rows.filter((r) => /[1-9]/.test(r.children[2].textContent));
     if (!rows.length) return;
-    rows.forEach((r, i) => { r.hidden = held.length ? !held.includes(r) : i > 3; });
+    rows.forEach((r, i) => { r.hidden = held.length && !window.PACTOLUS.shown.length ? !held.includes(r) : i > 3; });   // with V9 on several exchanges a new one shows from the start
     rows.forEach((r) => {   // the column already says "Deposits"; say what period each rate covers
       r.children[2].textContent = r.children[2].textContent.replace(" deposited", "");
       const a = r.children[3], real = / 7d$/.test(a.textContent), rate = a.textContent.replace(/ 7d$/, "");

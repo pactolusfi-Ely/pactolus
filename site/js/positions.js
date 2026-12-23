@@ -178,6 +178,12 @@
     const f = ["c0", "c1", "fee", "lower", "upper", "sqrtPrice", "totals", "supply", "paused", "pending", "perf"];
     const r = await calls(vaults.flatMap((v) => [...f.map((k) => [v, VSEL[k]]), [v, VSEL.bal + me.slice(2).padStart(64, "0")]]));
     const n = f.length + 1, out = [];
+    // a vault on a v3-style pool has no fee() of its own: its pool says what it is right now
+    const cl = vaults.filter((v, i) => all[i].kind === "cl"), poolFee = {};
+    if (cl.length) {
+      const p = await calls(cl.map((v) => [v, E.SEL.pool])), known = cl.filter((v, i) => p[i]);
+      (await calls(known.map((v) => [E.dec.addr(p[cl.indexOf(v)]), VSEL.fee]))).forEach((x, i) => { poolFee[known[i]] = x; });
+    }
     vaults.forEach((v, i) => {
       const x = Object.fromEntries(f.map((k, j) => [k, r[i * n + j]]));
       let mine = r[i * n + f.length] ? E.dec.uint(r[i * n + f.length]) : 0n;
@@ -185,11 +191,12 @@
       if (!mine && !parked) return;
       mine += parked;                                                  // shares parked in a stop-loss order are still yours
       if (!x.supply || !x.sqrtPrice || !x.totals) return;
-      const supply = E.dec.uint(x.supply);
-      out.push({ addr: v, mine, parked, supply, c0: E.dec.addr(x.c0), c1: E.dec.addr(x.c1), fee: Number(E.dec.uint(x.fee)),
+      const supply = E.dec.uint(x.supply), isCl = all[i].kind === "cl";
+      out.push({ addr: v, mine, parked, supply, c0: E.dec.addr(x.c0), c1: isCl && E.dec.addr(x.c1) === (C.whype || "").toLowerCase() ? NATIVE : E.dec.addr(x.c1),   // HYPE goes in and comes out, the vault wraps it
+        fee: isCl ? null : Number(E.dec.uint(x.fee)), feeNow: poolFee[v] ? `${+(Number(E.dec.uint(poolFee[v])) / 1e4).toFixed(4)}%` : "",
         lower: Number(E.dec.int(x.lower)), upper: Number(E.dec.int(x.upper)), tick: Number(E.dec.int(x.sqrtPrice, 1)),
         a0: supply ? E.dec.uint(x.totals, 0) * mine / supply : 0n, a1: supply ? E.dec.uint(x.totals, 1) * mine / supply : 0n,
-        retired: legacy.has(v.toLowerCase()), stranger: C.v9on && !all[i].old && !all[i].official, single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
+        v9: C.v9on && !all[i].old, tag: all[i].tag, retired: legacy.has(v.toLowerCase()), stranger: C.v9on && !all[i].old && !all[i].official, single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
         perf: x.perf ? Number(E.dec.uint(x.perf)) : 1000 });
     });
     await ensureTokens(out.flatMap((v) => [v.c0, v.c1]));
@@ -208,29 +215,32 @@
   /** the vault's current range vs today's price, same bar as on direct positions */
   function vaultRange(v) {
     const { t0, t1 } = v;
-    const pr = (t) => LP.sqrtAtTick(t) ** 2 * 10 ** (t0.dec - t1.dec);
-    const span = v.upper - v.lower, left = v.lower - span / 2, at = (t) => Math.max(0, Math.min(100, (t - left) / (span * 2) * 100));
-    return `<div class="range" title="Vault range ${num(pr(v.lower))} – ${num(pr(v.upper))} ${esc(t1.sym)} per ${esc(t0.sym)}">
-        <div class="band" style="left:${at(v.lower)}%;width:${at(v.upper) - at(v.lower)}%"></div>
+    const usdc = window.VLIST.inUsdc(v);                                // prices in USDC, as in the app
+    const pr = (t) => { const p = LP.sqrtAtTick(t) ** 2 * 10 ** (t0.dec - t1.dec); return usdc ? 1 / p : p; };
+    const span = v.upper - v.lower, left = v.lower - span / 2, at = (t) => { const x = Math.max(0, Math.min(100, (t - left) / (span * 2) * 100)); return usdc ? 100 - x : x; };
+    const [lo, hi, q, base] = usdc ? [v.upper, v.lower, t0, t1] : [v.lower, v.upper, t1, t0];
+    return `<div class="range" title="Vault range ${num(pr(lo))} – ${num(pr(hi))} ${esc(q.sym)} per ${esc(base.sym)}">
+        <div class="band" style="left:${at(lo)}%;width:${at(hi) - at(lo)}%"></div>
         <div class="now${PM.edge(at(v.tick))}" style="left:${at(v.tick)}%" data-l="${num(pr(v.tick))}"></div></div>
-      <p class="note muted range-cap">Range ${num(pr(v.lower))} – ${num(pr(v.upper))} ${esc(t1.sym)} per ${esc(t0.sym)} · now ${num(pr(v.tick))}</p>`;
+      <p class="note muted range-cap">Range ${num(pr(lo))} – ${num(pr(hi))} ${esc(q.sym)} per ${esc(base.sym)} · now ${num(pr(v.tick))}</p>`;
   }
 
   function vaultCard(v) {
-    const { t0, t1 } = v, share = Number(v.mine) / Number(v.supply || 1n);
+    const both = (f) => (window.VLIST.inUsdc(v) ? [f(v.t1, 1), f(v.t0, 0)] : [f(v.t0, 0), f(v.t1, 1)]);   // HYPE / USDC, also when the pool has USDC first
+    const share = Number(v.mine) / Number(v.supply || 1n);
     return `<article class="vault pos">
-      <div class="pair"><h3>${esc(t0.sym)}/${esc(t1.sym)}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
+      <div class="pair"><h3>${both((t) => esc(t.sym)).join("/")}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
       <p class="sub">${v.stranger ? "Not a Pactolus vault: somebody else opened it. You can withdraw in the app any time." : v.retired ? "Older vault version, withdraw only. Take your funds out in the app" + (window.PACTOLUS.depositsPaused || window.PACTOLUS.v9on ? " any time." : " and deposit into a current vault.")
         : v.single ? `Pactolus single-sided vault · Uniswap v4 ${feeLabel(v.fee)}`
-        : `Pactolus vault · Uniswap v4 ${feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
+        : `Pactolus vault · ${v.tag ? esc(v.tag) : "Uniswap v4"} ${v.fee == null ? v.feeNow : feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
       ${vaultRange(v)}
       <dl class="kv">
         <div><dt>Value</dt><dd>${usd(v.value)}</dd></div>
         <div><dt>Your share</dt><dd>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%${v.parked > 0n ? `<small> · ${v.parked === v.mine ? "all" : "part"} parked in an order</small>` : ""}</dd></div>
-        <div><dt>Holding</dt><dd class="small-dd">${amt(human(v.a0, t0.dec))} ${esc(t0.sym)}<br>${amt(human(v.a1, t1.dec))} ${esc(t1.sym)}</dd></div>
+        <div><dt>Holding</dt><dd class="small-dd">${both((t, k) => `${amt(human(k ? v.a1 : v.a0, t.dec))} ${esc(t.sym)}`).join("<br>")}</dd></div>
         <div><dt>Fees earned</dt><dd>${v.feeValue == null ? "—" : v.feeValue > 0 && v.feeValue < 0.0001 ? "&lt;$0.0001" : v.feeValue > 0 && v.feeValue < 0.01 ? "$" + PM.plain(v.feeValue, 2) : usd(v.feeValue)}</dd></div>
       </dl>
-      ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${amt(human(v.fees.f0, t0.dec))} ${esc(t0.sym)} + ${amt(human(v.fees.f1, t1.dec))} ${esc(t1.sym)}.
+      ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${both((t, k) => `${amt(human(k ? v.fees.f1 : v.fees.f0, t.dec))} ${esc(t.sym)}`).join(" + ")}.
         They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : ""}
       <div class="acts">${v.retired ? "" : window.PACTOLUS.depositsPaused ? `<button type="button" class="btn dep-off" disabled>Deposits paused</button>` : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
     </article>`;

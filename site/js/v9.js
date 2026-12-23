@@ -15,12 +15,14 @@
     if (x.passes) { v.nine.passes = dec.bool(x.passes); v.nine.why = "0x" + x.passes.slice(66, 74); }
     if (x.mark) v.nine.mark = dec.uint(x.mark);
   }
-  /** what each vault's price check says about the pool's price just read (kept in v.raw as well) */
-  async function check(vaults) {
+  /** what each vault's price check says about the pool's price just read (kept in v.raw as well).
+   *  `more`: calls of the caller that go along; their answers come back */
+  async function check(vaults, more = []) {
     const ok = vaults.filter((v) => v.nine);
-    if (!ok.length) return;
-    const c = await batchCall(ok.flatMap((v) => [{ to: v.nine.oracle, data: PASSES + enc.addr(v.addr) + enc.uint(v.sqrtP) }, { to: v.nine.oracle, data: MARKS + enc.addr(v.addr) }]));
+    if (!ok.length && !more.length) return [];
+    const c = await batchCall([...ok.flatMap((v) => [{ to: v.nine.oracle, data: PASSES + enc.addr(v.addr) + enc.uint(v.sqrtP) }, { to: v.nine.oracle, data: MARKS + enc.addr(v.addr) }]), ...more]);
     ok.forEach((v, i) => { v.raw.passes = c[2 * i]; v.raw.mark = c[2 * i + 1]; take(v, v.raw, v.nine.now); });
+    return c.slice(2 * ok.length);
   }
   const clock = (n) => n.now + Math.floor((Date.now() - n.readAt) / 1000);
 

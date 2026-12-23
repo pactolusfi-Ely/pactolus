@@ -153,8 +153,8 @@
   async function readState(list, orders = ORDERS) {
     const calls = [], me = W.address, ours = (e) => V9ON && !e.old && e.official;
     for (const e of list) {
-      const a = e.addr;
-      for (const f of VAULT_FIELDS) calls.push({ to: a, data: SEL[f] });
+      const a = e.addr, q = e.kind === "cl" ? { ...SEL, ...CL_ASK } : SEL;
+      for (const f of VAULT_FIELDS) calls.push({ to: a, data: q[f] });
       calls.push({ to: a, data: SEL.balanceOf + enc.addr(me || NATIVE) });
     }
     // our own V9 vaults: their prices, and whether the factory still calls them official
@@ -176,31 +176,44 @@
       cfVaults.forEach((a, i) => cfInfo.set(a, { opened: !!(r[base + 1 + 2 * i] && dec.bool(r[base + 1 + 2 * i])),
         opensAt: Number(u(r[base + 2 + 2 * i], 0n)) + warm }));
     }
+    const pools = [];                                                   // v3-style pools: their fee can change any time, so the pool itself is asked
     const out = list.map((entry, i) => {
-      const x = Object.fromEntries(VAULT_FIELDS.map((f, j) => [f, r[i * n + j]])), v = decode(entry, x, r[i * n + n - 1], me, orders, cfInfo);
+      const x = Object.fromEntries(VAULT_FIELDS.map((f, j) => [f, r[i * n + j]])), dev = entry.kind === "cl" ? fromCL(x) : null, v = decode(entry, x, r[i * n + n - 1], me, orders, cfInfo);
+      if (dev && v.ok) pools.push(v);
       if (!ours(entry)) return v;
       const at = nine + 1 + own.indexOf(entry) * (S9.length + 1), said = r[at + S9.length];
       if (said && !dec.bool(said)) return { ok: true, gone: true, addr: entry.addr };   // not ours, or not any more: whatever a snapshot said
       if (!said || !v.ok) return { ok: false };
       S9.forEach((f, j) => { x[f] = r[at + j]; });
+      if (dev) x.maxDev = dev;
       x.now = r[nine];
       V9.take(v, x, r[nine] ? Number(dec.uint(r[nine])) : null);
       return v;
     });
-    if (own.length) await V9.check(out.filter((v) => v.ok && v.nine));
+    const fees = own.length || pools.length ? await V9.check(out.filter((v) => v.ok && v.nine), pools.map((v) => ({ to: v.pool, data: SEL.fee }))) : [];
+    pools.forEach((v, i) => { if (fees[i]) { v.raw.fee = fees[i]; v.fee = Number(dec.uint(fees[i])); } else v.ok = false; });
     return out;
+  }
+  // a vault on a v3-style pool has no fee(), hooks() or maxRefAge() of its own: ask for its pool and its settings in their place
+  const CL_ASK = { fee: SEL.pool, hooks: SEL.params }, WHYPE = (C.whype || "").toLowerCase();
+  function fromCL(x) {
+    const w = (i) => (x.hooks && x.hooks.length >= 2 + 64 * 8 ? "0x" + x.hooks.slice(2 + 64 * i, 66 + 64 * i) : null), dev = w(1);
+    Object.assign(x, { pool: x.fee, fee: null, maxRefAge: w(0), hooks: null });
+    return dev || "0x" + "0".repeat(64);
   }
 
   const NEST = (C.nestFactory || C.retiredNest || "").toLowerCase();
   /** one vault from its raw answers (x: name -> hex): read just now, or kept in a snapshot. `me`: whose shares `mine` is */
   function decode(entry, x, mine, me, all = [], cfInfo = new Map()) {
-    if (VAULT_FIELDS.slice(0, 1).concat("lower", "upper", "sqrtPrice", "getTotalAmounts").some((f) => !x[f])) return { ok: false, stranger: V9ON && !entry.old && !entry.official };
+    const cl = entry.kind === "cl";
+    if ((cl && !(x.pool && x.maxRefAge)) || VAULT_FIELDS.slice(0, 1).concat("lower", "upper", "sqrtPrice", "getTotalAmounts").some((f) => !x[f])) return { ok: false, stranger: V9ON && !entry.old && !entry.official };
     const a = entry.addr, orders = all.filter((o) => o.vault === a);
     return {
       raw: x, me,
       entry, addr: a,
-      c0: dec.addr(x.currency0), c1: dec.addr(x.currency1),
-      fee: Number(dec.uint(x.fee)), ts: Number(dec.int(x.tickSpacing)), hooks: x.hooks ? dec.addr(x.hooks) : NATIVE,
+      c0: dec.addr(x.currency0), c1: cl && dec.addr(x.currency1) === WHYPE ? NATIVE : dec.addr(x.currency1),   // cl: HYPE goes in and comes out, the vault wraps it
+      cl, pool: cl ? dec.addr(x.pool) : null, hidden: entry.hidden,
+      fee: x.fee || !cl ? Number(dec.uint(x.fee)) : null, ts: Number(dec.int(x.tickSpacing)), hooks: x.hooks ? dec.addr(x.hooks) : NATIVE,
       lower: Number(dec.int(x.lower)), upper: Number(dec.int(x.upper)),
       total0: dec.uint(x.getTotalAmounts, 0), total1: dec.uint(x.getTotalAmounts, 1),
       supply: dec.uint(x.totalSupply), sqrtP: dec.uint(x.sqrtPrice, 0), tick: Number(dec.int(x.sqrtPrice, 1)),
@@ -211,7 +224,8 @@
       orders, parked: orders.reduce((t, o) => t + o.shares, 0n),
       // with V9 on, a vault that is not an official V9 one is withdraw only, whoever opened it
       retired: entry.old || (V9ON && !entry.official), stranger: V9ON && !entry.old && !entry.official, v9: V9ON && !entry.old,
-      v4: !!(x.limitLower && x.creator),
+      exits: entry.exits, tag: entry.tag,
+      v4: !!(x.limitLower && (x.creator || cl)),
       limitLower: x.limitLower ? Number(dec.int(x.limitLower)) : 0, limitUpper: x.limitUpper ? Number(dec.int(x.limitUpper)) : 0,
       limitL: x.limitLiquidity ? dec.uint(x.limitLiquidity) : 0n, creator: x.creator ? dec.addr(x.creator) : null,
       official: entry.official,
@@ -220,7 +234,7 @@
       mode: x.mode ? Number(dec.uint(x.mode)) : (x.trailing && dec.bool(x.trailing) ? 2 : 0), closed: !!(x.closed && dec.bool(x.closed)),
       buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
       buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
-      anyRatio: !!x.pricer, v7: !!x.module,
+      anyRatio: !!x.pricer || cl, v7: !!x.module, income: !!x.module && !cl,
       nest: !!NEST && entry.factory.toLowerCase() === NEST,
       cv: cfInfo.has(a), cvOpened: cfInfo.get(a)?.opened ?? false, cvOpensAt: cfInfo.get(a)?.opensAt ?? 0,
       ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
@@ -238,7 +252,9 @@
   let FILES = false, LATE = false;                  // the data files are in; the live numbers keep us waiting
   let run = 0, shownRun = 0, namedAt = 0;
   const KEEP = "pactolus.vaults", ADDR = /^0x[0-9a-f]{40}$/, SCAN = 10 * 60_000;
-  const ourEntry = (addr) => ({ addr, factory: C.factory, old: false, official: true });
+  const ourEntry = VLIST.entry;                     // (address, factory)
+  let HIDDEN = [];                                  // official, but not released in config.js
+  const byLink = (addr) => location.hash.slice(1).toLowerCase() === "v/" + addr;
   /** are this wallet's amounts in the vault known? */
   const known = (v) => !v.snap && v.me === W.address;
   const restOpen = () => !!W.address && !(restDone && restFor === W.address);
@@ -248,10 +264,11 @@
   /** list: [{ addr, raw }], at: when it was taken (s), tok: address -> { sym, dec } */
   function fromSnapshot(list, at, tok) {
     const out = [];
-    for (const { addr, raw } of list || []) try {
-      if (!ADDR.test(addr) || !raw || Object.values(raw).some((x) => x != null && !/^0x([0-9a-f]{64}){1,12}$/.test(x))) continue;
-      const v = decode(ourEntry(addr), raw, null, null);
-      if (!v.ok || ![v.c0, v.c1].every((a) => tokenCache[a] || (tok[a] && Number.isInteger(tok[a].dec)))) continue;
+    for (const { addr, factory, raw } of list || []) try {
+      const entry = ADDR.test(addr) && ourEntry(addr, factory || C.factory);
+      if (!entry || entry.hidden || !raw || Object.values(raw).some((x) => x != null && !/^0x([0-9a-f]{64}){1,12}$/.test(x))) continue;
+      const v = decode(entry, raw, null, null);
+      if (!v.ok || v.fee == null || ![v.c0, v.c1].every((a) => tokenCache[a] || (tok[a] && Number.isInteger(tok[a].dec)))) continue;
       for (const a of [v.c0, v.c1]) tokenCache[a] ||= { sym: String(tok[a].sym), dec: tok[a].dec, snap: true };
       V9.take(v, raw, raw.now ? Number(dec.uint(raw.now)) : at);
       out.push(Object.assign(v, { snap: at }));
@@ -262,7 +279,7 @@
     try {
       const usdOf = {}, tok = {}, apr = {};
       for (const v of LIVE) { for (const a of [v.c0, v.c1]) { usdOf[a] = priceUsd(a); tok[a] = { sym: tokenCache[a].sym, dec: tokenCache[a].dec }; } apr[v.addr] = estApr(v); }
-      localStorage.setItem(KEEP, JSON.stringify({ factory: C.factory, at: Math.floor(Date.now() / 1000), list: LIVE.map((v) => ({ addr: v.addr, raw: v.raw })), usd: usdOf, tok, apr, stats: LIVE.map((v) => STATS[v.addr]).filter(Boolean) }));
+      localStorage.setItem(KEEP, JSON.stringify({ factory: C.factory, at: Math.floor(Date.now() / 1000), list: LIVE.filter((v) => !v.hidden).map((v) => ({ addr: v.addr, factory: v.entry.factory, raw: v.raw })), usd: usdOf, tok, apr, stats: LIVE.map((v) => STATS[v.addr]).filter(Boolean) }));
     } catch {}
   }
   function kept() {
@@ -283,7 +300,7 @@
     try {
       const d = await (statsAsked || !C.stats ? fetch("data/stats.json", { cache: "no-store" }).then((r) => r.json()) : C.stats), list = d.vaults?.list || [];
       useStats(list);
-      CARDS = { at: d.updated, list: list.filter((x) => x.card).map((x) => ({ addr: x.vault.toLowerCase(), raw: x.card })) };
+      CARDS = { at: d.updated, list: list.filter((x) => x.card).map((x) => ({ addr: x.vault.toLowerCase(), factory: x.factory || C.factory, raw: x.card })) };
     } catch {} finally { statsAsked = true; }
   }
   /** a first visit starts from the indexer's file, a later one takes it when it is newer than what the browser kept */
@@ -297,31 +314,35 @@
   function merge() {
     const rank = (v) => (v.retired ? 3 : v.launch ? 2 : v.v4 && !v.official ? 1 : 0);
     VAULTS = [...LIVE, ...(restFor === W.address ? REST.filter((v) => !LIVE.some((o) => o.addr === v.addr)) : [])]
-      .sort((a, b) => rank(a) - rank(b) || (b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));
-    C.listed = LIVE.map((v) => v.addr);
+      .sort((a, b) => rank(a) - rank(b) || (C.shown.length ? (vaultValue(b) || 0) - (vaultValue(a) || 0) : b.supply > a.supply ? 1 : b.supply < a.supply ? -1 : 0));   // on different exchanges shares cannot be compared, dollars can
+    C.listed = LIVE.filter((v) => !v.hidden).map((v) => v.addr);
+    C.openVaults = new Set(VAULTS.filter((v) => v.v9 && v.official && !v.snap).map((v) => v.addr));   // the only ones sendTx lets a deposit through to
   }
   const draw = () => { merge(); if (FILES || SNAP || !VAULTS.length) renderVaults(); };
 
   async function live(me, orders, mine) {
     const names = Date.now() - namedAt > SCAN ? VLIST.named().then((x) => { namedAt = Date.now(); return x; }) : Promise.resolve([]);
     names.catch(() => {});
-    const take = async (addrs, had) => {
+    const take = async (list, had) => {
       const toks = tokens(LIVE.flatMap((v) => [v.c0, v.c1]));           // from a snapshot: confirmed along the way
       toks.catch(() => {});
-      const next = await readState(addrs.map(ourEntry), orders);
-      if (next.some((v) => !v.ok)) throw new Error("busy");
-      const all = [...had, ...next.filter((v) => !v.gone)];
+      const next = await readState(list, orders);
+      if (next.some((v, i) => !v.ok && !list[i].tag)) throw new Error("busy");
+      // a vault on another exchange that gives no answer does not hold up the rest: as it was, until the next round
+      const all = [...had, ...next.map((v, i) => (v.ok ? v : LIVE.find((o) => o.addr === list[i].addr))).filter((v) => v && !v.gone)];
       if (next.some((v) => v.gone)) scanAt = 0;                         // look whether this wallet holds it
       await toks; await tokens(all.flatMap((v) => [v.c0, v.c1]));
       if (mine < shownRun) return all;                                  // a later round was quicker
       shownRun = mine; LIVE = all; LATE = false; vaultTries = 0;
-      C.openVaults = new Set(all.map((v) => v.addr));                   // the only ones sendTx lets a deposit through to
       NONE = false; draw(); if (POOLS) keep();
       return all;
     };
-    const addrs = [...new Set([...LIVE.map((v) => v.addr), ...(shownRun ? [] : CARDS?.list || []).map((x) => x.addr).filter((a) => ADDR.test(a))])];   // where to look; the factory says whether each is ours
-    let all = addrs.length ? await take(addrs, []) : [];
-    const more = (await names).filter((a) => !addrs.includes(a));
+    const seen = new Map([...LIVE.map((v) => v.entry), ...(shownRun ? [] : CARDS?.list || []).map((x) => ADDR.test(x.addr) && ourEntry(x.addr, x.factory)), ...HIDDEN]
+      .filter((e) => e && (!e.hidden || byLink(e.addr))).map((e) => [e.addr, e]));   // where to look; the factory says whether each is ours
+    let all = seen.size ? await take([...seen.values()], []) : [];
+    const said = await names;
+    if (said.length) HIDDEN = said.filter((e) => e.hidden);
+    const more = said.filter((e) => !seen.has(e.addr) && (!e.hidden || byLink(e.addr)));
     if (more.length) all = await take(more, all);
     if (!all.length && mine >= shownRun) { shownRun = mine; LIVE = []; NONE = true; LATE = false; draw(); }
   }
@@ -330,7 +351,7 @@
   async function rest(me, orders) {
     const add = async () => {
       if (W.address !== me) return;
-      const list = VLIST.wanted((await orders).map((o) => o.vault)).filter((x) => !x.official), next = await readState(list, orders);
+      const list = VLIST.wanted((await orders).map((o) => o.vault)).filter((x) => !x.official || x.hidden), next = await readState(list, orders);
       if (next.some((v) => !v.ok && !v.stranger)) throw new Error("busy");
       const got = next.filter((v) => v.ok && v.mine + v.parked > 0n);
       await tokens(got.flatMap((v) => [v.c0, v.c1]));
@@ -421,6 +442,13 @@
 
   const tickPrice = (t, d0, d1) => Math.pow(1.0001, t) * 10 ** (d0 - d1);
 
+  /** a price range as "low – high X per Y"; a V9 vault that starts with USDC shows its prices in USDC */
+  function pxAt(v, t) { const p = tickPrice(t, tokenCache[v.c0].dec, tokenCache[v.c1].dec); return VLIST.inUsdc(v) ? 1 / p : p; }
+  function pxRange(v, lower, upper) {
+    const u = VLIST.inUsdc(v), [a, b] = u ? [upper, lower] : [lower, upper], [q, base] = u ? [v.c0, v.c1] : [v.c1, v.c0];
+    return `${num(pxAt(v, a))} – ${num(pxAt(v, b))} ${esc(tokenCache[q].sym)} per ${esc(tokenCache[base].sym)}`;
+  }
+
   function vaultValue(v) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const p0 = priceUsd(v.c0), p1 = priceUsd(v.c1);
@@ -433,10 +461,28 @@
       (p.hooks || NATIVE) === v.hooks);
   }
 
+  /** the pool's liquidity and last 24 hours from depth.json. v3-style pools have a list of their own there */
+  const depthOf = (v) => (v.cl ? DEPTH?.cl?.find((p) => p.id === v.pool)
+    : DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && (p.hooks || NATIVE) === v.hooks));
+  /** the vault's swap fee; on a v3-style pool the exchange can change it, so it has more digits */
+  const vfee = (v) => (v.cl ? `${+(v.fee / 1e4).toFixed(4)}%` : feeLabel(v.fee));
+  /** the pair the way people say it: HYPE / USDC, also when the pool has USDC first. two(): something for each token, in that order */
+  const order = (v) => (VLIST.inUsdc(v) ? [1, 0] : [0, 1]);
+  const two = (v, f, sep) => order(v).map((k) => f(tokenCache[k ? v.c1 : v.c0], k)).join(sep);
+  const pair = (v, sep = " / ") => two(v, (t) => esc(t.sym), sep);
+  /** an empty vault takes one HYPE per share, with the USDC that belongs to it: what its cap leaves room for. { hype, usdc (raw), usd } */
+  function firstRoom(v) {
+    if (!v.cl || v.c1 !== NATIVE || v.supply > 1000n || v.cap <= v.supply) return null;
+    const sp = Number(v.sqrtP) / 2 ** 96, x0 = 1 / sp - 1 / Math.pow(1.0001, v.upper / 2), x1 = sp - Math.pow(1.0001, v.lower / 2);
+    if (!(x0 > 0 && x1 > 0)) return null;
+    const hype = v.cap - v.supply, usdc = Number(hype) * x0 / x1, p = [priceUsd(v.c0), priceUsd(v.c1)];
+    return { hype, usdc: BigInt(Math.floor(usdc)), usd: p[0] != null && p[1] != null ? usdc / 10 ** tokenCache[v.c0].dec * p[0] + toUnits(hype, tokenCache[v.c1].dec) * p[1] : null };
+  }
+
   /** est. APR for this vault: the shared in-range estimate (PM.plan) at the vault's width, after its performance fee */
   function estApr(v) {
     if (!DEPTH && SNAP) return SNAP.apr[v.addr] ?? null;
-    const q = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && (p.hooks || NATIVE) === v.hooks);
+    const q = depthOf(v);
     if (!q || q.thin) return null;
     const w = Math.pow(1.0001, (v.upper - v.lower) / 2) - 1;
     const r = window.PM.plan(q, Math.max(1000, vaultValue(v) || 0), w);
@@ -445,7 +491,7 @@
 
   /** what `amount` USD in this vault would have earned over the last 24h, after the performance fee */
   function estFor(v, amount) {
-    const q = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && (p.hooks || NATIVE) === v.hooks);
+    const q = depthOf(v);
     if (!q || !(amount > 0)) return null;
     const w = Math.pow(1.0001, (v.upper - v.lower) / 2) - 1;
     const r = window.PM.plan(q, amount, w);
@@ -471,13 +517,12 @@
     const lo = hasLimit ? Math.min(v.lower, v.limitLower) : v.lower, hi = hasLimit ? Math.max(v.upper, v.limitUpper) : v.upper;
     const span = (hi - lo) * 2;
     const left = lo - span / 4;
-    const at = (t) => Math.max(0, Math.min(100, (t - left) / span * 100));
-    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
-    const px = tickPrice(v.tick, t0.dec, t1.dec);
-    return `<div class="range" title="Range ${num(tickPrice(v.lower, t0.dec, t1.dec))} – ${num(tickPrice(v.upper, t0.dec, t1.dec))} ${esc(t1.sym)} per ${esc(t0.sym)}">
-      <div class="band${hasLimit ? " over" : ""}" style="left:${at(v.lower)}%;width:${at(v.upper) - at(v.lower)}%"></div>
-      ${hasLimit ? `<div class="band limit" style="left:${at(v.limitLower)}%;width:${at(v.limitUpper) - at(v.limitLower)}%" title="Reserve range ${num(tickPrice(v.limitLower, t0.dec, t1.dec))} – ${num(tickPrice(v.limitUpper, t0.dec, t1.dec))}: the leftover token waits here, next to the price, and earns fees when trades cross it"></div>` : ""}
-      <div class="now${window.PM.edge(at(v.tick))}" style="left:${at(v.tick)}%" data-l="${num(px)}"></div></div>`;
+    const flip = VLIST.inUsdc(v), at = (t) => { const x = Math.max(0, Math.min(100, (t - left) / span * 100)); return flip ? 100 - x : x; };
+    const band = (a, b) => `left:${flip ? at(b) : at(a)}%;width:${Math.abs(at(b) - at(a))}%`;
+    return `<div class="range" title="Range ${pxRange(v, v.lower, v.upper)}">
+      <div class="band${hasLimit ? " over" : ""}" style="${band(v.lower, v.upper)}"></div>
+      ${hasLimit ? `<div class="band limit" style="${band(v.limitLower, v.limitUpper)}" title="Reserve range ${pxRange(v, v.limitLower, v.limitUpper).replace(/( – \S+).*/, "$1")}: the leftover token waits here, next to the price, and earns fees when trades cross it"></div>` : ""}
+      <div class="now${window.PM.edge(at(v.tick))}" style="left:${at(v.tick)}%" data-l="${num(pxAt(v, v.tick))}"></div></div>`;
   }
 
   /** since launch: one share now vs just holding the launch token mix (both at today's prices) */
@@ -520,10 +565,12 @@
   };
   /** Withdraw is on for everybody with shares, also when they are all parked in an order: the dialog then helps to get them back first */
   const wdBtn = (v, i) => `<button class="btn${V9ON && v.retired && v.mine + v.parked > 0n ? " gold" : ""}" data-wd="${i}" ${v.mine + v.parked > 0n || youWait(v) ? "" : "disabled"}>Withdraw</button>`;
-  const toolsBtn = (v, i) => (v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">Stop-loss &amp; income</button>` : "");
+  const toolsName = (v) => (v.cl ? "Stop-loss" : "Stop-loss &amp; income");      // no income switch on v3-style pools
+  const toolsBtn = (v, i) => (v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">${toolsName(v)}</button>` : "");
   const showPaused = () => show(`<h3>Deposits paused</h3><p class="sub">${V9ON ? "Vault deposits are paused at the moment." : "Vault deposits are paused while we do a full security review, followed by an external audit."} Withdrawals stay open.</p>
     <button class="btn full" type="button" data-ui="close">Close</button>`);
   /** what the wallet has in a vault, shares parked in an order included: 0 to 1 */
+  const isEmpty = (v) => v.supply <= (v.v9 ? 1000n : 0n);   // V9 keeps 1,000 locked starter shares after everybody left
   const shareOf = (v) => (v.supply > 0n ? Number(v.mine + v.parked) / Number(v.supply) : 0);
   const youLine = (v, share) => `${(share * 100).toFixed(share < 0.01 ? 4 : 2)}% of vault${v.parked > 0n ? ` · ${v.mine > 0n ? "part" : "all"} parked in an order` : ""}`;
   function launchCard(v, i) {
@@ -638,15 +685,16 @@
   let LINK_DETAILS = false;
   const detailLink = (v) => (LINK_DETAILS ? ` · <a href="#v/${v.addr}">details</a>` : "");
   /** what a depositor can bring, in plain words: the first thing that tells two vaults on the same pair apart */
-  function depositWith(v, t0, t1) {
+  function depositWith(v) {
     if (v.retired) return "";
+    const B = (t) => `<b>${esc(t.sym)}</b>`;
     if (v.v9) return v.supply > 1000n
-      ? `<b>${esc(t0.sym)}</b>, <b>${esc(t1.sym)}</b> or both. No swap needed.`
-      : `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b> for the first deposit, then either one alone, too.`;
+      ? `${two(v, B, ", ")} or both. No swap needed.`
+      : `${two(v, B, " + ")} for the first deposit, then either one alone, too.`;
     if (v.anyRatio) return v.supply > 1000n
-      ? `<b>${esc(t0.sym)}</b>, <b>${esc(t1.sym)}</b> or both, in any mix. No swap.`
-      : `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b> for the first deposit, then any mix with no swap.`;
-    return `<b>${esc(t0.sym)}</b> + <b>${esc(t1.sym)}</b>, or one of them and the site swaps half for you.`;
+      ? `${two(v, B, ", ")} or both, in any mix. No swap.`
+      : `${two(v, B, " + ")} for the first deposit, then any mix with no swap.`;
+    return `${two(v, B, " + ")}, or one of them and the site swaps half for you.`;
   }
   // main range out, but the reserve range (leftover tokens) is in range: still earning fees
   const reserveIn = (v) => v.v4 && v.limitL > 0n && v.tick >= v.limitLower && v.tick < v.limitUpper;
@@ -657,36 +705,35 @@
     const tvl = vaultValue(v), y = yieldOf(v);
     const share = shareOf(v);
     const capLeft = v.cap > v.supply ? Number(v.cap - v.supply) / Number(v.cap || 1n) : 0;
-    const perShare = v.supply > 0n && tvl != null ? tvl / Number(v.supply) : null;
+    const perShare = !isEmpty(v) && tvl != null ? tvl / Number(v.supply) : null;
     const capUsd = perShare != null ? Number(v.cap) * perShare : null;
-    const empty = v.supply === 0n;
+    const empty = isEmpty(v), first = firstRoom(v);
     const widthPct = ((Math.pow(1.0001, (v.upper - v.lower) / 2) - 1) * 100).toFixed(0);
-    const px = (t) => num(tickPrice(t, t0.dec, t1.dec));
     const warming = v.cv && !v.cvOpened, wait = waiting(v);
     const opensIn = warming ? Math.max(0, v.cvOpensAt - Date.now() / 1000) : 0;
     const status = v.stranger ? ["out", "Not a Pactolus vault"] : v.retired ? ["soon", "Retired"] : warming ? ["soon", opensIn > 60 ? `Opens in ${opensIn >= 3600 ? Math.floor(opensIn / 3600) + "h " : ""}${Math.ceil(opensIn % 3600 / 60)}m` : "Opening"]
       : wait ? ["soon", wait.badge] : pending ? ["soon", v.v9 ? "Not open yet" : "Awaiting approval"] : v.paused ? ["out", pausedWord] : empty ? ["soon", "New"]
       : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
-      <div class="pair"><h3>${esc(t0.sym)} / ${esc(t1.sym)}</h3><span class="fee-tag">${feeLabel(v.fee)} · ±${widthPct}%${detailLink(v)}</span></div>
-      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
+      <div class="pair"><h3>${pair(v)}</h3><span class="fee-tag">${vfee(v)} · ±${widthPct}%${detailLink(v)}</span></div>
+      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.tag ? `<span class="badge nest" title="Runs on a ${esc(v.tag)} pool">${esc(v.tag)}</span>` : v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.stranger ? `<p class="sub">Not a Pactolus vault: somebody else opened it. Withdraw only here.</p>` : v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
-        : PAUSED ? "" : `<p class="depwith"><span>Deposit with</span>${depositWith(v, t0, t1)}</p>`}
+        : PAUSED ? "" : `<p class="depwith"><span>Deposit with</span>${depositWith(v)}</p>`}
       <div class="vstats">
-        <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? (PAUSED ? "no deposits yet" : "be the first") : capUsd != null && !PAUSED && !(V9ON && v.retired) ? `of ~${usd(capUsd)} cap` : ""}</small></div>
+        <div><dt>Deposits</dt><dd>${empty ? "New" : usd(tvl)}</dd><small>${empty ? (PAUSED ? "no deposits yet" : first?.usd ? `room for about ${usd(first.usd)}` : "be the first") : capUsd != null && !PAUSED && !(V9ON && v.retired) ? `of ~${usd(capUsd)} cap` : ""}</small></div>
         ${PAUSED || (V9ON && v.retired) ? "" : y.real != null
           ? `<div><dt>Earned 7d</dt><dd class="apr-hi">${realTxt(y.real)}</dd><small>APR, realised · est. ${aprTxt(y.est)}</small></div>`
           : `<div><dt>Est. APR</dt><dd class="apr-hi">${aprTxt(y.est)}</dd><small>${y.tracked || PERF[v.addr.toLowerCase()] ? `Earned: new · tracking${y.days ? ` (${y.days.toFixed(1)}d)` : ""}` : "24h fees, if in range"}</small></div>`}
         <div><dt>You</dt><dd>${youWait(v) ? "…" : W.address ? (share > 0 ? usd(tvl != null ? tvl * share : null) : "—") : "—"}</dd><small>${youWait(v) ? "reading your shares" : W.address ? (share > 0 ? youLine(v, share) : "no shares yet") : "connect wallet"}</small></div>
       </div>
       ${rangeBar(v)}
-      <p class="range-cap">Range ${px(v.lower)} – ${px(v.upper)} ${esc(t1.sym)} per ${esc(t0.sym)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
+      <p class="range-cap">Range ${pxRange(v, v.lower, v.upper)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
       ${perfLine(v)}
       ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming && !PAUSED ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
       ${v.nest && v.paused && !PAUSED ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
       ${wait ? `<p class="wait-line">${wait.text}</p>` : ""}
       ${PAUSED || wait ? "" : pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
-      ${v.retired || PAUSED ? "" : `<details class="calc"><summary>Estimate earnings · holds ${num(toUnits(v.total0, t0.dec))} ${esc(t0.sym)} + ${num(toUnits(v.total1, t1.dec))} ${esc(t1.sym)}</summary>
+      ${v.retired || PAUSED ? "" : `<details class="calc"><summary>Estimate earnings · holds ${two(v, (t, k) => `${num(toUnits(k ? v.total1 : v.total0, t.dec))} ${esc(t.sym)}`, " + ")}</summary>
         <label>If I deposit <span class="calc-in">$<input data-calc="${i}" type="number" min="1" step="100" value="1000" inputmode="decimal"></span></label>
         <p class="calc-out" id="calc${i}"></p></details>`}
       ${toolsBox(v, i)}
@@ -710,11 +757,10 @@
     if (!el) return;
     if (!C.factory) { el.innerHTML = `<p class="muted">Vaults are opening soon.</p>`; return; }
     if (!VAULTS.length) { put(el, `<p class="muted">${NONE ? "The first vaults open soon." : "Loading vaults…"}</p>`); return; }
-    put(el, VAULTS.filter((v) => !v.retired && !hiddenCommunity(v)).map((v) => {
-      const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
-      const inRange = v.tick >= v.lower && v.tick < v.upper, empty = v.supply === 0n;
+    put(el, VAULTS.filter((v) => !v.retired && !v.hidden && !hiddenCommunity(v)).map((v) => {
+      const inRange = v.tick >= v.lower && v.tick < v.upper, empty = isEmpty(v);
       // same words as the cards in the app; the type tells two vaults on one pair apart
-      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${esc(t0.sym)}/${esc(t1.sym)}</b><span>${feeLabel(v.fee)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}</span>
+      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${pair(v, "/")}</b><span>${vfee(v)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}${v.tag ? ` · ${esc(v.tag)}` : ""}</span>
         <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span>${v.launch ? `<span class="apr-hi"></span>` : ((h) => `<span class="apr-hi" title="${h[3]}">${h[2]}${h[1] === "earned 7d" ? " 7d" : ""}</span>`)(headYield(v))}<span class="go-arrow">${PAUSED ? "deposits paused" : waiting(v) ? waiting(v).badge.toLowerCase() : v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
     }).join("") || (V9ON ? `<p class="muted">The first vaults open soon.</p>` : ""));
   }
@@ -736,7 +782,7 @@
   // ------------------------------------------------------------------ the app (/app): category bar left, its vaults right
   // each category: [eyebrow, title, what it is, create action on top of the page]
   const VIEWS = {
-    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed Uniswap v4 range: the keeper moves it when the price drifts and folds the fees back in. " + (V9ON ? "You can bring one token or both. No outside audit yet: one is being prepared, and each vault has a deposit cap." : "\"Any mix\" vaults take just one token, with no swap."), null],
+    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed " + (C.shown.length ? "" : "Uniswap v4 ") + "range: the keeper moves it when the price drifts and folds the fees back in. " + (V9ON ? "You can bring one token or both. No outside audit yet: one is being prepared, and each vault has a deposit cap." : "\"Any mix\" vaults take just one token, with no swap."), null],
     community: ["Two tokens · opened by users", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit.",
       ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
@@ -762,7 +808,7 @@
   PHONE.addEventListener("change", () => { if ($("#appSide") && VAULTS.length) renderVaults(); });
   const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX"];
   function rowCard([v, i], n = 0) {
-    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], tvl = vaultValue(v), empty = v.supply === 0n;
+    const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], tvl = vaultValue(v), empty = isEmpty(v);
     const pending = !v.retired && v.cap === 0n && !(v.launch && W.address && v.launcher && W.address === v.launcher.toLowerCase());
     const inRange = v.tick >= v.lower && v.tick < v.upper;
     const wait = waiting(v);
@@ -773,9 +819,9 @@
     const ini = (t) => esc(String(t.sym).slice(0, 1));
     return `<article class="vrow">
       <div class="vrow-top"><span>#${n + 1}</span><span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span></div>
-      <a class="vrow-main" href="#v/${v.addr}" aria-label="${esc(t0.sym)} / ${esc(t1.sym)} vault">
-        <span class="pairdots" aria-hidden="true"><i>${ini(t0)}</i><i>${ini(t1)}</i></span>
-        <span class="vrow-name"><b>${esc(t0.sym)} / ${esc(t1.sym)}</b><small>${feeLabel(v.fee)} · ${kind}</small></span>
+      <a class="vrow-main" href="#v/${v.addr}" aria-label="${pair(v)} vault">
+        <span class="pairdots" aria-hidden="true">${two(v, (t) => `<i>${ini(t)}</i>`, "")}</span>
+        <span class="vrow-name"><b>${pair(v)}</b><small>${vfee(v)} · ${kind}${v.tag ? ` · ${esc(v.tag)}` : ""}</small></span>
         <span class="vrow-apr">${v.launch ? `<b>${empty ? "New" : usd(tvl)}</b><small>deposits</small>` : `<b>${headYield(v)[0]}</b><small>${headYield(v)[1]}</small>`}</span>
       </a>
       <div class="vrow-foot">
@@ -796,7 +842,7 @@
   function renderApp(shown, loading) {
     const view = viewNow(), app = $(".app"), el = $("#vaultList");
     app.dataset.view = view.startsWith("v/") ? "vault" : view;
-    const by = (g) => shown.filter(([v]) => groupOf(v) === g);
+    const by = (g) => shown.filter(([v]) => groupOf(v) === g && !v.hidden);
     const lists = { pactolus: by("official"), community: by("community"), single: by("launch"), old: by("old"), mine: shown.filter(([v]) => v.mine + v.parked > 0n) };
     const hit = view.startsWith("v/") ? shown.find(([v]) => v.addr.toLowerCase() === view.slice(2).toLowerCase()) : null;
     const backTo = hit ? { official: "pactolus", community: "community", launch: "single", old: "old" }[groupOf(hit[0])] : null;
@@ -827,7 +873,7 @@
     let html;
     LINK_DETAILS = !view.startsWith("v/");
     const wait = looking();
-    if (view.startsWith("v/")) html = !hit && wait ? `<p class="muted">Reading this vault…</p>` : !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
+    if (view.startsWith("v/")) html = !hit && (wait || !namedAt || HIDDEN.some((e) => byLink(e.addr))) ? `<p class="muted">Reading this vault…</p>` : !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
     else if (view === "pactolus") html = head(view) + grid(lists.pactolus, V9ON ? "The first vault opens soon." : "No Pactolus vaults yet.");
     else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet." + (PAUSED ? "" : " Open the first one with the button above."));
     else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet." + (PAUSED ? "" : " Create the first one with the button above: one token, no swap."));
@@ -877,12 +923,14 @@
     const mine = list.find((w) => w.addr === me);
     const ago = Math.max(0, Math.round((Date.now() / 1000 - d.updated) / 60));
     const fee = (v) => (v == null ? "—" : v < 100 ? "$" + v.toFixed(2) : usd(v));   // fees are small: keep the cents
+    const vname = (x, dash = " / ") => { const v = VAULTS.find((y) => y.tag && y.addr.toLowerCase() === x.vault?.toLowerCase());
+      return v ? `${two(v, (t) => t.sym, " / ")} · ${v.tag}` : x.symbol.replace(/^p/, "").replace("-", dash); };
     const rows = list.map((w) => `<tr class="${w.addr === me ? "you" : ""}">
         <td class="rk">${w.rank <= 3 ? `<span class="medal m${w.rank}">${w.rank}</span>` : w.rank}</td>
         <td><a href="${C.explorer}/address/${w.addr}" target="_blank" rel="noopener">${NAMES[w.addr] ? `<b class="rk-name">${NAMES[w.addr]}</b>` : `<code>${window.UI.short(w.addr)}</code>`}</a>${w.addr === me ? ` <em class="you-tag">You</em>` : ""}</td>
-        <td class="rk-v">${w.vaults.map((x) => `<span>${esc(x.symbol.replace(/^p/, "").replace("-", " / "))}</span>`).join("")}</td>
+        <td class="rk-v">${w.vaults.map((x) => `<span>${esc(vname(x))}</span>`).join("")}</td>
         <td class="num"><b>${usd(w.usd)}</b></td>
-        <td class="num rk-fee"${w.vaults.some((x) => x.feesUsd) ? ` title="${esc(w.vaults.filter((x) => x.feesUsd).map((x) => `${x.symbol.replace(/^p/, "")}: ${fee(x.feesUsd)}`).join(" · "))}"` : ""}>${fee(w.feesUsd)}</td>
+        <td class="num rk-fee"${w.vaults.some((x) => x.feesUsd) ? ` title="${esc(w.vaults.filter((x) => x.feesUsd).map((x) => `${vname(x, "-")}: ${fee(x.feesUsd)}`).join(" · "))}"` : ""}>${fee(w.feesUsd)}</td>
         <td class="num rk-sh"><span class="shbar"><i style="width:${Math.max(2, w.share * 100).toFixed(1)}%"></i></span>${(w.share * 100).toFixed(1)}%</td>
       </tr>`).join("");
     box.innerHTML = `<div class="app-tiles">
@@ -900,7 +948,7 @@
   /** income mode + stop-loss, shown in the card itself for every V7 vault you hold shares in */
   // (and wherever an order of yours is open, old vaults included: cancelling must always be in reach)
   const toolsIn = (v) => !!(window.V7 && W.address && ((v.v7 && !v.retired && v.mine > 0n) || v.parked > 0n));
-  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}"><p class="muted small">Reading your Income and stop-loss…</p></div>` : "");
+  const toolsBox = (v, i) => (toolsIn(v) ? `<div class="v7tools v7in" data-v7box="${i}"><p class="muted small">Reading your ${v.income ? "Income and " : ""}stop-loss…</p></div>` : "");
 
   /** realised vs estimated yield, for the vault's own page */
   function yieldRows(v, row) {
@@ -957,10 +1005,10 @@
     const sgn = (x) => `<b class="${x >= 0 ? "up" : "down"}">${x >= 0 ? "+" : "−"}${usd(Math.abs(x))}</b>`;
     let tot = 0;
     const rows = list.map((p) => {
-      const v = VAULTS.find((x) => x.addr.toLowerCase() === p.vault), t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
+      const v = VAULTS.find((x) => x.addr.toLowerCase() === p.vault);
       const all = p.vsHoldUsd + p.realisedUsd;
       tot += all;
-      return `<tr><td><a href="#v/${v.addr}">${esc(t0.sym)} / ${esc(t1.sym)}</a><small class="muted"> · deposited ${num(p.dep0)} ${esc(t0.sym)} + ${num(p.dep1)} ${esc(t1.sym)}</small></td>
+      return `<tr><td><a href="#v/${v.addr}">${pair(v)}${v.tag ? ` · ${esc(v.tag)}` : ""}</a><small class="muted"> · deposited ${two(v, (t, k) => `${num(k ? p.dep1 : p.dep0)} ${esc(t.sym)}`, " + ")}</small></td>
         <td class="num">${usd(p.usd)}</td><td class="num">${usd(p.holdUsd)}</td><td class="num">${sgn(p.vsHoldUsd)}</td>
         <td class="num">${Math.abs(p.realisedUsd) >= 0.01 ? sgn(p.realisedUsd) : "—"}</td></tr>`;
     }).join("");
@@ -985,13 +1033,13 @@
       <div class="vdetail">${cardOf([v, i])}
         <div class="vfacts-box"><h3>About this vault</h3><table class="spec">
           ${row("Type", v.launch ? `Single-sided (${esc((MODE_BADGE[v.mode] || "fixed range").toLowerCase())})` : v.v9 ? "Two tokens · bring one or both" : v.anyRatio ? "Two-sided · any mix" : "Two-sided")}
-          ${row("Pool", `${esc(t0.sym)} / ${esc(t1.sym)} · Uniswap v4 · ${feeLabel(v.fee)}${pool ? ` · <a href="${window.PM.poolUrl(pool.id)}" target="_blank" rel="noopener">chart</a>` : ""}`)}
+          ${row("Pool", `${pair(v)} · ${v.tag ? esc(v.tag) : "Uniswap v4"} · ${vfee(v)}${v.cl ? ` now, ${esc(v.tag)} can change it · ${link(v.pool)}` : ""}${pool ? ` · <a href="${window.PM.poolUrl(pool.id)}" target="_blank" rel="noopener">chart</a>` : ""}`)}
           ${row("Vault contract", link(v.addr))}
-          ${row(v.v9 ? "Run by" : "Reviewed", v.official ? v.v9 ? "Pactolus" : "Yes, run by Pactolus" : "No, opened by " + link(v.launch ? v.launcher : v.creator))}
+          ${row(v.v9 ? "Run by" : "Reviewed", v.official ? v.v9 ? "Pactolus" : "Yes, run by Pactolus" : v.launch || v.creator ? "No, opened by " + link(v.launch ? v.launcher : v.creator) : "No")}
           ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal`)}
           ${v.launch ? "" : yieldRows(v, row)}
           ${v.v9 && v.nine ? row("Fee goes to", `${v.nine.feeTo.toLowerCase() === C.v9.feeRouter.toLowerCase() ? "The fee router, for PCTLS stakers" : "Another address"} · ${link(v.nine.feeTo)}`) : ""}
-          ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && v.supply > 1000n ? row("One token alone", `Pays 0.30% to the other holders. Room today: about ${usd(oneRoom(v, 0))} in ${esc(t0.sym)} or ${usd(oneRoom(v, 1))} in ${esc(t1.sym)}`) : ""}
+          ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && v.supply > 1000n ? row("One token alone", `Pays 0.30% to the other holders. Room today: about ${two(v, (t, k) => `${usd(oneRoom(v, k))} in ${esc(t.sym)}`, " or ")}`) : ""}
           ${v.v9 ? row("Outside audit", "Not yet. One is being prepared") : ""}
           ${row("Withdraw", "Any time, even when paused")}
         </table>
@@ -1020,7 +1068,7 @@
       if ($("#appSide")) { if (viewNow() === "guide" || viewNow() === "orders") return renderApp([], true); $(".app").dataset.view = "loading"; }
       if (!NONE) { put(el, `<p class="muted">Loading vaults…</p>`); return; }
     }
-    const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(v.retired && !(v.mine + v.parked > 0n)) && !(hiddenCommunity(v) && !(v.mine + v.parked > 0n)));
+    const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(E && v.hidden) && !(v.retired && !(v.mine + v.parked > 0n)) && !(hiddenCommunity(v) && !(v.mine + v.parked > 0n)));
     if ($("#appSide")) { renderApp(shown); return; }
     const html = GROUPS.map(([g, title, blurb]) => {
       const list = shown.filter(([v]) => groupOf(v) === g);
@@ -1037,7 +1085,7 @@
     // earnings calculator on each card
     const calc = (inp) => {
       const v = VAULTS[inp.dataset.calc], amount = parseFloat(inp.value) || 0, r = estFor(v, amount), out = $("#calc" + inp.dataset.calc);
-      const tvl = vaultValue(v), perShare = v.supply > 0n && tvl != null ? tvl / Number(v.supply) : null;
+      const tvl = vaultValue(v), perShare = !isEmpty(v) && tvl != null ? tvl / Number(v.supply) : null;
       const room = perShare != null ? Number(v.cap > v.supply ? v.cap - v.supply : 0n) * perShare : null;
       out.innerHTML = !r ? `<span class="muted">No estimate for this pool right now.</span>`
         : r.thin ? `<span class="muted">This pool is too thin for an honest estimate.</span>`
@@ -1048,7 +1096,7 @@
     el.querySelectorAll("[data-calc]").forEach((inp) => { inp.addEventListener("input", () => calc(inp)); calc(inp); });
     el.querySelectorAll("[data-wd]").forEach((b) => b.addEventListener("click", () => openWithdraw(VAULTS[b.dataset.wd])));
     el.querySelectorAll("[data-tools]").forEach((b) => b.addEventListener("click", () => {
-      const v0 = VAULTS[b.dataset.tools], go = async () => { const v = await fresh(v0, "Stop-loss &amp; income"); if (v) window.V7.open(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults); };
+      const v0 = VAULTS[b.dataset.tools], go = async () => { const v = await fresh(v0, toolsName(v0)); if (v) window.V7.open(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults); };
       W.address ? go() : window.UI.openWallets(go);
     }));
   }
@@ -1080,12 +1128,13 @@
     if (waiting(v)) return show(`<h3>${waiting(v).badge}</h3><p class="sub">${waiting(v).text}</p><button class="btn full" type="button" data-ui="close">Close</button>`);
     if (v.launch) return openLaunchDeposit(v);
     if (!W.address) return window.UI.openWallets(() => openDeposit(v));
-    if (!known(v) && V9ON) { const now = await fresh(v, `Deposit · ${esc(tokenCache[v.c0].sym)} / ${esc(tokenCache[v.c1].sym)}`); return now && openDeposit(now); }
+    if (!known(v) && V9ON) { const now = await fresh(v, `Deposit · ${pair(v)}`); return now && openDeposit(now); }
     const LP = window.LP, CFG = window.PACTOLUS;
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], T = [t0, t1], C2 = [v.c0, v.c1];
     const px = [priceUsd(v.c0), priceUsd(v.c1)];                       // USD per whole token
     const key = { currency0: v.c0, currency1: v.c1, fee: v.fee, tickSpacing: v.ts, hooks: v.hooks };
-    const pool = DEPTH?.pools.find((p) => p.t0.addr === v.c0 && p.t1.addr === v.c1 && p.fee === v.fee && p.tickSpacing === v.ts && (p.hooks || NATIVE) === v.hooks);
+    // a v3-style pool is out of the swap router's reach: a swap for such a vault goes through the direct HYPE / USDC pools
+    const pool = !v.cl ? depthOf(v) : DEPTH?.pools.filter((p) => !p.hooks && p.t0.addr === v.c1 && p.t1.addr === v.c0).sort((a, b) => (b.L || 0) - (a.L || 0))[0];
     // a vault holding only the 1,000 locked starter shares (everyone withdrew) is empty again: no-swap deposits
     // can be at most 20% of what's inside, so it first needs a balanced deposit, exactly like a new vault
     const seeded = v.supply > 1000n;
@@ -1096,7 +1145,7 @@
     // swap fee in millionths: a dynamic-fee pool (Montra) stores the flag 0x800000, not a fee, so use what it
     // actually charged over the last 24h (fallback 1%)
     const DYN = 0x800000, eff = pool && pool.vol24h > 0 ? Math.round(pool.fees24h / pool.vol24h * 1e6) : 0;
-    const swapFee = v.fee & DYN ? (eff > 0 && eff < 200_000 ? eff : 10_000) : v.fee;
+    const swapFee = v.fee & DYN ? (eff > 0 && eff < 200_000 ? eff : 10_000) : v.cl ? pool?.fee ?? 3000 : v.fee;
     // V6: one token can go in as it is; the unbalanced part may be at most 20% of the vault per deposit
     const vaultUsd = vaultValue(v), oldCap = vaultUsd != null ? vaultUsd * 0.2 : null;
     const capFor = (k) => (LIMITS ? (px[k] ? toUnits(LIMITS[k], T[k].dec) * px[k] : null) : oldCap);
@@ -1112,12 +1161,15 @@
     const readBal = async () => {
       S.bal = await Promise.all([balanceOf(v.c0, me), balanceOf(v.c1, me)]);
       if (wi >= 0) S.hype = await balanceOf(NATIVE, me);
+      if (v.cl) S.wrapped = await balanceOf(CFG.whype, me).catch(() => 0n);
     };
     await readBal();
     const GAS = 5n * 10n ** 16n;                                         // keep 0.05 HYPE for gas
     const spendable = (i) => C2[i] === NATIVE ? (S.bal[i] > GAS ? S.bal[i] - GAS : 0n) : S.bal[i];
-    S.mode = S.bal[1] > 0n && S.bal[0] <= GAS * 2n && v.c0 === NATIVE ? 1 : S.bal[0] > 0n && S.bal[1] > 0n && px[0] && px[1] &&
-      toUnits(S.bal[1], t1.dec) * px[1] > 5 ? "both" : 0;                // default: pay with HYPE
+    const nat = C2.indexOf(NATIVE), h0 = nat === 1 ? 1 : 0, h1 = 1 - h0;  // where HYPE is, if it is one of the two
+    S.mode = S.bal[h1] > 0n && S.bal[h0] <= GAS * 2n && nat >= 0 ? h1 : S.bal[0] > 0n && S.bal[1] > 0n && px[0] && px[1] &&
+      toUnits(S.bal[h1], T[h1].dec) * px[h1] > 5 ? "both" : h0;           // default: pay with HYPE
+    if (v.tag && nat < 0 && S.mode === 0 && S.bal[0] === 0n && S.bal[1] > 0n) S.mode = 1;
     const feeBps = Number(CFG.swapFeeBps || 0), feeTo = CFG.swapFeeRecipient;
     const quote = (side, inRaw) => {                                     // inside the pool's active liquidity
       const f = 1 - swapFee / 1e6, dx = Number(inRaw) * f, L = pool?.L || 0;
@@ -1129,19 +1181,21 @@
     function render(keep) {
       start();
       const capUsd = S.mode === "both" ? null : capFor(S.mode);
-      const modes = [[0, `Only ${esc(t0.sym)}`], [1, `Only ${esc(t1.sym)}`], ["both", `${esc(t0.sym)} + ${esc(t1.sym)}`]];
+      const modes = [...order(v).map((k) => [k, `Only ${esc(T[k].sym)}`]), ["both", pair(v, " + ")]], first = firstRoom(v);
       const one = S.mode !== "both", i = S.mode;
-      show(`<h3>Deposit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
+      show(`<h3>Deposit · ${pair(v)}</h3>
+        ${first ? `<p class="wait-line">This vault is still empty. Its deposit cap leaves room for ${first.usd != null ? `about <b>${usd(first.usd)}</b> right now: ` : ""}at most ${num(toUnits(first.hype, 18))} HYPE together with ${num(toUnits(first.usdc, T[h1].dec))} USDC.</p>` : ""}
+        ${v.cl && S.wrapped >= 10n ** 15n ? `<div class="field wrapbox"><span>You also have ${num(toUnits(S.wrapped, 18))} WHYPE (wrapped HYPE, 1:1). Unwrap it if you want to deposit it.</span>
+          <div class="wraprow"><button type="button" class="btn sm" id="unwrapGo">Unwrap to HYPE</button></div><small class="muted" id="wrapSt"></small></div>` : ""}
         ${wi >= 0 ? `<div class="field wrapbox"><span>This pool uses WHYPE (wrapped HYPE, 1:1). You have ${num(toUnits(S.hype || 0n, 18))} HYPE and ${num(toUnits(S.bal[wi], 18))} WHYPE.</span>
           <div class="wraprow"><input id="wrapIn" inputmode="decimal" placeholder="HYPE to wrap"><button type="button" class="btn sm" id="wrapGo">Wrap to WHYPE</button></div>
           <small class="muted" id="wrapSt"></small></div>` : ""}
         <div class="field"><span>Pay with</span><div class="zoom paywith" role="group">${modes.map(([m, l]) => `<button type="button" data-mode="${m}" class="${String(m) === String(S.mode) ? "on" : ""}">${l}</button>`).join("")}</div></div>
         ${one ? `${mix ? `<label class="field check"><input type="checkbox" id="noswap" ${S.noswap ? "checked" : ""}> <span>No swap: put ${esc(T[i].sym)} in as it is. ${v.v9 ? `The part that does not match the vault's mix pays 0.30% to the other holders.${capUsd != null ? ` ${tight(i) ? `This vault is still small, so there is room for only about ${usd(capUsd)} this way today.` : `Room right now: about ${usd(capUsd)}. It refills over 24 hours.`}` : ""}` : `Nothing is sold; 0.3% of it goes to the vault's other holders instead of swap fees.${capUsd != null ? ` Up to about ${usd(capUsd)} at a time; above that, part is swapped instead.` : ""}`}</span></label>` : ""}
-            <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(toUnits(spendable(i), T[i].dec) * (px[i] || 0))}</button></span>
+            <label class="field"><span>Amount (USD) <button type="button" id="maxUsd">Max ${usd(Math.min(toUnits(spendable(i), T[i].dec) * (px[i] || 0), S.noswap ? Infinity : roomUsd()))}</button></span>
             <input id="usdIn" inputmode="decimal" placeholder="10" value="${keep || 10}"></label>
             <p class="note" id="eq"></p>`
-          : `<label class="field"><span>${esc(t0.sym)} <button type="button" data-max="0">Balance ${num(toUnits(S.bal[0], t0.dec))}</button></span><input id="a0" inputmode="decimal" placeholder="0.0"></label>
-             <label class="field"><span>${esc(t1.sym)} <button type="button" data-max="1">Balance ${num(toUnits(S.bal[1], t1.dec))}</button></span><input id="a1" inputmode="decimal" placeholder="0.0"></label>`}
+          : two(v, (t, k) => `<label class="field"><span>${esc(t.sym)} <button type="button" data-max="${k}">Balance ${num(toUnits(S.bal[k], t.dec))}</button></span><input id="a${k}" inputmode="decimal" placeholder="0.0"></label>`, "")}
         <ol class="flow-steps" id="steps"></ol>
         ${v.v9 ? `<p class="note" id="get"></p><div class="ways" id="ways" hidden></div>` : ""}
         <p class="err" id="st"></p>
@@ -1150,11 +1204,19 @@
         <p class="note muted">${one && S.noswap
           ? `Nothing is swapped. The vault takes your ${esc(T[i].sym)} as it is and its keeper puts it to work; ${v.v9 ? "your shares are priced at the least favourable of the recent prices, so nobody can enter at the cost of the others." : "the shares are priced at the worse of the pool price and the keeper's reference price."}`
           : one
-          ? `One click does it all: the Troy Router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
+          ? `One click does it all: the Troy Router buys the ${esc(T[1 - i].sym)} the vault needs with part of your ${esc(T[i].sym)} (pool fee ${feeLabel(v.cl ? swapFee : v.fee)}${feeTo && feeBps ? ` + ${(feeBps / 100).toFixed(2)}% Pactolus fee` : ""} on that part; refused below 99% of the quote), then everything goes into the vault. Confirm each step in your wallet.`
           : mix ? `Both amounts go in fully, in any mix. The part that doesn't match the vault's ratio pays 0.30% to its other holders.`
-          : `Both tokens go in at the vault's current ratio.${v.c0 === NATIVE ? " Unused HYPE is refunded in the same transaction." : ""}${v.anyRatio ? " This vault is empty: the first deposit sets the ratio, after that any mix works." : ""}`}</p>`);
+          : `Both tokens go in at the vault's current ratio.${nat >= 0 ? " Unused HYPE is refunded in the same transaction." : ""}${v.anyRatio ? v.cl ? " The first deposit goes in at the ratio of the vault's range. After that any mix works." : " This vault is empty: the first deposit sets the ratio, after that any mix works." : ""}`}</p>`);
       if (v.v9 && !seeded && one) $("#steps").insertAdjacentHTML("beforebegin", `<p class="note">This vault is still empty. Its first deposit needs both tokens, so part of your ${esc(T[i].sym)} is swapped into ${esc(T[1 - i].sym)} for you.</p>`);
       $("#dlgBody").querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { S.mode = b.dataset.mode === "both" ? "both" : +b.dataset.mode; render(); }));
+      $("#unwrapGo")?.addEventListener("click", async () => {
+        const ws = $("#wrapSt"), b = $("#unwrapGo");
+        try {
+          b.disabled = true; ws.textContent = "Confirm in your wallet…";
+          await sendTx({ to: CFG.whype, data: "0x2e1a7d4d" + enc.uint(S.wrapped), from: me });   // WHYPE.withdraw(amount)
+          await readBal(); render();
+        } catch (e) { ws.textContent = friendly(e); b.disabled = false; }
+      });
       $("#wrapGo")?.addEventListener("click", async () => {
         const ws = $("#wrapSt"), b = $("#wrapGo");
         try {
@@ -1170,7 +1232,7 @@
       if (one) {
         $("#noswap")?.addEventListener("change", (e) => { S.noswap = e.target.checked; S.picked = true; render(v.v9 && $("#usdIn").value); });
         $("#usdIn").addEventListener("input", preview);
-        $("#maxUsd").addEventListener("click", () => { $("#usdIn").value = (Math.floor(toUnits(spendable(i), T[i].dec) * (px[i] || 0) * 100) / 100).toString(); preview(); });
+        $("#maxUsd").addEventListener("click", () => { $("#usdIn").value = (Math.floor(Math.min(toUnits(spendable(i), T[i].dec) * (px[i] || 0), S.noswap ? Infinity : roomUsd() * 0.99) * 100) / 100).toString(); preview(); });
       } else {
         const d = [10 ** t0.dec, 10 ** t1.dec], a0 = $("#a0"), a1 = $("#a1");
         // never scientific notation (3.6e-7): the amount parser reads plain decimals only
@@ -1190,7 +1252,7 @@
             return;
           }
           if (isFinite(need) && need > toUnits(spendable(o), T[o].dec)) k = o;     // the other token is the limit
-          $("#a" + k).value = Math.floor(toUnits(spendable(k), T[k].dec) * 1e6 * 0.997) / 1e6;  // a hair under, for the 0.3% drift headroom
+          $("#a" + k).value = Math.floor(Math.min(toUnits(spendable(k), T[k].dec) * 0.997, roomOf(k) * 0.99) * 1e6) / 1e6;  // a hair under, for the 0.3% drift headroom
           $("#a" + k).dispatchEvent(new Event("input"));
         }));
       }
@@ -1209,14 +1271,24 @@
       return { i, have, dollars, swapIn, out: q.out - feeOut, impact: q.impact, minOut: BigInt(Math.floor(q.out * 0.99)) };
     }
 
+    /** V9: what the cap leaves room for: of token k when both go in at the vault's ratio (whole tokens), and in dollars */
+    function roomOf(k) {
+      const f = firstRoom(v), left = v.cap > v.supply ? v.cap - v.supply : 0n;
+      if (!v.v9 || (!seeded && !f)) return Infinity;
+      return toUnits(f ? (C2[k] === NATIVE ? f.hype : f.usdc) : (k ? v.total1 : v.total0) * left / v.supply, T[k].dec);
+    }
+    const roomUsd = () => (px[0] == null || px[1] == null || roomOf(0) === Infinity ? Infinity : roomOf(0) * px[0] + roomOf(1) * px[1]);
+    const overCap = () => ({ err: `That is more than the vault's deposit cap leaves room for${roomUsd() < Infinity ? ` (about ${usd(roomUsd())})` : ""}. Deposit less.` });
     /** V9: what this deposit gets, or why it does not fit. Same sums as the vault. */
     function v9Quote(m0, m1) {
+      const f = firstRoom(v);
+      if (f && (nat ? m1 : m0) > f.hype && toUnits(nat ? m0 : m1, T[h1].dec) > roomOf(h1)) return overCap();
       if (!v.v9 || !seeded || (m0 === 0n && m1 === 0n)) return {};
       const q = V9.quote(v, m0, m1), room = v.cap > v.supply ? v.cap - v.supply : 0n, k = m0 === 0n ? 1 : 0, alone = m0 === 0n || m1 === 0n;
       if (q.refused) return alone
         ? { ways: ["swap", "both"], err: `The vault has room for only about ${capFor(k) != null ? usd(capFor(k)) : "a small amount"} of ${T[k].sym} alone right now. This works for any amount up to the vault's cap:` }
         : { ways: ["match"], err: "These two amounts are too far from the vault's mix. Bring them in line and it works:" };
-      if (q.shares > room) return { err: `That is more than the vault's deposit cap leaves room for${vaultUsd != null ? ` (about ${usd(vaultUsd * Number(room) / Number(v.supply))})` : ""}. Deposit less.` };
+      if (q.shares > room) return overCap();
       const part = Number(q.shares) / Number(v.supply + q.shares), inUsd = px[0] != null && px[1] != null ? toUnits(m0, t0.dec) * px[0] + toUnits(m1, t1.dec) * px[1] : null;
       const cost = inUsd != null && vaultUsd != null ? inUsd - part * (vaultUsd + inUsd) : null;
       return { text: `You get about ${(part * 100).toFixed(part < 0.01 ? 4 : 2)}% of the vault.${cost > 0.005 ? ` Cost of bringing an uneven mix: about ${usd(cost)}, paid to the other holders.` : ""}`, ways: alone && q.takeover ? ["swap", "both"] : null };
@@ -1227,7 +1299,7 @@
       el.hidden = !ways;
       if (!ways) return;
       if (k !== "both" && spendable(1 - k) === 0n) ways = ways.filter((w) => w !== "both");   // nothing of the other token in the wallet
-      const label = { swap: `Swap part into ${k === "both" ? "" : esc(T[1 - k]?.sym)} for me`, both: `Use ${esc(t0.sym)} + ${esc(t1.sym)}`, match: "Match the vault's mix" };
+      const label = { swap: `Swap part into ${k === "both" ? "" : esc(T[1 - k]?.sym)} for me`, both: `Use ${pair(v, " + ")}`, match: "Match the vault's mix" };
       el.innerHTML = ways.map((w) => `<button class="btn sm" type="button" data-way="${w}">${label[w]}</button>`).join("");
       el.querySelectorAll("[data-way]").forEach((b) => b.addEventListener("click", () => {
         const w = b.dataset.way;
@@ -1257,6 +1329,7 @@
       if (v.v9) {
         const p = S.mode === "both" ? null : S.noswap ? swapPlan() : { err: 1 }, [m0, m1] = S.mode === "both" ? typedAmounts() : p.err ? [0n, 0n] : S.mode === 0 ? [p.have, 0n] : [0n, p.have];
         S.fit = v9Quote(m0, m1);
+        if (S.mode !== "both" && !S.noswap && (swapPlan().dollars || 0) > roomUsd()) S.fit = overCap();   // before anything is swapped
         $("#get").textContent = S.fit.err || S.fit.text || "";
         $("#get").className = S.fit.err ? "note warn-line" : "note";
         showWays(S.fit.ways);
@@ -1282,7 +1355,7 @@
         if (C2[S.mode] !== NATIVE) steps.push(`Approve ${T[S.mode].sym} for the vault (if needed)`);
         steps.push("Deposit into the vault");
         btn.textContent = p.dollars ? `Deposit ${usd(p.dollars)}` : "Deposit";
-        btn.disabled = !!p.err || !p.have;
+        btn.disabled = !!p.err || !p.have || !!S.fit?.err;
       }
       $("#steps").innerHTML = steps.map((t, k) => `<li id="sx${k}"><b>${esc(t)}</b></li>`).join("");
     }
@@ -1325,6 +1398,7 @@
     /** V9: a vault with deposits takes the amounts as they are; an empty one takes them in its range's ratio and
      *  hands back (HYPE) or never pulls (tokens) the rest. The vault itself says what it would give; at least 99% of that must arrive. */
     async function depositV9(m0, m1, k, say) {
+      if (v.cl) return depositCL(m0, m1, k, say);
       for (const [c, m] of [[v.c0, m0], [v.c1, m1]]) if (c !== NATIVE) { mark(k, "now"); if (m > 0n) await ensureAllowance(c, v.addr, m, say, me); mark(k++, "done"); }
       const data = (least) => SEL.deposit + enc.uint(m0) + enc.uint(m1) + enc.uint(least) + enc.addr(me), value = v.c0 === NATIVE ? m0 : 0n;
       say("Checking the deposit…");
@@ -1332,6 +1406,37 @@
       if (shares === 0n) throw new Error("This amount is too small.");
       mark(k, "now"); say("Confirm the deposit in your wallet…");
       await sendTx({ to: v.addr, value, data: data(shares * (seeded ? 99n : 97n) / 100n), from: me });
+      mark(k, "done");
+    }
+
+    /** a vault on a v3-style pool. The least number of shares is worked out here, never taken from the vault's own answer: from the
+     *  worth of a share, 1% below it, and for the first deposit from the HYPE put in (one share each), 10% below it. */
+    async function depositCL(m0, m1, k, say) {
+      const hype = nat ? m1 : m0;
+      let least;
+      if (seeded) least = V9.quote(v, m0, m1).shares * 99n / 100n;
+      else {
+        if (!(m0 > 0n && m1 > 0n)) throw new Error("The first deposit needs both tokens.");
+        const fits = (nat ? Number(m0) * ratio : Number(m1) / ratio) * 0.999;       // HYPE that the USDC goes with
+        least = (fits < Number(hype) ? BigInt(Math.floor(fits)) : hype) * 90n / 100n;
+      }
+      if (least <= 0n) throw new Error("This amount is too small.");
+      for (const [c, m] of [[v.c0, m0], [v.c1, m1]]) if (c !== NATIVE) { mark(k, "now"); if (m > 0n) await ensureAllowance(c, v.addr, m, say, me); mark(k++, "done"); }
+      const data = SEL.deposit + enc.uint(m0) + enc.uint(m1) + enc.uint(least) + enc.addr(me), value = nat < 0 ? 0n : hype;
+      say("Checking the deposit…");
+      if (!seeded) {
+        const [s] = await batchCall([{ to: v.addr, data: SEL.totalSupply }]);
+        if (!s) throw new Error("The Elysium network is busy right now. Try again in a moment.");
+        if (dec.uint(s) !== v.supply) throw new Error("Somebody was faster. Nothing was deposited. Close this window and open it again.");
+      }
+      const plain = (e) => { const m = String(e?.data || "") + String(e?.message || e);
+        return /CapExceeded|0xa4875a49/i.test(m) ? new Error("The vault is full for now. Nothing was deposited.")
+          : !seeded && /Slippage|0x7dd37f70/i.test(m) ? new Error("Somebody was faster. Nothing was deposited.") : e; };
+      try {
+        await window.ETH.rpc("eth_call", [{ from: me, to: v.addr, data, value: "0x" + value.toString(16) }, "latest"]);
+        mark(k, "now"); say("Confirm the deposit in your wallet…");
+        await sendTx({ to: v.addr, value, data, from: me });
+      } catch (e) { throw plain(e); }
       mark(k, "done");
     }
 
@@ -1347,7 +1452,8 @@
           const [now] = await readState([v.entry]);
           if (!now?.ok) throw new Error("The Elysium network is busy right now. Try again in a moment.");
           if (now.gone) throw new Error("This vault takes no deposits any more. Nothing was sent.");
-          if ((now.supply > 1000n) !== seeded) throw new Error("This vault just changed. Close this window and open it again.");
+          if (now.supply > 1000n && !seeded) throw new Error(`Somebody was faster: this vault is not empty any more${(now.cap - now.supply) * 100n < now.cap ? ", and its small cap is used up" : ""}. Nothing was sent. Close this window and look at the vault again.`);
+          if (now.supply <= 1000n && seeded) throw new Error("This vault just changed. Nothing was sent. Close this window and open it again.");
           Object.assign(v, now);
           const w = V9.closed(v);
           if (w) throw new Error(w.text);
@@ -1376,7 +1482,10 @@
           const TR = window.SWAPR.ROUTER;                                  // the swap goes through the Troy Router, on this vault's pool
           const before = [...S.bal];
           // KyberSwap gets a say too: if it gives more of the other token than the Troy swap (after our fee), use it
-          const ky = window.SWAPR.kyberOn ? await window.SWAPR.kyberIfBetter(t, C2[o], p.swapIn, BigInt(Math.floor(p.out)), say, me) : null;
+          const direct = v.cl ? (await window.SWAPR.direct(t, C2[o], p.swapIn)).best : null, cut = feeTo ? feeBps : 0;
+          if (v.cl && direct) { p.minOut = direct.out * 99n / 100n; p.net = direct.out * BigInt(10_000 - cut) / 10_000n; }
+          const ky = window.SWAPR.kyberOn ? await window.SWAPR.kyberIfBetter(t, C2[o], p.swapIn, v.cl ? p.net || 0n : BigInt(Math.floor(p.out)), say, me) : null;
+          if (v.cl && !ky && !(direct && Number(p.net) > p.out * 0.97)) throw new Error("There is no good price for the swap right now. Nothing was sent. Try again in a moment, or deposit both tokens.");
           if (ky) {
             if (t !== NATIVE) mark(k++, "done");                           // its approval already happened inside kyberIfBetter
             mark(k, "now"); say(`Confirm the swap (${T[p.i].sym} → ${T[o].sym}, via KyberSwap) in your wallet…`);
@@ -1393,7 +1502,7 @@
           const rBps = feeTo ? Math.min(feeBps, 100) : 0;
           const data = window.SWAPR.encodeSwap({ tokenIn: t, tokenOut: C2[o], amountIn: p.swapIn, minOut: p.minOut * BigInt(10_000 - rBps) / 10_000n,
             recipient: me, deadline: BigInt(Math.floor(Date.now() / 1000) + 1200), ref: feeTo || NATIVE, refBps: rBps,
-            legs: [{ kind: 0, amountIn: p.swapIn, key: { ...key, hooks: key.hooks || NATIVE } }] });
+            legs: direct ? direct.legs.map((l) => ({ kind: 0, amountIn: l.amountIn, key: l.c.key })) : [{ kind: 0, amountIn: p.swapIn, key: { ...key, hooks: key.hooks || NATIVE } }] });
           await sendTx({ to: TR, data, value: t === NATIVE ? p.swapIn : 0n, from: me });
           mark(k++, "done");
           }
@@ -1446,16 +1555,15 @@
   }
 
   async function openWithdraw(v) {
-    v = await fresh(v, `Withdraw · ${esc(tokenCache[v.c0].sym)} / ${esc(tokenCache[v.c1].sym)}`);
+    v = await fresh(v, `Withdraw · ${pair(v)}`);
     if (!v) return;
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1];
     const inOrder = v.parked > 0n ? `<p class="wait-line">${v.mine > 0n ? "Some" : "All"} of your shares are parked in a stop-loss / take-profit order. Cancel the order to get them back, then withdraw. <button type="button" class="btn sm" id="wdOrders">Show my orders</button></p>` : "";
     const toOrders = () => $("#wdOrders")?.addEventListener("click", () => window.V7 ? window.V7.open(v, t0, t1, loadVaults) : window.open("https://pactolus.fun/app#v/" + v.addr, "_blank", "noopener"));
-    if (v.mine === 0n && inOrder) { show(`<h3>Withdraw · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>${inOrder}`); return toOrders(); }
-    show(`<h3>Withdraw · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
+    if (v.mine === 0n && inOrder) { show(`<h3>Withdraw · ${pair(v)}</h3>${inOrder}`); return toOrders(); }
+    show(`<h3>Withdraw · ${pair(v)}</h3>
       <p class="sub">You receive both tokens in the vault's current mix, plus earned fees. Type either amount; the other follows.</p>${inOrder}
-      <label class="field"><span>${esc(t0.sym)} <small class="muted" id="has0"></small></span><input id="w0" inputmode="decimal" placeholder="0"></label>
-      <label class="field"><span>${esc(t1.sym)} <small class="muted" id="has1"></small></span><input id="w1" inputmode="decimal" placeholder="0"></label>
+      ${two(v, (t, k) => `<label class="field"><span>${esc(t.sym)} <small class="muted" id="has${k}"></small></span><input id="w${k}" inputmode="decimal" placeholder="0"></label>`, "")}
       <div class="v7acts"><button type="button" class="btn sm" data-f="0.25">25%</button><button type="button" class="btn sm" data-f="0.5">50%</button><button type="button" class="btn sm" data-f="1">All</button></div>
       <p class="note" id="est"></p>
       <p class="err" id="st"></p>
@@ -1497,12 +1605,18 @@
         if (shares === 0n) throw new Error("Nothing to withdraw.");
         go.disabled = true;
         st.textContent = "Confirm the withdrawal in your wallet…";
-        const WH = (C.whype || "").toLowerCase(), hasWh = [v.c0, v.c1].some((c) => c.toLowerCase() === WH);
+        const hasWh = v.cl || [v.c0, v.c1].some((c) => c.toLowerCase() === WHYPE);
         const me = W.address, whBefore = hasWh ? await balanceOf(C.whype, me) : 0n;
-        await sendTx({ to: v.addr, data: SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(me), from: me });
+        let data = SEL.withdraw + enc.uint(shares) + enc.uint(o0 * 97n / 100n) + enc.uint(o1 * 97n / 100n) + enc.addr(me);
+        if (v.cl) {   // HYPE comes out as HYPE; a wallet that is a contract and cannot take it gets WHYPE
+          const as = (native) => SEL.withdrawCL + data.slice(10) + enc.uint(native ? 1n : 0n);
+          const ok = await window.ETH.rpc("eth_call", [{ from: me, to: v.addr, data: as(true) }, "latest"]).then(() => true, (e) => !/TransferFailed|0x90b8ec18/i.test(String(e?.data || "") + String(e?.message || e)));
+          data = as(ok);
+        }
+        await sendTx({ to: v.addr, data, from: me });
         st.innerHTML = `<span class="ok">Withdrawn to your wallet.</span>`;
         done = true; go.textContent = "Done"; w0.disabled = w1.disabled = true;
-        if (V9ON && v.v7 && shares === v.mine) offerIncome(v, st);
+        if (V9ON && v.income && shares === v.mine) offerIncome(v, st);
         if (hasWh) {
           const after = await balanceOf(C.whype, me), wb = after > whBefore ? after - whBefore : 0n;   // only what came out
           if (wb > 0n) {
@@ -1714,7 +1828,7 @@
   const embedShows = (v) => !E || (!v.retired && (!E.token || v.c0 === E.token || v.c1 === E.token));
   document.addEventListener("pactolus:account", () => ($("#vaultList") || $("#vaultMini")) && loadVaults());
 
-  window.addEventListener("hashchange", () => { if ($("#appSide")) { renderVaults(); window.scrollTo({ top: 0 }); } });
+  window.addEventListener("hashchange", () => { if ($("#appSide")) { renderVaults(); window.scrollTo({ top: 0 }); if (HIDDEN.some((e) => byLink(e.addr) && !VAULTS.some((v) => v.addr === e.addr))) loadVaults(); } });
   const wantsVaults = $("#vaultList") || $("#vaultMini");
   if (V9ON && wantsVaults) {
     kept(); draw();                                                   // what this browser saw last, before anything is asked

@@ -8,7 +8,7 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const S = {
     incomeMode: "0x3d785b54", incomeOf: "0x9b03bea6", setIncomeMode: "0x89e15a11", claimIncome: "0x51d4a4e2",
-    place: "0x2a3a5718", placeV9: "0x74616c4d", cancel: "0x40e58ee5", ordersOf: "0xfaae3a6c", orders: "0xa85c38ef", triggered: "0xdfffcbdb",
+    place: "0x2a3a5718", placeV9: "0x74616c4d", placeCL: "0x8560b11e", cancel: "0x40e58ee5", ordersOf: "0xfaae3a6c", orders: "0xa85c38ef", triggered: "0xdfffcbdb",
     stake: "0xa694fc3a", unstake: "0x2e17de78", claim: "0x4e71d92d", totalStaked: "0x817b1cd2", earned: "0x211dc32d",
     shareBps: "0xb354a414", rewards: "0x0700037d", balanceOf: "0x70a08231", allowance: "0xdd62ed3e", approve: "0x095ea7b3",
   };
@@ -65,7 +65,7 @@
   async function mount(v, t0, t1, reload, el) {
     const box = el || $("#v7tools");
     if (!box || !(v.v7 || v.parked > 0n)) return;
-    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to use Pactolus Income or ${PAUSED ? "cancel" : "set"} a stop-loss / take-profit.</p>`; return; }
+    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to ${v.income ? "use Pactolus Income or " : ""}${PAUSED ? "cancel" : "set"} a stop-loss / take-profit.</p>`; return; }
     const calls = [{ to: v.addr, data: S.incomeMode + enc.addr(W.address) }, { to: v.addr, data: S.incomeOf + enc.addr(W.address) }];
     if (C.exits && !C.v9on) calls.push({ to: C.exits, data: S.ordersOf + enc.addr(W.address) });
     const r = await batchCall(calls);
@@ -86,19 +86,20 @@
     const sold = v.v9 ? (await window.VLIST.sales(W.address)).filter((x) => x.vault === v.addr.toLowerCase()) : [];
     const parked = orders.reduce((a, o) => a + o.shares, 0n);
     const pct = (s) => { const all = v.mine + parked; return all > 0n ? (Number(s * 10000n / all) / 100).toFixed(0) + "%" : "—"; };
-    const priceNow = human(v.sqrtP, t0, t1);
+    const usdc = !!window.VLIST?.inUsdc(v), shown = (s) => (usdc ? 1 / human(s, t0, t1) : human(s, t0, t1));   // USDC first: price in USDC, so the contract's upper line is the stop-loss
+    const priceNow = shown(v.sqrtP), lines = (o) => (usdc ? [o.hi, o.lo] : [o.lo, o.hi]), per = usdc ? [t0, t1] : [t1, t0];
     box.innerHTML = `${box.closest("dialog, .dlg, #dlg") || box.classList.contains("v7in") ? "" : "<h3>Your tools</h3>"}
-      ${!v.v7 || (v.retired && C.v9on && !on && !e0 && !e1) ? `<button class="incToggle" hidden></button>` : `<div class="v7row"><div><b>Pactolus Income</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
+      ${!v.income || (v.retired && C.v9on && !on && !e0 && !e1) ? `<button class="incToggle" hidden></button>` : `<div class="v7row"><div><b>Pactolus Income</b> <span class="badge ${on ? "" : "soon"}">${on ? "On" : "Off"}</span>
         <p class="muted small">${on ? "The fees your shares earn are paid out to you (the keeper sends them weekly, or take them now)." : "Fees compound into your position. Turn this on to have them paid out instead."}${v.v9 && parked > 0n ? " Shares parked in an order earn no income: their fees stay in the vault." : ""}</p>
         ${on || e0 || e1 ? `<p class="small">Earned, not paid yet: <b>${fmt(units(e0, t0.dec))} ${esc(t0.sym)} + ${fmt(units(e1, t1.dec))} ${esc(t1.sym)}</b></p>` : ""}</div>
         <div class="v7acts"><button class="btn sm incToggle">${on ? "Turn off" : "Turn on"}</button>
         ${e0 || e1 ? `<button class="btn sm gold incClaim">Pay out now</button>` : ""}</div></div>`}
       <div class="v7row"><div><b>Pactolus Stop-Loss / Take-Profit</b>
-        <p class="muted small">${v.v9 ? "Sells your share of the vault into one token when the price stays past your line. Not a guaranteed price." : "Exit into one token when the price stays below or above your line."} Now: ${fmt(priceNow)} ${esc(t1.sym)} per ${esc(t0.sym)}.${v.retired && C.v9on ? " This older vault takes no new orders; you can cancel yours any time." : PAUSED ? " New orders are paused; you can cancel an existing one any time." : ""}</p>
-        ${orders.map((o) => `<p class="small v7order">${o.lo ? `stop at ≤ <b>${fmt(human(o.lo, t0, t1))}</b>` : ""}${o.lo && o.hi ? " · " : ""}${o.hi ? `take at ≥ <b>${fmt(human(o.hi, t0, t1))}</b>` : ""}
+        <p class="muted small">${v.v9 ? "Sells your share of the vault into one token when the price stays past your line. Not a guaranteed price." : "Exit into one token when the price stays below or above your line."} Now: ${fmt(priceNow)} ${esc(per[0].sym)} per ${esc(per[1].sym)}.${v.retired && C.v9on ? " This older vault takes no new orders; you can cancel yours any time." : PAUSED ? " New orders are paused; you can cancel an existing one any time." : ""}</p>
+        ${orders.map((o) => [o, ...lines(o)]).map(([o, lo, hi]) => `<p class="small v7order">${lo ? `stop at ≤ <b>${fmt(shown(lo))}</b>` : ""}${lo && hi ? " · " : ""}${hi ? `take at ≥ <b>${fmt(shown(hi))}</b>` : ""}
           → ${esc((o.to1 ? t1 : t0).sym)} · ${pct(o.shares)} of your position${C.v9on ? status(o) : o.armed ? ` · <span class="badge">triggering</span>` : ""}
           <button class="btn sm" data-cancel="${o.id}" data-exits="${o.exits || C.exits}">Cancel</button></p>`).join("")}
-        ${sold.map((x) => `<p class="small v7sold"><b>Sold</b> by your ${x.stop ? "stop-loss" : "take-profit"} on ${new Date(x.at * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: ${[[x.a0, t0], [x.a1, t1]].filter(([a]) => a > 0n).map(([a, t]) => `<b>${fmt(units(a, t.dec))} ${esc(t.sym)}</b>`).join(" + ")} sent to your wallet.</p>`).join("")}</div>
+        ${sold.map((x) => `<p class="small v7sold"><b>Sold</b> by your ${x.stop !== usdc ? "stop-loss" : "take-profit"} on ${new Date(x.at * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: ${[[x.a0, t0], [x.a1, t1]].filter(([a]) => a > 0n).map(([a, t]) => `<b>${fmt(units(a, t.dec))} ${esc(t.sym)}</b>`).join(" + ")} sent to your wallet.</p>`).join("")}</div>
         <div class="v7acts">${v.retired && C.v9on ? `<button class="exitNew" hidden></button>` : NO_NEW ? `<button class="btn sm dep-off exitNew" disabled>Paused</button>` : `<button class="btn sm gold exitNew" ${v.mine > 0n && C.exits ? "" : "disabled"}>Add</button>`}</div></div>
       <p class="err small v7st"></p>`;
     if (box.dataset.v7box) LAST[v.addr] = box.innerHTML;
@@ -134,10 +135,11 @@
   function openExitV9(v, t0, t1, now, reload) {
     if (PAUSED || v.retired) return;
     const stable = v.c0.toLowerCase() === USDC.toLowerCase() ? 0 : 1, T = [t0, t1];
+    const usdc = window.VLIST.inUsdc(v), per = usdc ? [t0, t1] : [t1, t0], X = v.exits;   // the stop-loss contract of this vault's factory
     const fee = v.fee & 0x800000 ? 1 : v.fee / 1e4;                       // the pool's swap fee in %, part of the cost limit
     const cost0 = Math.min(10, Math.max(1, Math.ceil((fee + 0.7) * 10) / 10));
-    window.UI.show(`<h3>Stop-Loss / Take-Profit · ${esc(t0.sym)} / ${esc(t1.sym)}</h3>
-      <p class="sub">Price now: <b>${fmt(now)}</b> ${esc(t1.sym)} per ${esc(t0.sym)}. Set one line or both. When the price has stayed past a line for your waiting time, your shares are withdrawn and sold into the token you pick.</p>
+    window.UI.show(`<h3>Stop-Loss / Take-Profit · ${usdc ? `${esc(t1.sym)} / ${esc(t0.sym)}` : `${esc(t0.sym)} / ${esc(t1.sym)}`}</h3>
+      <p class="sub">Price now: <b>${fmt(now)}</b> ${esc(per[0].sym)} per ${esc(per[1].sym)}. Set one line or both. When the price has stayed past a line for your waiting time, your shares are withdrawn and sold into the token you pick.</p>
       <label class="field"><span>Stop-loss: sell if the price falls to</span><input id="xlo" inputmode="decimal" placeholder="e.g. ${fmt(now * 0.85)}"></label>
       <label class="field"><span>Take-profit: sell if the price rises to</span><input id="xhi" inputmode="decimal" placeholder="e.g. ${fmt(now * 1.3)}"></label>
       <label class="field"><span>Sell into</span><select id="xto"><option value="0" ${stable === 0 ? "selected" : ""}>${esc(t0.sym)}</option><option value="1" ${stable === 1 ? "selected" : ""}>${esc(t1.sym)}</option></select></label>
@@ -150,7 +152,8 @@
         <label class="field"><span>From the take-profit, in <span class="xsym"></span></span><input id="xmh" inputmode="decimal" placeholder="no limit"></label></details>
       <ul class="note small xnotes"><li>This is not a guaranteed price. In a fast move the sale can come late and well below your line, or not at all.</li>
         <li>Every sale needs two separate keys to agree. If one of them is offline, the order waits.</li>
-        <li>While parked in an order your shares keep earning fees inside the vault, but no income is paid out for them.</li>
+        <li>While parked in an order your shares keep earning fees inside the vault${v.income ? ", but no income is paid out for them" : ""}.</li>${v.cl ? `
+        <li>${esc(v.tag)} can change the pool's fee. If it goes above your cost limit, the order waits.</li>` : ""}
         <li>You can cancel any time.</li></ul>
       <p class="err" id="xst"></p>
       <button class="btn gold full" type="button" id="xgo">Set it</button>`);
@@ -176,13 +179,16 @@
         if (least.some((x) => x >= 1n << 112n)) throw new Error("The least you want to receive is too high.");
         go.disabled = true;
         const me = W.address;
-        await allow(v.addr, C.exits, shares, st, me);
-        const data = S.placeV9 + enc.addr(v.addr) + enc.uint(shares) + enc.uint(lo ? toSqrt(lo, t0, t1) : 0n) + enc.uint(hi ? toSqrt(hi, t0, t1) : 0n)
-          + enc.uint(to) + enc.uint(Math.round(cost * 100)) + enc.uint(least[0]) + enc.uint(least[1]) + enc.uint(+$("#xde").value);
+        // the contract's lines are token1 per token0: for a price in USDC of the second token they swap places
+        const line = (p) => (p ? toSqrt(usdc ? 1 / p : p, t0, t1) : 0n), L = usdc ? [line(hi), line(lo)] : [line(lo), line(hi)];
+        if (usdc) least.reverse();
+        await allow(v.addr, X, shares, st, me);
+        const data = (v.cl ? S.placeCL : S.placeV9) + enc.addr(v.addr) + enc.uint(shares) + enc.uint(L[0]) + enc.uint(L[1])
+          + enc.uint(to) + enc.uint(Math.round(cost * 100)) + enc.uint(least[0]) + enc.uint(least[1]) + enc.uint(+$("#xde").value) + (v.cl ? enc.uint(1n) : "");   // 1: HYPE is paid out as HYPE
         st("Checking the order…");
-        await window.ETH.rpc("eth_call", [{ from: me, to: C.exits, data }, "latest"]);   // refused here = a plain reason instead of a wallet warning
+        await window.ETH.rpc("eth_call", [{ from: me, to: X, data }, "latest"]);   // refused here = a plain reason instead of a wallet warning
         st("Confirm in your wallet…");
-        await sendTx({ to: C.exits, data, from: me });
+        await sendTx({ to: X, data, from: me });
         $("#xst").innerHTML = `<span class="ok">Set. Your shares are parked with the stop-loss contract until it sells or you cancel.</span>`;
         done = true; go.textContent = "Done"; reload();
       } catch (e) { st(err(e)); } finally { go.disabled = false; }
@@ -289,7 +295,7 @@
 
   /** the same tools in a popup, from the vault card */
   function open(v, t0, t1, reload) {
-    window.UI.show(`<h3>${esc(t0.sym)} / ${esc(t1.sym)} · Stop-Loss & Income</h3>
+    window.UI.show(`<h3>${window.VLIST?.inUsdc(v) ? `${esc(t1.sym)} / ${esc(t0.sym)}` : `${esc(t0.sym)} / ${esc(t1.sym)}`} · Stop-Loss${v.cl ? " / Take-Profit" : " & Income"}</h3>
       <div class="v7tools" id="v7tools"><p class="muted small">Reading…</p></div>`);
     mount(v, t0, t1, reload).catch(() => { $("#v7tools").innerHTML = `<p class="muted">The Elysium RPC is busy; try again in a moment.</p>`; });
   }

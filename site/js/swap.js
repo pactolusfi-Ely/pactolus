@@ -372,5 +372,7 @@
     requote(el, true);                                  // a redraw keeps the message the user may still be reading
   }
 
-  window.SWAPR = { render, encodeSwap, ROUTER, kyberIfBetter, kyberOn: !!KY };
+  /** direct pools only, asked just now: { best: { legs, out } } or { none } (app.js: vaults whose own pool the router cannot use) */
+  const direct = async (from, to, amountIn) => { if (!S.pools) await load(); return troyQuote(from, to, amountIn); };
+  window.SWAPR = { render, direct, encodeSwap, ROUTER, kyberIfBetter, kyberOn: !!KY };
 })();
