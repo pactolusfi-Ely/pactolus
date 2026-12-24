@@ -46,6 +46,13 @@
     if (/0x84a3d11a|StaleReference|0x94e8dec3|PriceDeviation/.test(m)) return "The price is moving right now; try again in a few minutes.";
     return m.slice(0, 160);
   };
+  /** shares in the wallet right now, at most what the page showed: a fee payout or another tab may have used some since it loaded */
+  async function held(v, me) {
+    const [r] = await batchCall([{ to: v.addr, data: S.balanceOf + enc.addr(me) }]);
+    if (!r) throw new Error("Couldn't read your shares just now. Try again.");
+    const now = dec.uint(r);
+    return now < v.mine ? now : v.mine;
+  }
   async function allow(token, spender, amount, st, me) {
     const [r] = await batchCall([{ to: token, data: S.allowance + enc.addr(me) + enc.addr(spender) }]);
     if (dec.uint(r) >= amount) return;
@@ -474,7 +481,7 @@
               moved = true; reload();
             } else await ready(p.shares, 0n, any, me);
             const has = await bal(me); shares = has < p.shares ? has : p.shares;
-          } else await ready(shares, 0n, any, me);
+          } else { shares = await held(v, me); await ready(shares, 0n, any, me); }
           going();
           const spender = any ? C.autoBuyAny : C.autoBuy;
           steps(n); await allow(v.addr, spender, shares, st, me);
@@ -545,7 +552,7 @@
         if (!(p > 0 && p <= 100)) throw new Error("The share of your position must be between 0 and 100%.");
         if (!(cost > fee)) throw new Error(`The cost limit must be above the pool's own fee of ${fmt(fee)}%, or the order could never sell.`);
         if (cost > 10) throw new Error("The cost limit can be 10% at most.");
-        const shares = p === 100 ? v.mine : v.mine * BigInt(Math.round(p * 100)) / 10000n;
+        const mine = await held(v, W.address), shares = p === 100 ? mine : mine * BigInt(Math.round(p * 100)) / 10000n;
         if (shares === 0n) throw new Error("Nothing to protect.");
         const least = [n("#xml") && lo ? fromUnits($("#xml").value, T[to].dec) : 0n, n("#xmh") && hi ? fromUnits($("#xmh").value, T[to].dec) : 0n];
         if (least.some((x) => x >= 1n << 112n)) throw new Error("The least you want to receive is too high.");
@@ -593,7 +600,7 @@
         if (lo > 0 && lo >= now) throw new Error("The stop-loss must be below today's price.");
         if (hi > 0 && hi <= now) throw new Error("The take-profit must be above today's price.");
         const p = Math.max(0, Math.min(100, parseFloat($("#xpc").value) || 0));
-        const shares = v.mine * BigInt(Math.round(p * 100)) / 10000n;
+        const shares = await held(v, W.address) * BigInt(Math.round(p * 100)) / 10000n;
         if (shares === 0n) throw new Error("Nothing to protect.");
         const slip = Math.round(Math.max(0.01, Math.min(5, parseFloat($("#xsl").value) || 1)) * 100);
         go.disabled = true;

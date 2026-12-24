@@ -1624,8 +1624,8 @@
     w0.addEventListener("input", () => fromInput(w0, my0, t0.dec, 0));
     w1.addEventListener("input", () => fromInput(w1, my1, t1.dec, 1));
     document.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { frac = BigInt(Math.round(+b.dataset.f * 1e6)); show_(-1); }));
-    const calc = () => {
-      const shares = frac >= SCALE ? v.mine : v.mine * frac / SCALE;
+    const calc = (mine) => {
+      const shares = frac >= SCALE ? mine : mine * frac / SCALE;
       const o0 = v.supply ? v.total0 * shares / v.supply : 0n, o1 = v.supply ? v.total1 * shares / v.supply : 0n;
       return { shares, o0, o1 };
     };
@@ -1635,9 +1635,10 @@
       const go = $("#go");
       if (done) return window.UI.close();
       try {
-        const { shares, o0, o1 } = calc();
-        if (shares === 0n) throw new Error("Nothing to withdraw.");
         go.disabled = true;
+        const held = await balanceOf(v.addr, W.address);   // a fee payout or another tab may have used some shares since the page loaded
+        const { shares, o0, o1 } = calc(held < v.mine ? held : v.mine);
+        if (shares === 0n) throw new Error("Nothing to withdraw.");
         st.textContent = "Confirm the withdrawal in your wallet…";
         const hasWh = v.cl || [v.c0, v.c1].some((c) => c.toLowerCase() === WHYPE);
         const me = W.address, whBefore = hasWh ? await balanceOf(C.whype, me) : 0n;
