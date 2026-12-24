@@ -15,7 +15,7 @@ window.PACTOLUS = {
     //                everybody else comes. To release a vault, put its address in. Without `vaults` every official one shows.
     //   { name: "Nest", factory: "0x…", exits: "0x…" },
     more: [
-      { name: "Ramses", kind: "cl", factory: "0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", exits: "0x62f058236F070F920125937e1A78246a8515EeCd", vaults: [] },
+      { name: "Ramses", kind: "cl", factory: "0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", exits: "0x62f058236F070F920125937e1A78246a8515EeCd", vaults: ["0x0F16fb1C83D45469A717D069CF316C60c29C5a9F"] },
     ],
   },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
