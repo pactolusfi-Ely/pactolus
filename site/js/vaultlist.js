@@ -125,6 +125,72 @@
     }).filter((o) => o && o.shares > 0n);
   }
 
+  /** the wallet's Auto-buy positions: its vault shares lie in a box of their own there. `shares`: what the box holds now.
+   *  Closed ones only with `all` (something may be left in their box). Fails when the chain gives no answer.
+   *  `any`: one that buys a pasted token (PactolusAutoBuyAny). Its own box owns a position in PactolusAutoBuy, and the shares lie there.
+   *  `key` names a position on the page: the two contracts count theirs separately */
+  const autos = async (me, all) => (!C.autoBuy || !me ? [] : (await Promise.all([autosOne(me, all), autosAny(me, all)])).flat());
+  const boxShares = async (list) => {
+    const b = await batchCall(list.map((p) => ({ to: p.vault, data: S.balance + enc.addr(p.parkedBox) })));
+    if (b.some((y) => !y)) throw busy();
+    list.forEach((p, i) => { p.shares = dec.uint(b[i]); });
+  };
+  async function autosAny(me, all) {
+    if (!C.autoBuyAny) return [];
+    const ask = async (to, sel, args) => { const r = await batchCall(args.map((x) => ({ to, data: sel + x }))); if (r.some((y) => !y)) throw busy(); return r; };
+    const [r] = await ask(C.autoBuyAny, "0xf867d46b", [enc.addr(me)]), ids = Array.from({ length: Number(w(r, 1)) }, (_, i) => w(r, 2 + i));
+    if (!ids.length) return [];
+    const x = await ask(C.autoBuyAny, "0x99fbab88", ids.map((id) => enc.uint(id)));                              // positions(id)
+    const list = ids.map((id, i) => ({ auto: true, any: true, key: "a" + id, id, open: w(x[i], 1) === 1n, cost: Number(w(x[i], 2)), vault: dec.addr(x[i], 3), box: dec.addr(x[i], 4), parkedId: w(x[i], 5), pool: "0x" + enc.uint(w(x[i], 6)), shares: 0n }))
+      .filter((p) => all || p.open);
+    if (!list.length) return [];
+    const [y, k] = await Promise.all([ask(C.autoBuy, "0x99fbab88", list.map((p) => enc.uint(p.parkedId))), ask(C.autoBuyAny, "0xb5217bb4", list.map((p) => p.pool.slice(2)))]);      // positions(parkedId), pools(pool)
+    list.forEach((p, i) => { p.seen = Number(w(y[i], 1)); p.parkedBox = dec.addr(y[i], 5); p.value = w(y[i], 6); p.keep = !w(x[ids.indexOf(p.id)], 6); p.raw = k[i]; p.target = dec.addr(k[i], 1); });   // target: 0x0 when it keeps HYPE
+    await boxShares(list.filter((p) => p.open));
+    return list;
+  }
+  async function autosOne(me, all) {
+    const [r] = await batchCall([{ to: C.autoBuy, data: "0xf867d46b" + enc.addr(me) }]);                        // positionsOf(owner)
+    if (!r) throw busy();
+    const ids = Array.from({ length: Number(w(r, 1)) }, (_, i) => w(r, 2 + i));
+    if (!ids.length) return [];
+    const x = await batchCall(ids.map((id) => ({ to: C.autoBuy, data: "0x99fbab88" + enc.uint(id) })));         // positions(id)
+    if (x.some((y) => !y)) throw busy();
+    const list = ids.map((id, i) => ({ auto: true, key: "p" + id, id, value: w(x[i], 6), seen: Number(w(x[i], 1)), open: w(x[i], 2) === 1n, vault: dec.addr(x[i], 3), target: dec.addr(x[i], 4), box: dec.addr(x[i], 5), parkedBox: dec.addr(x[i], 5), shares: 0n }))
+      .filter((p) => all || p.open), live = list.filter((p) => p.open);
+    await boxShares(live);
+    return list;
+  }
+  const T_DELIVERED = "0xeef17a3eb15c05e5f3b8c726623163db9649c94d2af845715bf6317ad0832f0e";   // Delivered(id, token, amount)
+  /** what Auto-buy has sent to the wallet so far for these positions: { id: Map(token -> raw amount) } */
+  async function delivered(ids) {
+    if (!ids.length) return {};
+    const logs = await rpc("eth_getLogs", [{ address: C.autoBuy, topics: [T_DELIVERED, ids.map((id) => "0x" + enc.uint(id))], fromBlock: FROM_BLOCK, toBlock: "latest" }]), out = {};
+    for (const l of logs) { const m = (out[BigInt(l.topics[1])] ||= new Map()), t = "0x" + l.topics[2].slice(26).toLowerCase(); m.set(t, (m.get(t) || 0n) + w(l.data, 0)); }
+    return out;
+  }
+
+  const T_ROUTE = "0x86f951b76fce4985d4ef53478d03b46f25584532bc8810ab3b7484bc02442318";      // RouteSet(token, id, key, maxHype, maxFee, stepBps)
+  let routeList = null;
+  /** every token Auto-buy ever had a swap for, removed ones too */
+  const routed = () => (routeList ||= rpc("eth_getLogs", [{ address: C.autoBuy, topics: [T_ROUTE], fromBlock: FROM_BLOCK, toBlock: "latest" }]).then((l) => [...new Set(l.map((x) => "0x" + x.topics[1].slice(26).toLowerCase()))]).catch((e) => { routeList = null; throw e; }));
+
+  const T_ANY = { opened: "0xcbe9b32da6a5ed9c215275030b3cea71c16c8002d43d05bded60e381ae273fdb", chosen: "0x0cbb1e069ecc9925a6d01584644f1b9469a4c6c62669e16c8ad3c152a6b07bea",
+    bought: "0xc366b97e86774d8ac053419955fe808ee3325a3868e6703803b749757b3390c5", taken: "0x572bf2700ef5fb00bfe54da8c7e1d1aecd9045c4b4773d6e072399679ad54bdc" };
+  /** the same for positions that buy pasted tokens: { id: { got: Map(token -> raw amount), pools: Set(every pool it ever had), tokens: Set(every token it bought) } } */
+  async function anyStory(ids) {
+    if (!ids.length) return {};
+    const logs = await rpc("eth_getLogs", [{ address: C.autoBuyAny, topics: [Object.values(T_ANY), ids.map((id) => "0x" + enc.uint(id))], fromBlock: FROM_BLOCK, toBlock: "latest" }]), out = {};
+    for (const l of logs) {
+      const o = (out[BigInt(l.topics[1])] ||= { got: new Map(), pools: new Set(), tokens: new Set() }), t = "0x" + (l.topics[2] || "").slice(26).toLowerCase(), add = (a, n) => o.got.set(a, (o.got.get(a) || 0n) + n);
+      if (l.topics[0] === T_ANY.opened) o.pools.add(l.topics[3]);
+      else if (l.topics[0] === T_ANY.chosen) o.pools.add(l.topics[2]);
+      else if (l.topics[0] === T_ANY.bought) { o.tokens.add(t); add(t, w(l.data, 1)); }
+      else if (!BigInt(l.topics[2])) add(t, w(l.data, 0));          // HYPE that went to the wallet as it is
+    }
+    return out;
+  }
+
   const T_FIRED = "0x9ce3c3f767d514acd99b9f0ea540265dc891e2ae4b9b728ef262aaa8b572d0f9";   // Fired(id, owner, lower, amount0, amount1)
   /** V9: the wallet's stop-loss / take-profit sales of the last 30 days, newest first. Nice to know, so a busy node just means none. */
   async function sales(me) {
@@ -142,5 +208,16 @@
   const USDC = "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65";
   const inUsdc = (v) => !!v.v9 && low(v.c0) === USDC && low(v.c1) !== USDC;
 
-  window.VLIST = { read, wanted, entry, named, find, orders, sales, inUsdc, settled: () => scan || Promise.resolve(), scanning: () => !!scan };
+  /** how far a vault's range goes up and down from its middle, in words: ±16% for a narrow one, −39% / +65% for a wide one, where the two sides
+   *  differ. Tells two vaults of the same pair apart; "" for a single-sided one */
+  const reachTxt = (v) => {
+    if (v.launch || v.single || !(v.upper > v.lower)) return "";
+    const f = Math.pow(1.0001, (v.upper - v.lower) / 2), up = Math.round((f - 1) * 100), dn = Math.round((1 - 1 / f) * 100);
+    return up - dn > 5 ? `−${dn}% / +${up}%` : `±${up}%`;
+  };
+
+  /** can this vault take part in Auto-buy? The contract accepts vaults of our Uniswap v4 factory only: never those on Ramses, Nest or in older factories */
+  const autoOk = (v) => !!C.autoBuy && !!C.v9on && !!v.v9 && !v.cl && low(v.entry?.factory || "") === low(C.factory);
+
+  window.VLIST = { read, wanted, entry, named, find, orders, autos, delivered, anyStory, routed, sales, inUsdc, reachTxt, autoOk, settled: () => scan || Promise.resolve(), scanning: () => !!scan };
 })();

@@ -50,6 +50,12 @@ window.PACTOLUS = {
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
   exits: null,                                                      // stop-loss / take-profit: set from `v9` further down
+  // Auto-buy (PactolusAutoBuy): the fees of parked V9 vault shares buy HYPE, KNTQ or PCTLS. null = not offered, and no page says
+  // a word about it (data-autobuy in the pages). To switch it on: its address "0x…", and raise config.js?v= on every page.
+  autoBuy: "0x08C75f673f890F92EE446160F57Bf58e3c71C60F",
+  // Auto-buy for any token whose contract address is pasted (PactolusAutoBuyAny, which works through the one above). null = not offered,
+  // and no page says a word about it (data-autobuy-any in the pages). It needs autoBuy. To switch it on: as above.
+  autoBuyAny: null,
   // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus Range Orders (PactolusRangeOrders, HYPE / USDC 0.3% hookless pool); null = orders.html shows "Opening soon"
@@ -94,6 +100,8 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
   if (q.get("ro")) P.rangeOrders = q.get("ro");
+  if (q.has("autobuy")) P.autoBuy = q.get("autobuy") || null;
+  if (q.has("autobuyany")) P.autoBuyAny = q.get("autobuyany") || null;
   if (q.has("follow")) P.ordersFollow = q.get("follow") === "1";
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
@@ -123,6 +131,16 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     P.shown = P.v9more.filter((m) => !m.vaults || m.vaults.length);   // exchanges with something to show: only they change texts
     Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: P.v9more.map((m) => m.factory), communityFactory: null, nestFactory: null, factoryV5: null });
   } else P.depositsPaused = true;
+  P.autoBuy = P.v9on && isAddr(P.autoBuy) ? P.autoBuy : null;
+  P.autoBuyAny = P.autoBuy && isAddr(P.autoBuyAny) ? P.autoBuyAny : null;
+  // The HTML is written without Auto-buy
+  if (P.autoBuy) {
+    document.querySelectorAll("[data-autobuy]").forEach((el) => { el.hidden = el.dataset.autobuy === "off"; });
+    document.querySelectorAll("[data-autobuy-addr]").forEach((el) => { el.textContent = P.autoBuy; });
+    document.querySelectorAll("[data-autobuy-any]").forEach((el) => { el.hidden = (el.dataset.autobuyAny === "off") === !!P.autoBuyAny; });
+    if (P.autoBuyAny) document.querySelectorAll("[data-autobuy-any-addr]").forEach((el) => { el.textContent = P.autoBuyAny; });
+    if (location.hash === "#autobuy") document.getElementById("autobuy")?.scrollIntoView();   // a link to the section: it was hidden until now
+  }
   // The HTML is written for open deposits, so nothing flashes; data-deposits: "open", or "stopped" while they are paused
   document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = el.dataset.deposits !== (P.depositsPaused ? "stopped" : "open"); });
   if (P.v9on) {

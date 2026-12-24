@@ -1248,6 +1248,7 @@ h1, h2 { letter-spacing: .01em; }
   .ag-panel .mini-row > span:not(.apr-hi):not(.go-arrow) { display: none; }
 }
 .is-app .side-cat[data-cat="ranking"] .side-ic::before { content: "Ω"; }
+.vault .acts { flex-wrap: wrap; }   /* three buttons with a long name go into two rows */
 .vault .acts .btn { white-space: nowrap; padding: 12px 10px; font-size: 14px; }
 .ag-mark { margin-bottom: 18px; }
 .ag-mark p { flex-direction: row; align-items: baseline; gap: 14px; flex-wrap: wrap; }
@@ -1838,3 +1839,37 @@ h2 { font-size: clamp(28px, 3vw, 40px); }
 .xnotes { margin: 12px 0; padding-left: 20px; }
 .xnotes li { margin: 4px 0; }
 @media (max-width: 760px) { .old-note { flex-direction: column; align-items: stretch; margin-bottom: 16px; padding: 12px 14px; } .old-note .btn { text-align: center; } }
+
+/* Auto-buy: the third vault tool */
+.v7auto > div:first-child { flex: 1; min-width: 0; }
+.v7tools .ab-pos { margin: 10px 0 4px; }
+.v7tools .ab-pos .wait-line { margin: 8px 0; font-size: 14px; }
+.v7tools .ab-pos .v7acts { margin-top: 8px; }
+.ab-kv { margin: 6px 0 0; font-size: 14px; }
+.ab-kv div { display: flex; gap: 4px 12px; padding: 3px 0; }
+.ab-kv dt { flex: 0 0 112px; color: var(--muted); }
+.ab-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ab-kv small { color: var(--muted); }
+.ab-pick { border: 0; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ab-pick legend { padding: 0; margin-bottom: 6px; font-size: 14px; color: var(--muted); }
+.ab-pick label { cursor: pointer; }
+.ab-pick input { position: absolute; opacity: 0; pointer-events: none; }
+.ab-pick label > span { display: block; height: 100%; padding: 10px 12px; border: 1px solid var(--line); background: var(--card); }
+.ab-pick b { display: block; font-size: 16px; }
+.ab-pick small { display: block; font-size: 12.5px; line-height: 1.3; color: var(--muted); }
+.ab-pick input:checked + span { border-color: var(--gold-deep); box-shadow: inset 0 0 0 1px var(--gold-deep); }
+.ab-pick input:focus-visible + span { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
+.ab-pick input:disabled + span { opacity: .5; cursor: not-allowed; }
+.ab-pick.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 420px) { .ab-pick:not(.four) { grid-template-columns: 1fr; } }
+.ab-paste { display: block; font-size: 14px; color: var(--muted); }
+.ab-paste input { display: block; width: 100%; margin: 6px 0 10px; padding: 11px 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: 16px var(--mono); }
+.ab-paste input:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 1px; }
+.ab-tok { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); background: var(--card); }
+.ab-tok > p:first-child { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.ab-tok > p:first-child > b { font-size: 17px; }
+.ab-tok .warn-line { margin: 8px 0 0; }
+.ab-addr { color: var(--muted); }
+.ab-addr .err { color: var(--terracotta); }
+#abAny .err { margin: 0 0 12px; }
+.dlg #abOwn, .dlg #abMove { font-size: 14.5px; }

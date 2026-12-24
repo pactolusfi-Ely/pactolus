@@ -167,7 +167,7 @@
     // same set as the app, read in pages: official vaults and whatever this wallet has shares in, retired ones last
     const C = window.PACTOLUS;
     if (!C.factory) return [];
-    const orders = C.v9on ? await window.VLIST.orders(me).catch(() => []) : [];
+    const [stops, autos] = C.v9on ? await Promise.all([window.VLIST.orders(me).catch(() => []), window.VLIST.autos(me)]) : [[], []], orders = [...stops, ...autos];
     if (!await window.VLIST.read(me, onMore)) return null;            // the wallet changed meanwhile
     const shown = [C.factory, ...C.moreFactories, C.factoryV5, ...C.legacyFactories].filter(Boolean).map((a) => a.toLowerCase());
     const all = window.VLIST.wanted(orders.map((o) => o.vault)).filter((x) => shown.includes(x.factory.toLowerCase()));
@@ -187,12 +187,12 @@
     vaults.forEach((v, i) => {
       const x = Object.fromEntries(f.map((k, j) => [k, r[i * n + j]]));
       let mine = r[i * n + f.length] ? E.dec.uint(r[i * n + f.length]) : 0n;
-      const parked = orders.filter((o) => o.vault === v.toLowerCase()).reduce((t, o) => t + o.shares, 0n);
+      const here = orders.filter((o) => o.vault === v.toLowerCase()), parked = here.reduce((t, o) => t + o.shares, 0n), auto = here.some((o) => o.auto);
       if (!mine && !parked) return;
-      mine += parked;                                                  // shares parked in a stop-loss order are still yours
+      mine += parked;                                                  // shares parked in a stop-loss order or in Auto-buy are still yours
       if (!x.supply || !x.sqrtPrice || !x.totals) return;
       const supply = E.dec.uint(x.supply), isCl = all[i].kind === "cl";
-      out.push({ addr: v, mine, parked, supply, c0: E.dec.addr(x.c0), c1: isCl && E.dec.addr(x.c1) === (C.whype || "").toLowerCase() ? NATIVE : E.dec.addr(x.c1),   // HYPE goes in and comes out, the vault wraps it
+      out.push({ addr: v, mine, parked, auto, parkedIn: !auto ? "in an order" : here.every((o) => o.auto) ? "in Auto-buy" : "in an order and Auto-buy", supply, c0: E.dec.addr(x.c0), c1: isCl && E.dec.addr(x.c1) === (C.whype || "").toLowerCase() ? NATIVE : E.dec.addr(x.c1),   // HYPE goes in and comes out, the vault wraps it
         fee: isCl ? null : Number(E.dec.uint(x.fee)), feeNow: poolFee[v] ? `${+(Number(E.dec.uint(poolFee[v])) / 1e4).toFixed(4)}%` : "",
         lower: Number(E.dec.int(x.lower)), upper: Number(E.dec.int(x.upper)), tick: Number(E.dec.int(x.sqrtPrice, 1)),
         a0: supply ? E.dec.uint(x.totals, 0) * mine / supply : 0n, a1: supply ? E.dec.uint(x.totals, 1) * mine / supply : 0n,
@@ -204,7 +204,7 @@
       v.t0 = tokenInfo[v.c0.toLowerCase()]; v.t1 = tokenInfo[v.c1.toLowerCase()];
       v.inRange = v.tick >= v.lower && v.tick < v.upper;
       v.value = v.t0.usd != null && v.t1.usd != null ? human(v.a0, v.t0.dec) * v.t0.usd + human(v.a1, v.t1.dec) * v.t1.usd : null;
-      try { v.fees = await vaultFees(v, me, v.pending, v.perf); } catch { v.fees = null; }
+      try { v.fees = v.auto ? null : await vaultFees(v, me, v.pending, v.perf); } catch { v.fees = null; }      // Auto-buy: its fees do not compound
       const fv = (a, b) => v.t0.usd != null && v.t1.usd != null ? human(a, v.t0.dec) * v.t0.usd + human(b, v.t1.dec) * v.t1.usd : null;
       v.feeValue = v.fees ? fv(v.fees.f0, v.fees.f1) : null;
       v.pendValue = v.fees ? fv(v.fees.pend0, v.fees.pend1) : null;
@@ -232,16 +232,16 @@
       <div class="pair"><h3>${both((t) => esc(t.sym)).join("/")}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
       <p class="sub">${v.stranger ? "Not a Pactolus vault: somebody else opened it. You can withdraw in the app any time." : v.retired ? "Older vault version, withdraw only. Take your funds out in the app" + (window.PACTOLUS.depositsPaused || window.PACTOLUS.v9on ? " any time." : " and deposit into a current vault.")
         : v.single ? `Pactolus single-sided vault · Uniswap v4 ${feeLabel(v.fee)}`
-        : `Pactolus vault · ${v.tag ? esc(v.tag) : "Uniswap v4"} ${v.fee == null ? v.feeNow : feeLabel(v.fee)} · the keeper manages the range and compounds fees`}</p>
+        : `Pactolus vault · ${v.tag ? esc(v.tag) : "Uniswap v4"} ${v.fee == null ? v.feeNow : feeLabel(v.fee)}${window.VLIST.reachTxt(v) ? ` · ${window.VLIST.reachTxt(v)}` : ""} · the keeper manages the range and compounds fees`}</p>
       ${vaultRange(v)}
       <dl class="kv">
         <div><dt>Value</dt><dd>${usd(v.value)}</dd></div>
-        <div><dt>Your share</dt><dd>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%${v.parked > 0n ? `<small> · ${v.parked === v.mine ? "all" : "part"} parked in an order</small>` : ""}</dd></div>
+        <div><dt>Your share</dt><dd>${(share * 100).toFixed(share < 0.01 ? 4 : 2)}%${v.parked > 0n ? `<small> · ${v.parked === v.mine ? "all" : "part"} parked ${v.parkedIn}</small>` : ""}</dd></div>
         <div><dt>Holding</dt><dd class="small-dd">${both((t, k) => `${amt(human(k ? v.a1 : v.a0, t.dec))} ${esc(t.sym)}`).join("<br>")}</dd></div>
         <div><dt>Fees earned</dt><dd>${v.feeValue == null ? "—" : v.feeValue > 0 && v.feeValue < 0.0001 ? "&lt;$0.0001" : v.feeValue > 0 && v.feeValue < 0.01 ? "$" + PM.plain(v.feeValue, 2) : usd(v.feeValue)}</dd></div>
       </dl>
       ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${both((t, k) => `${amt(human(k ? v.fees.f1 : v.fees.f0, t.dec))} ${esc(t.sym)}`).join(" + ")}.
-        They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : ""}
+        They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : v.auto ? `<p class="note muted fee-note">Fees of shares in Auto-buy buy your token. The app shows what is waiting and what was bought.</p>` : ""}
       <div class="acts">${v.retired ? "" : window.PACTOLUS.depositsPaused ? `<button type="button" class="btn dep-off" disabled>Deposits paused</button>` : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
     </article>`;
   }

@@ -56,7 +56,7 @@
       if (r.status === 429) throw again("rate limit (429)", { limit: true });
       if (!d || typeof d !== "object" || !(d.error || "result" in d)) throw again("not an answer");
       if (d.error) {   // keep the revert data: callers map custom-error selectors to plain words
-        const data = typeof d.error.data === "string" ? d.error.data : d.error.data?.data, m = d.error.message || "RPC error", limit = !/revert/i.test(m) && isRateLimit(m);
+        const data = typeof d.error.data === "string" ? d.error.data : d.error.data?.data, m = d.error.message || "RPC error", limit = !/revert|logs count|narrow/i.test(m) && isRateLimit(m);      // too many logs at once: the same question again does not help
         throw Object.assign(new Error(m + (data ? ` [${data}]` : "")), { code: d.error.code, data, limit, again: !data && !/revert/i.test(m) && (limit || !r.ok || isNodeTrouble.test(m)) });   // !r.ok: turned away (403, over a spend limit), not the chain's answer
       }
       if (!r.ok) throw again(`HTTP ${r.status}`);
@@ -393,7 +393,7 @@
 
   /** while deposits are paused, no page can send a vault deposit, a new vault or a new stop-loss order, whatever button started it */
   const PAUSED_CALLS = new Set([SEL.deposit, SEL.createVault, SEL.createVaultFor, SEL.createLaunchVault, SEL.createLaunchVault52].filter(Boolean));
-  const EXIT_PLACE = "0x2a3a5718", EXIT_PLACE_V9 = "0x74616c4d", EXIT_PLACE_CL = "0x8560b11e";
+  const EXIT_PLACE = "0x2a3a5718", EXIT_PLACE_V9 = "0x74616c4d", EXIT_PLACE_CL = "0x8560b11e", AUTO_OPEN = "0x2868801d", ANY_OPEN = "0xd07b33c1";
   function checkPaused(to, data) {
     const sel = String(data || "").slice(0, 10).toLowerCase();
     if (C.v9on) {   // V9: deposits only into our own V9 vaults (app.js fills the list), never anywhere else; orders only for V9
@@ -403,6 +403,8 @@
     }
     if (!C.depositsPaused) return;
     if (sel === EXIT_PLACE_V9 || sel === EXIT_PLACE_CL) throw new Error("New stop-loss / take-profit orders are paused.");
+    if (sel === AUTO_OPEN && C.autoBuy && String(to).toLowerCase() === C.autoBuy.toLowerCase()) throw new Error("New Auto-buys are paused.");
+    if (sel === ANY_OPEN && C.autoBuyAny && String(to).toLowerCase() === C.autoBuyAny.toLowerCase()) throw new Error("New Auto-buys are paused.");
     if (PAUSED_CALLS.has(sel)) throw new Error("Deposits paused.");
     if (sel === EXIT_PLACE && C.exits && String(to).toLowerCase() === C.exits.toLowerCase()) throw new Error("New stop-loss / take-profit orders are paused.");
   }
@@ -410,7 +412,7 @@
   /** Send one transaction and wait for it. `from`: the account it was prepared for. Flows with several steps pass the one
    *  they started with, so a change of account half-way stops them. */
   async function sendTx(tx) {
-    const { to, data, value = 0n, from } = tx, provider = W.provider, me = (from || W.address || "").toLowerCase();
+    const { to, data, value = 0n, from, gas } = tx, provider = W.provider, me = (from || W.address || "").toLowerCase();
     checkPaused(to, data);
     if (C.kyber && String(to).toLowerCase() === C.kyber.router.toLowerCase() && !window.KYBER?.isChecked(tx)) throw new Error("This swap was not checked. Nothing was sent.");
     if (!provider) throw new Error("Connect a wallet first.");
@@ -419,7 +421,7 @@
     await ready(provider, me);
     const hash = await provider.request({
       method: "eth_sendTransaction",
-      params: [{ from: me, to, data, value: "0x" + BigInt(value).toString(16), chainId: C.chainHex }],   // wallets refuse a chain id that isn't theirs
+      params: [{ from: me, to, data, value: "0x" + BigInt(value).toString(16), chainId: C.chainHex, ...(gas && { gas: "0x" + BigInt(gas).toString(16) }) }],   // wallets refuse a chain id that isn't theirs
     });
     const deadline = Date.now() + 180_000;
     for (let i = 0; Date.now() < deadline; i++) {
