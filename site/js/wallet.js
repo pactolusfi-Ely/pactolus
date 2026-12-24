@@ -36,12 +36,12 @@
 
   const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
 
+  const here = () => location.host + location.pathname + location.search;
   // Shown when no extension is visible: point to WalletConnect, a wallet app's own browser, or the extension's site access.
   function noWallet() {
-    const here = location.host + location.pathname + location.search;
     return isMobile()
       ? `<p class="muted">Or open Pactolus inside your wallet app's browser:</p>
-         <a class="btn ghost" href="https://metamask.app.link/dapp/${esc(here)}">Open in MetaMask app</a>`
+         <a class="btn ghost" href="https://metamask.app.link/dapp/${esc(here())}">Open in MetaMask app</a>`
       : `<p class="muted">No wallet extension found in this browser. Use WalletConnect with your phone, or install <a href="https://rabby.io" target="_blank" rel="noopener">Rabby</a> / <a href="https://metamask.io" target="_blank" rel="noopener">MetaMask</a>. If one is installed, allow it on this site (extension icon → site access) and <a href="#" id="wReload">reload</a>.</p>`;
   }
 
@@ -66,7 +66,8 @@
     }));
   }
 
-  // WalletConnect: QR code on desktop, wallet-app links on phones.
+  // WalletConnect: QR code on desktop, wallet-app links on phones. MetaMask by its own scheme: its web link (metamask.app.link) goes
+  // through a link service first, and the app can open without the request.
   function openWC(then) {
     let live = true;
     const body = show(`<h3>WalletConnect</h3><p class="sub">Preparing a secure link…</p><div id="wcArea" class="wc-area"></div><p class="err" id="wst"></p>`);
@@ -79,11 +80,17 @@
       if (isMobile()) {
         sub.textContent = "Pick your wallet app, approve there, then come back to this page.";
         $("wcArea").innerHTML = `<div class="walletlist">
-          <a class="btn" href="https://metamask.app.link/wc?uri=${u}">MetaMask</a>
+          <a class="btn" href="metamask://wc?uri=${u}">MetaMask</a>
           <a class="btn" href="https://rnbwapp.com/wc?uri=${u}">Rainbow</a>
           <a class="btn" href="https://link.trustwallet.com/wc?uri=${u}">Trust Wallet</a>
           <a class="btn" href="${esc(uri)}">Other wallet app</a>
-          <button type="button" class="btn ghost" id="wcCopy">Copy link</button></div>`;
+          <button type="button" class="btn ghost" id="wcCopy">Copy link</button></div>
+          <p class="muted small">The app opens but shows no request? Come back and <a href="#" id="wcAgain">get a new link</a>, since a wallet ignores one it has seen. Or <a href="https://metamask.app.link/dapp/${esc(here())}">open Pactolus inside MetaMask</a>.</p>`;
+        $("wcAgain").addEventListener("click", async (e) => {
+          e.preventDefault(); if (!live) return;
+          live = false; dlg.removeEventListener("close", stop); sub.textContent = "Preparing a new link…"; $("wcArea").innerHTML = "";
+          await E.cancelWC(); if (dlg.open && body.querySelector("#wcArea") && body.contains(sub)) openWC(then);
+        });
       } else {
         sub.textContent = "Scan with your phone wallet (MetaMask, Rabby, Rainbow…), then approve there.";
         const q = window.WCKit.qrcode(0, "M"); q.addData(uri); q.make();
