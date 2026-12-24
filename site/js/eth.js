@@ -57,7 +57,7 @@
       if (!d || typeof d !== "object" || !(d.error || "result" in d)) throw again("not an answer");
       if (d.error) {   // keep the revert data: callers map custom-error selectors to plain words
         const data = typeof d.error.data === "string" ? d.error.data : d.error.data?.data, m = d.error.message || "RPC error", limit = !/revert/i.test(m) && isRateLimit(m);
-        throw Object.assign(new Error(m + (data ? ` [${data}]` : "")), { code: d.error.code, data, limit, again: !data && !/revert/i.test(m) && (limit || isNodeTrouble.test(m)) });
+        throw Object.assign(new Error(m + (data ? ` [${data}]` : "")), { code: d.error.code, data, limit, again: !data && !/revert/i.test(m) && (limit || !r.ok || isNodeTrouble.test(m)) });   // !r.ok: turned away (403, over a spend limit), not the chain's answer
       }
       if (!r.ok) throw again(`HTTP ${r.status}`);
       if (method === "eth_call" && !/^0x([0-9a-f]{2})*$/i.test(d.result)) throw again("not an answer");
