@@ -1,10 +1,7 @@
-// Pactolus site config. FACTORY stays null until the vault factory is deployed;
-// the Vaults section then shows the planned vaults as "opening soon".
+// Pactolus site config
 window.PACTOLUS = {
-  // ---------------------------------------------------------------- V9: the one place to switch it on
-  // Put in the three addresses from the deployment. As long as one is missing (null) or not an address, V9 is off and
-  // the site stays as it was: old vaults, deposits paused. With all three, V9 is the only version that takes deposits,
-  // every earlier vault becomes withdraw only, and the V9 texts show (data-v9="on" / data-deposits in the pages).
+  // ---------------------------------------------------------------- V9: our vaults
+  // All three addresses are needed. If one is missing (null) or not an address, the site shows no vaults and takes no deposits.
   v9: {
     factory: "0x37CC8642cD80d6a35b98A985A4D98600CB3058BC",        // PactolusFactoryV9     "0x…"
     exits: "0x2fbBcDDfd811911Dc48586f8A2aFC6dd650a71BE",          // PactolusExitsV9       "0x…"   stop-loss / take-profit for V9 vaults
@@ -22,8 +19,7 @@ window.PACTOLUS = {
     ],
   },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
-  // To open V9: fill in `v9` above, set this to false and raise config.js?v= on every page. Without V9 it stays true
-  // whatever is written here: earlier vaults never take deposits again.
+  // After a change raise config.js?v= on every page. Without the addresses in `v9` above it is true, whatever is written here.
   // Withdrawals, cancels, staking and swap never depend on it.
   depositsPaused: false,
   chainId: 99901,
@@ -38,26 +34,22 @@ window.PACTOLUS = {
   explorer: "https://elysium.kinetiq.xyz",
   // WalletConnect (Reown) project id: public by design, restricted to pactolus.fun in the Reown dashboard
   wcProjectId: "3991830909071d3127ea93359b67006e",
-  factory: "0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B",            // v8: the one current version (hookless pools + reviewed hooks)
-  factoryVersion: 8,                                                // 8 = v7 tools (income, stop-loss) + hooked pools
+  // Set from `v9` further down. The vaults from before V9 are not here any more: checked on chain on 2026-12-24, nobody holds
+  // anything in them but the locked first 1,000 share units.
+  factory: null,
+  factoryVersion: 9,
   moreFactories: [],
-  // permissionless community vaults on Montra pools (PactolusCommunityFactory); null until deployed (UI hides it)
-  communityFactory: null,                                           // hidden for now (official vaults only); was 0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B
+  // permissionless community vaults on Montra pools; null: not offered (UI hides it)
+  communityFactory: null,
   montraHook: "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
-  // Pactolus vaults on Nest's Uniswap v4 pools (PactolusFactoryNest); null until deployed (UI hides it)
-  nestFactory: "0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA",
-  whype: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",            // Nest pools use wrapped HYPE
-  legacyFactories: ["0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54",  // v7: moved to v8 (2026-12-19), withdraw only
-                    "0x404cded4099020b772be60c1353dabf40a3efb38"], // v4: withdraw only
-  // even earlier factories (V6, V5.2, V3, V1) and stop-loss contract: read only once V9 is on, so that anybody who still
-  // has something there finds it
-  olderFactories: ["0xffd65a99da2e2bf198fcdf19e01f0a433c66588c", "0x81eb20914796f83defaf3970402a89aef88e8413",
-                   "0x1032d872335c5db0b213366e4932b652e4cd8a15", "0x06e04ad789ba9597c6fa26d992eebd43d505221e"],
-  olderExits: ["0x4d7108b347b05b3b4b329c13efd78551f064d484"],
+  nestFactory: null,
+  whype: "0xba876237b0f021a6c6d852d6c26e107997cc5e81",            // pools outside Uniswap v4 use wrapped HYPE
+  // Factories whose vaults are withdraw only: each is read for every wallet, so only list one while somebody has something in it
+  legacyFactories: [],
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
-  // V7 set: stop-loss / take-profit contract, PCTLS staking (null until deployed: the UI hides these tools)
-  exits: "0xA92d329108eE7aD45527Cff0aF9D5325117AD213",              // ExitsV8: works for v7 and v8 vaults
+  exits: null,                                                      // stop-loss / take-profit: set from `v9` further down
+  // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus Range Orders (PactolusRangeOrders, HYPE / USDC 0.3% hookless pool); null = orders.html shows "Opening soon"
   rangeOrders: "0x084a1ae4fd0ce89778dd52da4e9881539824ecc7",
@@ -110,17 +102,16 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
 }
 // The HTML is written for orders without "Follow the price"
 if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").forEach((el) => { el.hidden = el.dataset.follow !== "on"; });
-// V9 on or off, and what follows from it. Everything else on the site reads the results.
+// What follows from `v9`. Everything else on the site reads the results.
 {
   const P = window.PACTOLUS, isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || "") && !/^0x0{40}$/.test(a);
   P.v9on = [P.v9.factory, P.v9.exits, P.v9.feeRouter].every(isAddr);
   P.oldExits = [];
   P.v9more = []; P.shown = [];
   if (P.v9on) {
-    // all that came before: withdraw only
-    P.legacyFactories = [...new Set([P.factory, P.nestFactory, P.communityFactory, P.factoryV5, ...P.moreFactories, ...P.legacyFactories, ...P.olderFactories].filter(Boolean))];
-    P.oldExits = [P.exits, ...P.olderExits].filter(Boolean);
-    P.retiredNest = P.nestFactory;
+    // everything else that is listed: withdraw only
+    P.legacyFactories = [...new Set([P.factory, P.nestFactory, P.communityFactory, P.factoryV5, ...P.moreFactories, ...P.legacyFactories].filter(Boolean))];
+    P.oldExits = [P.exits].filter(Boolean);
     const low = (a) => a.toLowerCase(), taken = new Set([P.v9.factory, ...P.legacyFactories].map(low));
     for (const m of P.v9.more || []) {
       const name = String(m?.name || "").replace(/[^\p{L}\p{N} .-]/gu, "").trim().slice(0, 20);
@@ -131,12 +122,9 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     P.shown = P.v9more.filter((m) => !m.vaults || m.vaults.length);   // exchanges with something to show: only they change texts
     Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: P.v9more.map((m) => m.factory), communityFactory: null, nestFactory: null, factoryV5: null });
   } else P.depositsPaused = true;
-  // The HTML is written for V9 off (paused), so nothing flashes; otherwise swap the texts.
-  // data-deposits: "paused" = before V9, "open" = V9 takes deposits, "stopped" = V9 is on but its deposits are paused
+  // The HTML is written for open deposits, so nothing flashes; data-deposits: "open", or "stopped" while they are paused
+  document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = el.dataset.deposits !== (P.depositsPaused ? "stopped" : "open"); });
   if (P.v9on) {
-    const state = P.depositsPaused ? "stopped" : "open";
-    document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = !el.dataset.deposits.split(" ").includes(state); });
-    document.querySelectorAll("[data-v9]").forEach((el) => { el.hidden = el.dataset.v9 !== "on"; });
     document.querySelectorAll("[data-v9-addr]").forEach((el) => { el.textContent = P.v9[el.dataset.v9Addr]; });
     // "Uniswap v4" in a text about all our vaults: <span data-venues="or">Uniswap v4</span> -> "Uniswap v4 or Ramses"
     document.querySelectorAll("[data-venues]").forEach((el) => {

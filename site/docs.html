@@ -40,8 +40,7 @@
         <li><a href="#withdraw">Withdrawing</a></li>
         <li><a href="#tools">Pactolus Income &amp; Stop-Loss</a></li>
         <li><a href="#orders">Pactolus Range Orders</a></li>
-        <li><a href="#launch">Single-sided launch vaults (retired)</a></li>
-        <li><a href="#community">Hooked pools &amp; community vaults</a></li>
+        <li><a href="#community">Hooked pools &amp; vaults by others</a></li>
         <li><a href="#embed">Pactolus Partner Page: your own vault page</a></li>
         <li><a href="#keeper">The keeper &amp; re-centring</a></li>
         <li><a href="#reference">The reference price &amp; anchor</a></li>
@@ -61,11 +60,8 @@
       <h1>Pactolus documentation</h1>
       <p class="lede">Pactolus runs automated liquidity vaults on <b data-venues="and">Uniswap v4</b> on <b>Elysium</b>, Kinetiq's Hyperliquid L2. You deposit a token pair once. The vault keeps a concentrated position near the current price, moves it when price wanders, and reinvests the trading fees it earns.</p>
 
-      <div data-v9="off" class="callout warn">
-        <b>Status: live, unaudited.</b> The vault contracts are tested against a fork of Elysium mainnet but are <b>not audited</b>. They are live on Elysium with a small deposit cap per vault.
-      </div>
-      <div class="callout warn" data-v9="on" hidden>
-        <b>Status: V9 vaults, not externally audited yet.</b> No outside firm has audited the contracts so far. An external audit is being prepared. Every vault has a deposit cap. Vaults from before V9 take no more deposits; you can withdraw from them any time, and nothing is moved for you: see <a href="/app#old">your older vaults</a>.
+      <div class="callout warn">
+        <b>Status: V9 vaults, not externally audited yet.</b> No outside firm has audited the contracts so far. An external audit is being prepared. Every vault has a deposit cap.
       </div>
 
 <svg class="defs" width="0" height="0" aria-hidden="true"><defs>
@@ -141,30 +137,22 @@
         <h2>Depositing</h2>
         <ol>
           <li>Connect a browser wallet (Rabby, MetaMask or any EIP-6963 wallet). The site will ask to add or switch to Elysium (chain ID 99901).</li>
-          <li data-v9="off">Open a vault and enter how much of each token you are willing to put in.</li>
-          <li data-v9="on" hidden>Open a vault and choose: one token, or both.</li>
+          <li>Open a vault and choose: one token, or both.</li>
           <li>Approve the non-HYPE token once, then confirm the deposit.</li>
         </ol>
-        <p data-v9="off"><b>Every current vault (V7 and V8) takes any mix.</b> You can deposit only USDC, only HYPE, or any split of the two. Nothing is swapped and nothing is sold: the whole amount goes into the vault, and the keeper puts the extra token into the reserve range next to the price within minutes. Your shares are worked out like this:</p>
-        <p data-v9="on" hidden><b>V9 vaults take any mix.</b> You can deposit only USDC, only HYPE, or any split of the two. Nothing is swapped and nothing is sold: the whole amount goes into the vault, and the keeper puts the extra token to work next to the price. Your shares are worked out like this:</p>
+        <p><b>Every vault takes any mix.</b> You can deposit only USDC, only HYPE, or any split of the two. Nothing is swapped and nothing is sold: the whole amount goes into the vault, and the keeper puts the extra token to work next to the price. Your shares are worked out like this:</p>
         <ul>
           <li>The part of your deposit that matches the vault's current mix gets shares exactly pro-rata, like any balanced deposit.</li>
-          <li data-v9="off">The rest is valued twice, at the pool price and at the keeper's reference price, and you get the <b>lower</b> of the two.</li>
-          <li data-v9="on" hidden>The rest is valued at the <b>least favourable</b> of the recent prices the vault knows: the pool, the keeper's reference, the second key's price, the slow anchor and the recent low and high. Nobody can enter at the cost of the others that way.</li>
-          <li data-v9="off">That extra part pays a <b>0.3% fee to the people already in the vault</b>, which covers the cost of fitting it into the position.</li>
-          <li data-v9="on" hidden>That extra part pays <b>0.30% to the people already in the vault</b>.</li>
-          <li data-v9="off">One deposit can add at most <b>20% of the vault's shares</b> through its uneven part. A larger one is refused ("too uneven for this vault"); split it, or bring some of the other token.</li>
-          <li data-v9="on" hidden>All such one-token parts share a <b>daily allowance of 20% of the vault's shares</b>, which refills evenly over 24 hours. The site shows how much fits right now. If more than 1% of your deposit would be lost to these limits, it is refused: deposit less, or bring some of the other token.</li>
+          <li>The rest is valued at the <b>least favourable</b> of the recent prices the vault knows: the pool, the keeper's reference, the second key's price, the slow anchor and the recent low and high. Nobody can enter at the cost of the others that way.</li>
+          <li>That extra part pays <b>0.30% to the people already in the vault</b>.</li>
+          <li>All such one-token parts share a <b>daily allowance of 20% of the vault's shares</b>, which refills evenly over 24 hours. The site shows how much fits right now. If more than 1% of your deposit would be lost to these limits, it is refused: deposit less, or bring some of the other token.</li>
         </ul>
-        <p data-v9="off">The site shows a <b>No swap</b> option, on by default. Turn it off to have the site swap about half through Uniswap first and deposit a balanced pair instead.</p>
-        <p data-v9="on" hidden>The site shows a <b>No swap</b> option, on by default. Turn it off to have the site swap part of it first and deposit a balanced pair instead.</p>
-                <p data-v9="off" class="note">The very first deposit into any vault must bring both tokens in the vault's ratio, because there is nothing yet to price one token against.</p>
-                <p data-v9="on" hidden class="note">The first deposit into an empty vault must bring both tokens in the ratio of its range, because there is nothing yet to price one token against.</p>
+        <p>The site shows a <b>No swap</b> option, on by default. Turn it off to have the site swap part of it first and deposit a balanced pair instead.</p>
+                <p class="note">The first deposit into an empty vault must bring both tokens in the ratio of its range, because there is nothing yet to price one token against.</p>
         <p>A deposit is refused if:</p>
         <ul>
           <li>the vault is <b>paused</b>;</li>
-          <li data-v9="off">the <b>reference price</b> is stale or the pool price is too far from it (see <a href="#reference">below</a>);</li>
-          <li data-v9="on" hidden>there is <b>no fresh price</b>: the keeper's reference and the second key's price must both be at most 15 minutes old and close to the pool price (see <a href="#reference">below</a>). Deposits wait and open again by themselves;</li>
+          <li>there is <b>no fresh price</b>: the keeper's reference and the second key's price must both be at most 15 minutes old and close to the pool price (see <a href="#reference">below</a>). Deposits wait and open again by themselves;</li>
           <li>it would push total shares past the vault's <b>deposit cap</b>;</li>
           <li>you would receive fewer shares than the minimum you set (slippage protection).</li>
         </ul>
@@ -192,19 +180,17 @@
           </svg>
           <figcaption>Withdrawing never sells anything: you get your slice of both tokens. Type the HYPE or USDC you want and the dApp works out the slice.</figcaption>
         </figure>
-        <p>Withdrawals <b>never depend on the keeper<span data-v9="on" hidden>, the second key</span> or the reference price</b> and work while the vault is paused. You can set minimum amounts for each token, and the transaction reverts if you would receive less.</p>
+        <p>Withdrawals <b>never depend on the keeper, the second key or the reference price</b> and work while the vault is paused. You can set minimum amounts for each token, and the transaction reverts if you would receive less.</p>
         <p>In the dApp you type how much of either token you want out (or tap 25%, 50% or All); the other token follows in the vault's current mix.</p>
       </section>
 
       <section id="tools">
         <h2>Your tools: Pactolus Income &amp; Stop-Loss</h2>
-        <p>Every current vault card has a <b>Stop-loss &amp; income</b> button next to Deposit and Withdraw. It opens two tools for your own position:</p>
+        <p>Every vault card has a <b>Stop-loss &amp; income</b> button next to Deposit and Withdraw. It opens two tools for your own position:</p>
         <p class="note" data-on="Ramses" hidden>For vaults on Ramses the button is called <b>Stop-loss</b>. They have no income switch: the fees always stay in the vault and make your shares worth more.</p>
         <table class="spec">
-          <tr data-v9="off"><th>Pactolus Income</th><td>Off by default: fees compound into your position. Turn it on and the fees your shares earn from then on are <b>paid out to you</b> in the vault's tokens instead: the keeper sends them about once a week, or press <i>Pay out now</i>. It only ever uses your own shares, so other holders are not affected. Turn it off any time.</td></tr>
-          <tr data-v9="on" hidden><th>Pactolus Income</th><td>Off by default: fees compound into your position. Turn it on and the fees your shares earn from then on are <b>paid out to you</b> in the vault's tokens instead: the keeper sends them about once a week, or press <i>Pay out now</i>. It only ever uses your own shares, so other holders are not affected. Shares parked in a stop-loss order earn no income; their fees stay in the vault. Turn it off any time.</td></tr>
-          <tr data-v9="off"><th>Pactolus Stop-Loss / Take-Profit</th><td>Set a lower price, an upper price or both, the token you want to end up in, the share of your position and a maximum slippage. Your shares are parked with the stop-loss contract (they stay in the vault and keep earning). When the keeper's slow reference price has stayed past your line for at least 5 minutes, the keeper withdraws them, swaps the other token into the one you chose at no worse than the reference minus your slippage, and sends everything to your wallet. Cancel any time to get your shares back.</td></tr>
-          <tr data-v9="on" hidden><th>Pactolus Stop-Loss / Take-Profit</th><td>Set a lower price, an upper price or both, the token you want to end up in, the share of your position, how long the price must stay past your line (5 minutes to 24 hours) and the most the sale may cost. You can also set the least you want to receive. Your shares are parked with the stop-loss contract; they stay in the vault. When the price has stayed past your line for your waiting time and a <b>second, separate key has confirmed it</b>, your shares are withdrawn, sold into the token you chose and sent to your wallet. Cancel any time to get your shares back. Orders start at 5 USDC or 0.08 HYPE.</td></tr>
+          <tr><th>Pactolus Income</th><td>Off by default: fees compound into your position. Turn it on and the fees your shares earn from then on are <b>paid out to you</b> in the vault's tokens instead: the keeper sends them about once a week, or press <i>Pay out now</i>. It only ever uses your own shares, so other holders are not affected. Shares parked in a stop-loss order earn no income; their fees stay in the vault. Turn it off any time.</td></tr>
+          <tr><th>Pactolus Stop-Loss / Take-Profit</th><td>Set a lower price, an upper price or both, the token you want to end up in, the share of your position, how long the price must stay past your line (5 minutes to 24 hours) and the most the sale may cost. You can also set the least you want to receive. Your shares are parked with the stop-loss contract; they stay in the vault. When the price has stayed past your line for your waiting time and a <b>second, separate key has confirmed it</b>, your shares are withdrawn, sold into the token you chose and sent to your wallet. Cancel any time to get your shares back. Orders start at 5 USDC or 0.08 HYPE.</td></tr>
         </table>
         <figure class="diagram">
           <svg viewBox="0 0 640 230" role="img" aria-label="Price chart: a quick wick below the stop line does nothing; when the keeper's slow reference price stays below the line, the keeper waits five minutes and then exits your position into USDC">
@@ -223,8 +209,7 @@
             <line x1="60" y1="212" x2="84" y2="212" class="pr spot"/><text x="90" y="216" class="tx l sm">pool price</text>
             <line x1="180" y1="212" x2="204" y2="212" class="pr ref"/><text x="210" y="216" class="tx l sm">keeper's reference price (decides)</text>
           </svg>
-          <figcaption data-v9="off">A stop-loss follows the slow reference price, not single trades. Once the reference stays past your line, the keeper waits 5 minutes, then withdraws and swaps to the token you picked.</figcaption>
-          <figcaption data-v9="on" hidden>A stop-loss follows the slow reference price, not single trades. Once the reference stays past your line, the order waits for the time you set (5 minutes in this picture) and for the second key, then withdraws and swaps to the token you picked.</figcaption>
+          <figcaption>A stop-loss follows the slow reference price, not single trades. Once the reference stays past your line, the order waits for the time you set (5 minutes in this picture) and for the second key, then withdraws and swaps to the token you picked.</figcaption>
         </figure>
         <figure class="diagram">
           <svg viewBox="0 0 640 170" role="img" aria-label="Pactolus Income off: fees go back into the vault and your position grows. Income mode on: fees are paid to your wallet and your position stays the same size">
@@ -240,8 +225,7 @@
           </svg>
           <figcaption>Pactolus Income only touches your own shares: other holders keep compounding.</figcaption>
         </figure>
-        <p data-v9="off" class="note">Only the keeper can trigger an exit, and only on the slow reference price, so a single large trade cannot set it off. In a fast crash the exit may fill a little below your line; in a very thin pool, what cannot be swapped within your slippage is sent as it is.</p>
-        <p data-v9="on" hidden class="note">A sale needs two keys on two separate machines: the keeper, which watches the reference price, and a second key, which looks at the market on its own. If either is offline or they disagree, the order waits. A stop-loss is <b>not a guaranteed price</b>: in a fast move it can sell late and well below your line, or not at all if your cost limit or least payout does not allow it.</p>
+        <p class="note">A sale needs two keys on two separate machines: the keeper, which watches the reference price, and a second key, which looks at the market on its own. If either is offline or they disagree, the order waits. A stop-loss is <b>not a guaranteed price</b>: in a fast move it can sell late and well below your line, or not at all if your cost limit or least payout does not allow it.</p>
       </section>
 
       <section id="orders">
@@ -259,45 +243,22 @@
         <p class="note">Unaudited. A filled Buy Order means you hold HYPE at that price even if it keeps falling. Fees depend on trading volume and are not a promise of returns.</p>
       </section>
 
-      <section id="launch">
-        <h2>Single-sided launch vaults (retired)</h2>
-        <p class="note">Retired for now: the dApp no longer opens launch vaults. The description stays here for reference.</p>
-        <p>A launch vault holds <b>one token only</b>, on one side of the price. A project can put its own token in and get a sell wall above the price without bringing any HYPE or USDC; or put HYPE or USDC in and get a buy wall below the price. No swap, no oracle, no keeper needed for the position to work. Anyone can add to a launch vault with the same token and withdraw their share at any time.</p>
-        <p>The opener picks the range (width and gap from the price) and one of four modes:</p>
-        <table class="spec">
-          <tr><th>Fixed</th><td>The range stays where it was set. If the price passes through it and comes back, it trades back.</td></tr>
-          <tr><th>Lock</th><td>Like Fixed, but once the range is fully converted anyone can close it: the proceeds are taken out of the pool and kept, so a price coming back cannot trade them back.</td></tr>
-          <tr><th>Trail</th><td>The range follows the held token's price <b>up</b>. What was sold stays in the vault. It never moves back down, so a dump cannot drag a sell wall to a cheaper level.</td></tr>
-          <tr><th>Grow</th><td>Like Trail, and the proceeds go to work in a second range on the other side of the price: the vault sells above and buys back below, and grows into a two-sided pool around the price.</td></tr>
-        </table>
-        <p>Launch vaults work on hookless pools and on pools whose hook Pactolus has allowlisted behind a 24-hour timelock. A hook is refused if it has any permission that could block or tax liquidity going in or out. Deposits by others open once Pactolus sets a deposit cap for the vault; the opener can always add.</p>
-      </section>
-
       <section id="community">
-        <h2>Hooked pools &amp; community vaults</h2>
-        <p>Many Elysium pools run a Uniswap v4 hook, for example every token launched on Montra. A hook is custom code the pool runs on swaps and liquidity changes, so a vault on a hooked pool is only as safe as that hook. Pactolus therefore only opens vaults on a hooked pool when:</p>
+        <h2>Hooked pools &amp; vaults by others</h2>
+        <p>Many Elysium pools run a Uniswap v4 hook, for example every token launched on Montra. A hook is custom code the pool runs on swaps and liquidity changes, so a vault on a hooked pool is only as safe as that hook. <b>The vaults the site offers now are on pools without a hook.</b> The factory opens a vault on a hooked pool only when:</p>
         <ul>
-          <li>the hook has <b>no permission that could block or tax liquidity going in or out</b> (Uniswap encodes a hook's permissions in its address, so the factory checks this itself);</li>
+          <li>the hook has <b>no permission that could block a withdrawal or take a cut of the liquidity</b> (Uniswap encodes a hook's permissions in its address, so the factory checks this itself);</li>
           <li>Pactolus has allowlisted the hook, which waits <b>24 hours</b> in public on-chain first;</li>
-          <li>the hook's code is still exactly the code that was allowlisted. If it changes, no new vaults can be opened on it. Existing vaults keep working and stay withdrawable.</li>
+          <li>the hook's code is still exactly the code that was allowlisted. If it changes, no new vaults can be opened on it. Existing vaults stay withdrawable.</li>
         </ul>
-        <p>These vaults use <b>V8</b>, which is V7 with the pool's hook. Deposits, withdrawals, the keeper, Pactolus Income, Stop-Loss and fees all work exactly as on V7.</p>
-        <h3>Community vaults (Montra)</h3>
-        <p data-v9="off"><b>Paused for now:</b> the site currently shows official vaults only, and opening community vaults from the site is switched off. The factory below stays on-chain; this section describes how it works when it reopens.</p>
-        <p data-v9="on" hidden><b>Not available:</b> with V9 the site lists only vaults run by Pactolus, on pools without a hook. The rest of this section describes the earlier version.</p>
-        <p>Anyone can open a community vault, with no approval from Pactolus, on a Uniswap v4 pool that uses Montra's hook and pairs a Montra-launched token with an allowed base token (HYPE, USDC or KNTQ for now; more can be added behind the 24-hour timelock). The factory itself owns these vaults and can only do what is written in its code:</p>
-        <ul>
-          <li><b>Warm-up.</b> A new vault takes no deposits for <b>2 hours</b>, and then only once the pool trades within about 6% of the vault's starting price. Anyone can then call <code>open()</code>. A price pushed just to open a vault at a fake level would have to be held for hours against arbitrage.</li>
-          <li><b>Automatic cap.</b> Each vault holds at most a set amount of its base token: 40 HYPE, 2,500 USDC or 14,000 KNTQ. Anyone can call <code>syncCap()</code> to re-set it from the vault's holdings at the keeper's reference price.</li>
-          <li><b>Limited admin.</b> Pactolus can remove a vault's keeper at once (for safety) and add a new one behind the timelock. It cannot pause these vaults, change their fees, pools or ranges, or touch deposits.</li>
-        </ul>
-        <p>Pactolus has not reviewed the tokens in a community vault. See <a href="#risks">Risks</a>.</p>
+        <h3>Vaults opened by others</h3>
+        <p>Anyone can open a vault with the Pactolus factory. It takes no deposits until Pactolus gives it a deposit cap, and the site does not list it. The site lists only the vaults Pactolus runs, plus any vault your wallet already holds shares in, so that you can withdraw. See <a href="#risks">Risks</a>.</p>
       </section>
 
       <section id="embed">
         <h2>Pactolus Partner Page: your own vault page</h2>
         <p>A launchpad or project can show Pactolus vaults on its own site, under its own name. One link does it:</p>
-        <p class="note" data-v9="on" hidden>The page shows the V9 vaults run by Pactolus that hold your token. Opening new vaults from it, and with that the partner's share of the creator fees, is not available at the moment.</p>
+        <p class="note">The page shows the vaults run by Pactolus that hold your token. Opening new vaults from it, and with that the partner's share of the creator fees, is not available at the moment.</p>
         <p><code>https://pactolus.fun/embed?name=YourName&amp;partner=0xYourWallet&amp;token=0xYourToken&amp;accent=%23d4a24c</code></p>
         <ul>
           <li><b>name</b>: shown at the top of the page (up to 32 characters).</li>
@@ -310,15 +271,14 @@
 
       <section id="keeper">
         <h2>The keeper &amp; re-centring</h2>
-        <p data-v9="off">The keeper is a bot run by Pactolus that checks every vault, official and community, about every 30 seconds. It never decides <i>where</i> the ranges go or <i>how much</i> to swap. The vault contract decides both; the keeper only decides <i>when</i>.</p>
-        <p data-v9="on" hidden>The keeper is a bot run by Pactolus that checks every vault it runs about every 30 seconds. It never decides <i>where</i> the ranges go or <i>how much</i> to swap. The vault contract decides both; the keeper only decides <i>when</i>. A <b>second key</b> on another machine posts its own price for each vault and confirms every stop-loss sale.</p>
+        <p>The keeper is a bot run by Pactolus that checks every vault it runs about every 30 seconds. It never decides <i>where</i> the ranges go or <i>how much</i> to swap. The vault contract decides both; the keeper only decides <i>when</i>. A <b>second key</b> on another machine posts its own price for each vault and confirms every stop-loss sale.</p>
         <ol>
-          <li><b>Posts a reference price.</b> It keeps a rolling median of the last ten price samples (about five minutes) and posts it on-chain when the stored reference is getting old or price has moved. The contract only accepts a post that moves <b>toward</b> the live pool price, never past it, by at most <b>0.5%</b>, and at most once every <b data-v9="off">2 minutes</b><b data-v9="on" hidden>minute</b>.</li>
+          <li><b>Posts a reference price.</b> It keeps a rolling median of the last ten price samples (about five minutes) and posts it on-chain when the stored reference is getting old or price has moved. The contract only accepts a post that moves <b>toward</b> the live pool price, never past it, by at most <b>0.5%</b>, and at most once every <b>minute</b>.</li>
           <li><b>Re-centres.</b> When the price comes within 15% of the range width from either edge, or leaves the range, the keeper calls <code>rebalance()</code>. It takes no arguments. The vault:
             <ul>
               <li>removes the liquidity;</li>
               <li>picks the new range itself: the same width, centred on its slow <b>anchor</b> price (see <a href="#reference">below</a>);</li>
-              <li>swaps only as much as the new range needs, and never at a price worse than <b>0.5%</b> from the anchor<span data-v9="on" hidden>, the reference or the pool price</span> (if the pool is further away it skips the swap);</li>
+              <li>swaps only as much as the new range needs, and never at a price worse than <b>0.5%</b> from the anchor, the reference or the pool price (if the pool is further away it skips the swap);</li>
               <li>re-adds as much as fits, and puts the rest into the reserve position next to the price.</li>
             </ul>
             A vault re-centres at most once every 10 minutes.</li>
@@ -330,11 +290,11 @@
 
       <section id="reference">
         <h2>The reference price and the anchor</h2>
-        <p>Uniswap v4 pools have no built-in time-weighted average price (TWAP). Without one, an attacker could push the pool price with a large swap and then deposit at the distorted price, or trick a re-centre into selling at a bad price. Pactolus uses <span data-v9="off">two prices</span><span data-v9="on" hidden>these prices</span> instead:</p>
+        <p>Uniswap v4 pools have no built-in time-weighted average price (TWAP). Without one, an attacker could push the pool price with a large swap and then deposit at the distorted price, or trick a re-centre into selling at a bad price. Pactolus uses these prices instead:</p>
         <ul>
           <li><b>Reference price.</b> Follows the market within minutes. Deposits, compounds and re-centres revert unless it is at most <b>15 minutes</b> old and the pool price is within <b>1.5%</b> of it.</li>
           <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>5% per day</b>. The vault centres every new range on the anchor and only swaps near it.</li>
-          <li data-v9="on" hidden><b>Second key's price.</b> A separate key on another machine posts a price it takes from the market outside the pool. Deposits, compounds and re-centres also need this price to be at most <b>15 minutes</b> old and within <b>1%</b> of the pool. For HYPE / USDC, independent price feeds have to agree as well.</li>
+          <li><b>Second key's price.</b> A separate key on another machine posts a price it takes from the market outside the pool. Deposits, compounds and re-centres also need this price to be at most <b>15 minutes</b> old and within <b>1%</b> of the pool. For HYPE / USDC, independent price feeds have to agree as well.</li>
           <li data-on="Ramses" hidden><b>The pool's own average.</b> Pools on Ramses do keep an average price. A vault there also compares the reference with the pool's average of the last 30 minutes.</li>
         </ul>
         <figure class="diagram">
@@ -349,8 +309,7 @@
             <line x1="190" y1="192" x2="214" y2="192" class="pr ref"/><text x="220" y="196" class="tx l sm">reference (minutes)</text>
             <line x1="360" y1="192" x2="384" y2="192" class="pr anc"/><text x="390" y="196" class="tx l sm">anchor (max 5% a day)</text>
           </svg>
-          <figcaption data-v9="off">The vault only acts when the pool and the slow reference agree.</figcaption>
-          <figcaption data-v9="on" hidden>The vault only acts when the pool, the slow reference and the second key's price agree.</figcaption>
+          <figcaption>The vault only acts when the pool, the slow reference and the second key's price agree.</figcaption>
         </figure>
         <p><b>The trade-off:</b> after a large, genuine move, the vault waits for the anchor to catch up before re-centring all the way. Meanwhile the main position may sit near or outside its range and earn less, while the reserve position keeps the leftover token working next to the price. Deposits pause for a few minutes after sharp moves. Withdrawals are never affected.</p>
       </section>
@@ -361,12 +320,9 @@
           <tr><th>Deposit fee</th><td>None</td></tr>
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
-          <tr data-v9="off"><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, set per vault and shown on its card. Hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It is paid to the fee router V2 <code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code> (vaults moved over from the first router <code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code> on Dec 20, after the 24-hour timelock), which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of the performance fee goes to stakers and <b>25%</b> to the vault's creator: the Pactolus treasury on Pactolus vaults, the person who opened it on a community vault. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
-          <tr data-v9="on" hidden><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, shown on its page: 10% now, hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It goes to the fee router <code data-v9-addr="feeRouter"></code>, which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of it is for stakers and <b>25%</b> goes to the vault's creator, the Pactolus treasury on Pactolus vaults. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
-          <tr data-v9="off"><th>Uneven deposits</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.3%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
-          <tr data-v9="on" hidden><th>Uneven deposits</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.30%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
-          <tr data-v9="off"><th>Swap-first deposits</th><td>When the site swaps half of a one-token deposit for you (with No swap turned off), 0.15% of the swapped half's output goes to the Pactolus treasury.</td></tr>
-          <tr data-v9="on" hidden><th>Swap-first deposits</th><td>When the site swaps part of a one-token deposit for you (with No swap turned off), 0.15% of what that swap returns goes to the Pactolus treasury.</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, shown on its page: 10% now, hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It goes to the fee router <code data-v9-addr="feeRouter"></code>, which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of it is for stakers and <b>25%</b> goes to the vault's creator, the Pactolus treasury on Pactolus vaults. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
+          <tr><th>Uneven deposits</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.30%</b>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
+          <tr><th>Swap-first deposits</th><td>When the site swaps part of a one-token deposit for you (with No swap turned off), 0.15% of what that swap returns goes to the Pactolus treasury.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
           <tr><th>Pool fee</th><td>Paid by traders to the pool (for example 0.3%). This is what the vault earns.<span data-on="Ramses" hidden> On Ramses the exchange sets the fee, can change it at any time and keeps part of it (a quarter now). Our figures count only what is left for the liquidity.</span></td></tr>
           <tr><th>Re-centring swap</th><td>When the keeper swaps to rebalance, the vault pays the pool fee on that swap like any trader would. This cost is shared by all holders.</td></tr>
@@ -398,7 +354,7 @@
           <dt>Range APR</dt><dd>What liquidity concentrated <b>±10%</b> around price would earn per year at today's fee rate. It is calculated as 24h fees × 365 ÷ the value of liquidity in that ±10% band. It is hidden when that band holds less than $10k, because then a single LP or a few swaps would dominate the figure. It is a guide, not a promise: yesterday's volume does not guarantee tomorrow's.</dd>
           <dt>Est. APR (on a vault)</dt><dd>What the last 24 hours of fees would pay per year in a range as wide as the vault's, after the performance fee. A wide range earns less per dollar than a narrow one, and stays in range longer. It does not include the cost of re-centring or impermanent loss.</dd>
           <dt>Since launch vs just holding (on a vault)</dt><dd>The value of one vault share today compared with simply holding the tokens the vault started with, both at today's prices. It includes everything: fees earned, price moves (impermanent loss), rebalancing costs and the performance fee. Positive means the vault did better than holding; a strong trend can make it negative. <b>Fees earned</b> is what the vault has earned for its holders since launch, after the performance fee. Both update about every 3 minutes.</dd>
-          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Vaults open on hookless pools, or on pools whose hook Pactolus has allowlisted (see <a href="#community">Hooked pools</a>), because a hook could block withdrawals.</dd>
+          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Our vaults are on pools without a hook now; a hook has to pass the checks under <a href="#community">Hooked pools</a> first, because it could block withdrawals.</dd>
         </dl>
       </section>
 
@@ -406,18 +362,13 @@
         <h2>Risks</h2>
         <p>Please read these before depositing.</p>
         <ul class="risks">
-          <li data-v9="off"><b>Smart contract risk.</b> The contracts have not been audited. A bug could lose funds. Deposit caps limit how much is at risk while that holds.</li>
-          <li data-v9="on" hidden><b>Smart contract risk.</b> No outside firm has audited the V9 contracts yet; an external audit is being prepared. A bug could lose funds. Deposit caps limit how much is at risk.</li>
+          <li><b>Smart contract risk.</b> No outside firm has audited the contracts yet; an external audit is being prepared. A bug could lose funds. Deposit caps limit how much is at risk.</li>
           <li><b>Impermanent loss.</b> As price moves, the vault ends up holding more of whichever token is falling. Re-centring makes that loss permanent, because it rebalances at the new price. A strongly trending market can cost more than the fees earned. Narrow ranges earn more fees but re-centre more often.</li>
-          <li data-v9="off"><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and the swap price. Because there is no on-chain price oracle, a compromised keeper working with a price manipulator could still drag the anchor by up to 5% a day and make the vault trade at slightly worse prices than the market. That is the bound, not the expected case, and the owner can remove a keeper instantly. The owner can pause deposits, change the cap and fee recipient and remove the keeper at once. Adding a new keeper, changing the performance fee (up to 20%), changing safety settings or handing over ownership each waits <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
-          <li data-v9="on" hidden><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and limits the swap price. If somebody stole the keeper's key, they could not withdraw funds, but they could try to make the vault trade at bad prices. While the second key is working, its price has to agree too, so the harm would normally stay small. It can be larger when the market moves fast, or if both keys were stolen. The owner can remove a keeper at once. The owner can also pause deposits and change the cap at once. Adding a new keeper, changing the performance fee (up to 20%), the fee recipient, the price check or the safety settings, and handing over ownership each wait <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
-          <li data-v9="on" hidden><b>Stop-loss orders.</b> They depend on two keys being online and on enough trading in the pool. They are not a guaranteed price, and in a fast market the sale can come late.</li>
-          <li data-v9="off"><b>Community vaults</b> (opening from the site is paused for now)<b>.</b> Anyone can open a vault on a hookless pool, a pool with an allowlisted hook, or a Montra pool. Pactolus runs the keeper on every vault but has not reviewed the pool or its tokens. Vaults marked <b>official</b> are the ones Pactolus vouches for. If a pool is thin, the price at creation may have been pushed; the anchor then needs time (5% a day) to correct, and Montra community vaults wait for the warm-up before taking deposits.</li>
-          <li data-v9="on" hidden><b>Vaults by others.</b> Anyone can open a vault with the Pactolus contracts. The site lists only the ones Pactolus runs. If you follow a link to another one, nobody at Pactolus has looked at it.</li>
-          <li><b>Hooks.</b> A vault on a hooked pool also depends on that hook's code. Pactolus only allowlists hooks that cannot block or tax liquidity, and stops new vaults if the code changes, but cannot rule out every hook bug.</li>
-          <li><b>Launch vaults.</b> A single-sided vault sells its token as the price moves through the range: a sell wall ends up in the other token, a buy wall in the project token. In Trail and Grow mode the range only moves up, so after a sharp drop the vault may sit above the price and stop earning until the price comes back. A pool with an allowlisted hook depends on that hook's code too.</li>
-          <li data-v9="off"><b>Keeper downtime.</b> If the keeper stops, the position stays where it is: price may leave the range and stop earning, and deposits stop once the reference goes stale. Withdrawals keep working.</li>
-          <li data-v9="on" hidden><b>Downtime.</b> If the keeper or the second key stops, the position stays where it is: price may leave the range and stop earning, deposits wait, and stop-loss orders do not sell. Withdrawals keep working.</li>
+          <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and limits the swap price. If somebody stole the keeper's key, they could not withdraw funds, but they could try to make the vault trade at bad prices. While the second key is working, its price has to agree too, so the harm would normally stay small. It can be larger when the market moves fast, or if both keys were stolen. The owner can remove a keeper at once. The owner can also pause deposits and change the cap at once. Adding a new keeper, changing the performance fee (up to 20%), the fee recipient, the price check or the safety settings, and handing over ownership each wait <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
+          <li><b>Stop-loss orders.</b> They depend on two keys being online and on enough trading in the pool. They are not a guaranteed price, and in a fast market the sale can come late.</li>
+          <li><b>Vaults by others.</b> Anyone can open a vault with the Pactolus contracts. The site lists only the ones Pactolus runs. If you follow a link to another one, nobody at Pactolus has looked at it.</li>
+          <li><b>Hooks.</b> A vault on a hooked pool also depends on that hook's code. Pactolus only allowlists hooks without a permission to block withdrawals or take a cut of the liquidity, and stops new vaults if the code changes, but cannot rule out every hook bug.</li>
+          <li><b>Downtime.</b> If the keeper or the second key stops, the position stays where it is: price may leave the range and stop earning, deposits wait, and stop-loss orders do not sell. Withdrawals keep working.</li>
           <li><b>Token risk.</b> A vault is only as safe as the tokens in it. If either token loses its value or is a malicious contract, the vault's value falls with it.</li>
           <li><b>Range Orders.</b> A new, unaudited contract with launch caps. A filled order holds the other token, bought or sold at the average price of your band, wherever the market goes next. Settling depends on a bot: if it is down, a filled order can turn back. The keeper can move Buy Orders that follow the price, within on-chain limits. A second program with its own key records the price, too. Both programs are run by us, on the same machine, so this lowers the risk of a wrong move but does not rule it out. Payouts need USDC itself to work.</li>
           <li><b>Chain and Uniswap risk.</b> Pactolus depends on Elysium and the Uniswap v4 PoolManager working correctly.<span data-on="Ramses" hidden> Vaults on Ramses depend on the Ramses contracts instead.</span></li>
@@ -431,41 +382,20 @@
           <tr><th>Uniswap v4 PoolManager</th><td><code>0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1</code></td></tr>
           <tr><th>Uniswap v4 StateView</th><td><code>0x27eD73aE0652fdCf71d6793412A7525f32bE9dfE</code></td></tr>
           <tr><th>$PCTLS token</th><td><code>0xdcF07e937fc04aC32CA58d5C580753497451e4c0</code></td></tr>
-          <tr data-v9="on" hidden><th>PactolusFactoryV9 (current vaults)</th><td><code data-v9-addr="factory"></code></td></tr>
-          <tr data-v9="on" hidden><th>PactolusExitsV9 (Stop-Loss / Take-Profit for V9 vaults)</th><td><code data-v9-addr="exits"></code></td></tr>
+          <tr><th>PactolusFactoryV9 (opens the vaults)</th><td><code data-v9-addr="factory"></code></td></tr>
+          <tr><th>PactolusExitsV9 (Pactolus Stop-Loss / Take-Profit)</th><td><code data-v9-addr="exits"></code></td></tr>
           <tr data-v9-more hidden></tr>
-          <tr data-v9="on" hidden><th>PactolusFeeRouterV3 (fee address of V9 vaults)</th><td><code data-v9-addr="feeRouter"></code></td></tr>
-          <tr><th>PactolusFactoryV7 (moved to V8; withdraw only)</th><td><code>0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54</code></td></tr>
-          <tr><th>Vault implementation (V7)</th><td><code>0xFD10809FdEf9aea2955AeDdB2C9892515044dBa8</code></td></tr>
-          <tr><th>Vault module (V7: income, fee-tier switch, admin)</th><td><code>0x0c96dEc8f650E4BB22980cf0FC458e3B849c258F</code></td></tr>
-          <tr><th>PactolusMathV7 (deposit pricing)</th><td><code>0xFE5Cf62B1Df1b506871a73ADb60633029a1994A3</code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3% (V7, closed to deposits, withdraw only)</th><td><code>0x0C7f9Bdf3839f13f164DeDAF2cDDCFBe5eC0f7bC</code></td></tr>
-          <tr><th>Vault HYPE/KNTQ 0.3% (V7, closed to deposits, withdraw only)</th><td><code>0x5D6508a871568f7385207Fd13A681Ebea97B00Bf</code></td></tr>
-          <tr><th>Vault MONTRA/USDC (V7, closed to deposits, withdraw only)</th><td><code>0x3b0f1b4c3505967632A175124637Ac549D55C9Ac</code></td></tr>
-          <tr><th>Vault HYPE/EQTSLA (V7, closed to deposits, withdraw only)</th><td><code>0x662d2CD4E9D0e7996D33F505cD6b859C517b72Da</code></td></tr>
-          <tr><th>Vault HYPE/wSPYx (V7, closed to deposits, withdraw only)</th><td><code>0x30Aa41329f7Fbb709818eFFF9F92B58f071E7386</code></td></tr>
-          <tr><th>PactolusFactoryV8 (pools with an allowlisted hook)<span data-v9="on" hidden> (earlier version; withdraw only)</span></th><td><code>0xd3D4CA4Bc6EC2C1220B1C0d7D594F309AC7aD27B</code></td></tr>
-          <tr><th>Vault implementation (V8)</th><td><code>0x1b26602B78080A3Df740F91786a4cb362b1584c8</code></td></tr>
-          <tr><th>PactolusCommunityFactory (Montra, permissionless; paused on the site)</th><td><code>0xF7581DDc5Eb9A122585fD0f5c6CA1F3fE647C40B</code> (replaces <code>0x58e818697231845C458cF3fB69542d7808378AA2</code>, which never opened a vault)</td></tr>
-          <tr><th>PactolusFactoryNest (vaults on Nest pools)<span data-v9="on" hidden> (earlier version; withdraw only)</span></th><td><code>0x7F055cE3c20ca04E3C1f2b6bb91b5937e888bfDA</code></td></tr>
-          <tr><th>Vault USDC/WHYPE on Nest <span data-v9="off">(official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0xE9DA027B3553855b85626F33FB8642f25DF5998d</code></td></tr>
-          <tr><th>Vault WHYPE/EQTR on Nest <span data-v9="off">(official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0xD24F08662279a3BF4C443645911AE9a18b92c3d3</code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3% <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0x692E57aA5b4c9Cc35A71064811F4A5197124B460</code></td></tr>
-          <tr><th>Vault HYPE/KNTQ 0.3% <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0x469845D056f5bEf776dCCB50d04a136BBe36B331</code></td></tr>
-          <tr><th>Vault MONTRA/USDC <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0x1387fC5CAc107d995277Ec019aaeF53dA7D5D96C</code></td></tr>
-          <tr><th>Vault HYPE/EQTSLA <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0xe600CB89EfB93E8014f0A0516b8A59c14a007E17</code></td></tr>
-          <tr><th>Vault HYPE/wSPYx <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0x8b39E3e595193DF555E5430a5F9E28c3E1e4CbE4</code></td></tr>
-          <tr><th>Vault MONTRA/KNTQ <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0xa461857Fc13AA8124a3893115f41295bA63688d6</code></td></tr>
-          <tr><th>Vault HYPE/EQTR <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0x7FdC37659665f828e2fe6D030213eD9ff0F6De84</code></td></tr>
-          <tr><th>Vault BLOB/KNTQ <span data-v9="off">(V8, official)</span><span data-v9="on" hidden>(earlier version, withdraw only)</span></th><td><code>0xd82dF0CFEaB1D35ea9a2C84C5bfebee221dfD115</code></td></tr>
-          <tr><th>PactolusExitsV8 (Pactolus Stop-Loss / Take-Profit, V7 and V8 vaults<span data-v9="on" hidden>; cancel only</span>)</th><td><code>0xA92d329108eE7aD45527Cff0aF9D5325117AD213</code></td></tr>
+          <tr><th>PactolusFeeRouterV3 (fee address of the vaults)</th><td><code data-v9-addr="feeRouter"></code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3%</th><td><code>0x09E55a11dDFb811c428100f8193DE9fD062F290D</code></td></tr>
+          <tr><th>Price check of the HYPE/USDC vault</th><td><code>0x1F0B2c6ddFafF35B9d269c174178b2f6B69d64bF</code></td></tr>
+          <tr><th>Vault implementation (V9)</th><td><code>0x7eCAbBC8E022244A80a3F4Da435Ef2B0fa6CAd80</code></td></tr>
+          <tr><th>Vault module (V9: income, owner settings)</th><td><code>0xF40750cA587D50DDc3653C9F3Bfc7bCA5067BC03</code></td></tr>
+          <tr><th>PactolusMathV9 (deposit pricing)</th><td><code>0x4A5243f328e7C21236b25D69Ff014b21609BACd5</code></td></tr>
           <tr><th>PactolusRangeOrders (Pactolus Range Orders, HYPE / USDC)</th><td><code>0x084a1ae4fd0ce89778dd52da4e9881539824ecc7</code></td></tr>
           <tr><th>PactolusStaking (PCTLS staking, no owner)</th><td><code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code></td></tr>
-          <tr><th>PactolusFeeRouterV2 (<span data-v9="off">fee address</span><span data-v9="on" hidden>fee address of earlier vaults</span>)</th><td><code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code></td></tr>
-          <tr><th>PactolusFeeRouter (first router, no owner; being replaced)</th><td><code>0x2DBC8ae97DfA07FDee847952ACf7B47E0F5BDA4A</code></td></tr>
-          <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, safety settings and ownership</td></tr>
+          <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, the fee address, the price check, safety settings and ownership of a vault; 3 days for sale routes and ownership of the fee router</td></tr>
         </table>
-        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0xAAdF283a5D360e2e752BbfE3EdAa6D25cAe76a54" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of its version's verified implementation, so each vault page shows the full code under "Read/Write as proxy". Earlier versions (factories V1 <code>0x06e04Ad789BA9597C6Fa26d992Eebd43d505221e</code>, V3 <code>0x1032d872335c5dB0b213366e4932B652E4Cd8A15</code>, V4 <code>0x404cDED4099020B772Be60C1353daBf40a3eFB38</code>, V5 launch <code>0x81eB20914796f83deFAf3970402a89AeF88e8413</code>, V6 <code>0xFFD65A99DA2e2bf198FcDf19E01f0a433C66588c</code>) and the first stop-loss contract <code>0x4d7108B347b05b3b4B329C13Efd78551F064d484</code> are retired; withdrawing from them stays possible on the explorer at any time. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
+        <p>All contracts are verified on the <a href="https://elysium.kinetiq.xyz/address/0x37CC8642cD80d6a35b98A985A4D98600CB3058BC" target="_blank" rel="noopener">Elysium explorer</a>. Every vault is a small EIP-1167 clone of its factory's verified implementation, so each vault page shows the full code under "Read/Write as proxy". Vaults from before V9 are closed, and no holder has a balance in them. The full source code (contracts, keeper, indexer and this site) is public on <a href="https://github.com/pactolusfi-Ely/pactolus" target="_blank" rel="noopener">GitHub</a>.</p>
         <h3>PactolusVault: public functions</h3>
         <table class="spec fn">
           <tr><th><code>deposit(amount0Max, amount1Max, minShares, to)</code></th><td>Payable. Takes the full amounts in any mix and mints shares to <code>to</code> as described under <a href="#deposit">Depositing</a>.</td></tr>
@@ -481,13 +411,11 @@
           <tr><th><code>claimFees()</code></th><td>Anyone can call it. Sends the accrued performance fee to the fee address.</td></tr>
           <tr><th><code>limitLower()</code>, <code>limitUpper()</code>, <code>limitLiquidity()</code></th><td>The reserve range and its liquidity (equal bounds: no reserve position right now).</td></tr>
           <tr><th><code>redeploy()</code></th><td>Keeper only. Puts idle tokens back into the main position and a fresh reserve range next to the price, without swapping.</td></tr>
-          <tr data-v9="off"><th><code>paused()</code></th><td>When true, deposits, compounds and re-centres stop. Withdrawals never stop.</td></tr>
-          <tr data-v9="on" hidden><th><code>paused()</code></th><td>When true, deposits, compounds and re-centres stop. Withdrawals never stop.</td></tr>
-          <tr data-v9="on" hidden><th><code>oracle()</code></th><td>The vault's price check. Deposits, compounds and re-centres ask it; withdrawals never do.</td></tr>
+          <tr><th><code>paused()</code></th><td>When true, deposits, compounds and re-centres stop. Withdrawals never stop.</td></tr>
+          <tr><th><code>oracle()</code></th><td>The vault's price check. Deposits, compounds and re-centres ask it; withdrawals never do.</td></tr>
           <tr><th><code>creator()</code>, <code>claimCreatorFees()</code></th><td>Who opened the vault; the creator calls <code>claimCreatorFees()</code> to collect their share of the performance fee.</td></tr>
-          <tr data-v9="off"><th>Factory <code>createVault(key, width)</code></th><td>Anyone can call it. Opens a vault for an initialised pool that is hookless (V7) or uses an allowlisted hook (V8), with a range <code>width</code> ticks wide centred on the current price. One vault per pool and width.</td></tr>
-          <tr data-v9="on" hidden><th>Factory <code>createVault(key, width)</code></th><td>Anyone can call it. The vault opens closed to deposits, and only the owner of the factory can give it a cap. One vault per pool and width. The site does not list vaults opened by others.</td></tr>
-          <tr><th>Factory <code>createVaultFor(key, width, partner)</code>, <code>partnerOf(vault)</code></th><td>Opens a vault whose creator fees are split with <code>partner</code> (20%), as used by the launchpad page.</td></tr>
+          <tr><th>Factory <code>createVault(key, width)</code></th><td>Anyone can call it. The vault opens closed to deposits, and only the owner of the factory can give it a cap. One vault per pool and width. The site does not list vaults opened by others.</td></tr>
+          <tr><th>Factory <code>createVaultFor(key, width, partner)</code>, <code>partnerOf(vault)</code></th><td>Opens a vault whose creator fees are split with <code>partner</code> (20%).</td></tr>
           <tr><th>Factory <code>official(vault)</code>, <code>creatorOf(vault)</code>, <code>vaultFor(poolId, width)</code></th><td>Whether Pactolus vouches for a vault, who opened it, and the vault for a pool and width.</td></tr>
         </table>
         <p>Vault shares are a standard ERC-20 with 18 decimals and can be transferred freely.</p>
@@ -509,10 +437,9 @@
 
       <section id="staking">
         <h2>Pactolus Staking: fee share</h2>
-        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and share the Pactolus performance fee from the vaults<span data-v9="off"> (vaults on Nest pools don't pay stakers yet)</span>. <b>Up to 75% of it goes to stakers</b>, paid in HYPE and USDC; the other 25% goes to the vault's creator (the Pactolus treasury on Pactolus vaults). With the 10% fee: up to $7.50 to stakers and $2.50 to the creator for every $100 of swap fees. "Up to" because only fees the router can pay out or sell reach stakers (see below).</p>
+        <p>Stake $PCTLS on the <a href="/app#stake">Stake PCTLS</a> page and share the Pactolus performance fee from the vaults. <b>Up to 75% of it goes to stakers</b>, paid in HYPE and USDC; the other 25% goes to the vault's creator (the Pactolus treasury on Pactolus vaults). With the 10% fee: up to $7.50 to stakers and $2.50 to the creator for every $100 of swap fees. "Up to" because only fees the router can pay out or sell reach stakers (see below).</p>
         <ol>
-          <li data-v9="off"><b>Vaults → fee router.</b> Except on Nest pools for now, each vault's performance fee (10% of the swap fees it earns) is split: 75% goes to the fee router, 25% to the vault's creator. Fees in HYPE or USDC go straight on; other fee tokens with a sale route (KNTQ, ICE, MONTRA, HERMES) are sold for HYPE or USDC in small, price-guarded steps. Fee tokens without a route (for now EQTSLA, wSPYx and EQTR) stay in the router and do not reach stakers.</li>
-          <li data-v9="on" hidden><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) is split: 75% goes to the fee router, 25% to the vault's creator. Fees in HYPE or USDC go straight on; other fee tokens with a sale route are sold for HYPE or USDC in small, price-guarded steps. Fee tokens without a route stay in the router and do not reach stakers.</li>
+          <li><b>Vaults → fee router.</b> Each vault's performance fee (10% of the swap fees it earns) is split: 75% goes to the fee router, 25% to the vault's creator. Fees in HYPE or USDC go straight on; other fee tokens with a sale route are sold for HYPE or USDC in small, price-guarded steps. Fee tokens without a route stay in the router and do not reach stakers.</li>
           <li><b>Fee router → stakers.</b> The router hands HYPE and USDC to the staking contract, which streams every amount to stakers over 7 days.</li>
           <li><b>Your share.</b> You earn in exact proportion to your share of all staked PCTLS, every second. 1% of the stake earns 1% of the rewards. No tiers, no lock: unstake any time.</li>
           <li><b>PCTLS holder rewards too.</b> Staked PCTLS keeps earning the HYPE that the token itself pays its holders; it is added to the stakers' stream.</li>
@@ -520,14 +447,12 @@
         <figure class="diagram">
           <svg viewBox="0 0 640 200" role="img" aria-label="Vault fees flow into the fee router, which turns them into HYPE and USDC and passes them to the staking contract, which streams them to stakers in proportion to their stake">
             <rect x="10" y="22" width="125" height="36" class="bx g"/><text x="72" y="44" class="tx sm">HYPE / USDC vault</text>
-            <rect x="10" y="78" width="125" height="36" class="bx g"/><text x="72" y="100" class="tx sm">HYPE / KNTQ vault</text>
             <rect x="10" y="134" width="125" height="36" class="bx dash"/><text x="72" y="156" class="tx sm">future vaults</text>
             <line x1="137" y1="40" x2="186" y2="84" class="ar g" marker-end="url(#ahg)"/>
-            <line x1="137" y1="96" x2="186" y2="96" class="ar g" marker-end="url(#ahg)"/>
             <line x1="137" y1="152" x2="186" y2="108" class="ar g d" marker-end="url(#ahg)"/>
             <text x="160" y="190" class="tx sm">7.5% of swap fees</text>
             <rect x="190" y="56" width="140" height="80" class="bx"/>
-            <text x="260" y="80" class="h">FEE ROUTER</text><text x="260" y="100" class="tx sm">sells KNTQ etc.</text><text x="260" y="117" class="tx sm">into HYPE + USDC</text>
+            <text x="260" y="80" class="h">FEE ROUTER</text><text x="260" y="100" class="tx sm">sells other tokens</text><text x="260" y="117" class="tx sm">into HYPE + USDC</text>
             <line x1="332" y1="96" x2="376" y2="96" class="ar g" marker-end="url(#ahg)"/>
             <rect x="380" y="56" width="125" height="80" class="bx g"/>
             <text x="442" y="80" class="h">STAKING</text><text x="442" y="100" class="tx sm">streams each payment</text><text x="442" y="117" class="tx sm">over 7 days</text>
@@ -546,26 +471,21 @@
             <li><b>Your rewards stay yours.</b> Unstaking books what you have earned first; claim it before or after.</li>
             <li><b>No site needed.</b> If pactolus.fun is offline, call <code>unstake(amount)</code> on the staking contract on the explorer. Amounts have 18 decimals: 1 PCTLS = <code>1000000000000000000</code>.</li>
           </ul></div>
-        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> has <b>no owner and no admin keys</b>: nobody can change the split, pause it or take the funds. <span data-v9="on" hidden>The V9 fee router <code data-v9-addr="feeRouter"></code> can never send funds to its owner: the owner can remove a sale route at once, and can add one or hand over ownership only after a public 3-day wait. For vaults from before V9: </span>Fee router V2 <code>0x4C1195CAe6Dc9D8b36e10d6FB63F8b11C5061F84</code> has an owner with one narrow power: it can <b>add a sale route</b> for a fee token (public, after a 24-hour wait) or <b>remove one</b> (instantly, which only stops selling that token). It cannot move funds, change where the HYPE and USDC go, or change the price guards; there is no sweep or rescue. Routes may use hookless pools or hooks that pass the same safety check as V8 vaults, and every swap must return at least the pool price minus the route's fee cap. Anyone can trigger every step, and the keeper does so automatically.</p>
-        <p data-v9="off" class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts were reviewed internally and are new: use amounts you can afford to lose.</p>
-        <p data-v9="on" hidden class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts are new and have not been audited by an outside firm: use amounts you can afford to lose.</p>
+        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> has <b>no owner and no admin keys</b>: nobody can change the split, pause it or take the funds. The fee router <code data-v9-addr="feeRouter"></code> has an owner with one narrow power: it can remove a sale route for a fee token at once, and can add one or hand over ownership only after a public 3-day wait. It cannot take tokens out directly or change where the HYPE and USDC go; there is no sweep or rescue. A bad route could sell a fee token too cheaply, which is why every new one is public for 3 days first. Routes may use hookless pools or hooks that pass the safety check under <a href="#community">Hooked pools</a>. Anyone can trigger every step, and the keeper does so automatically.</p>
+        <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts are new and have not been audited by an outside firm: use amounts you can afford to lose.</p>
       </section>
 
       <section id="faq">
         <h2>FAQ</h2>
         <details><summary>Why build on Uniswap instead of a new exchange?</summary><p>Almost all swap volume on Elysium already flows through Uniswap v4 (about $13M a day), and every wallet and aggregator routes there. A new exchange would start with empty pools and no routing. Building on Uniswap means vault liquidity earns from that existing flow from day one.</p></details>
         <details><summary>Can I lose money?</summary><p>Yes. See <a href="#risks">Risks</a>. The main ways are impermanent loss in a trending market and smart contract risk.</p></details>
-        <details data-v9="off"><summary>Why was my deposit refused with "price is moving fast" or "reference price is refreshing"?</summary><p>The pool price is more than 1.5% from the reference price, or the reference is older than 15 minutes. This usually clears within a few minutes once the keeper posts a new reference.</p></details>
-        <details data-v9="on" hidden><summary>Why are deposits waiting for a price?</summary><p>A vault takes deposits only while the pool price, the keeper's reference and the second key's price are fresh and close together. After a sharp move, or if one of the two keys is offline, deposits wait and open again by themselves. You can withdraw the whole time.</p></details>
-        <details data-v9="on" hidden><summary>I have money in an older vault. What now?</summary><p>It is still yours and still in the vault. Open <a href="/app#old">Older vaults</a> with your wallet and withdraw whenever you like. Nothing is moved for you. If you want to go on, you can then deposit into a V9 vault.</p></details>
-        <details data-v9="on" hidden><summary>Have the contracts been audited?</summary><p>Not by an outside firm yet. An external audit is being prepared. Until then every vault has a deposit cap.</p></details>
-        <details data-v9="off"><summary>Can I deposit only one token?</summary><p>Yes. It goes in as it is, with no swap; the uneven part pays 0.3% to existing holders and can be at most 20% of the vault per deposit. Turn off No swap to have the site swap about half for you first.</p></details>
-        <details data-v9="on" hidden><summary>Can I deposit only one token?</summary><p>Yes. It goes in as it is, with no swap. The uneven part pays 0.30% to existing holders, and all such deposits share a daily allowance of 20% of the vault. Turn off No swap to have the site swap part of it for you first.</p></details>
+        <details><summary>Why are deposits waiting for a price?</summary><p>A vault takes deposits only while the pool price, the keeper's reference and the second key's price are fresh and close together. After a sharp move, or if one of the two keys is offline, deposits wait and open again by themselves. You can withdraw the whole time.</p></details>
+        <details><summary>Have the contracts been audited?</summary><p>Not by an outside firm yet. An external audit is being prepared. Until then every vault has a deposit cap.</p></details>
+        <details><summary>Can I deposit only one token?</summary><p>Yes. It goes in as it is, with no swap. The uneven part pays 0.30% to existing holders, and all such deposits share a daily allowance of 20% of the vault. Turn off No swap to have the site swap part of it for you first.</p></details>
         <details><summary>Why do I get back a different mix of tokens than I put in?</summary><p>Your share of the vault is a share of the position, and the position's token mix changes as price moves through the range. The value of what you get back is your fraction of the vault's total value at that moment.</p></details>
         <details><summary>Can I always unstake my PCTLS?</summary><p>Yes, at any time, with no lock or waiting period. No one can pause or block it, including Pactolus. Rewards you have earned stay claimable. If the site is down, call <code>unstake</code> on the staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> on the explorer.</p></details>
         <details><summary>What happens if Pactolus disappears?</summary><p>Withdrawals need no keeper, no site and no owner. You can call <code>withdraw</code> on the vault contract directly from a block explorer or any wallet that can send contract calls.</p></details>
-        <details data-v9="off"><summary>Can vaults run on pools with a hook?</summary><p>Yes, if the hook is allowlisted. A hook can charge, block or redirect liquidity changes, and a vault on a hooked pool is only as safe as that hook's code. So the factory refuses any hook with permissions that could block or tax liquidity, allowlists others only after a public 24-hour wait, and stops new vaults if the hook's code changes. See <a href="#community">Hooked pools</a>.</p></details>
-        <details data-v9="on" hidden><summary>Can vaults run on pools with a hook?</summary><p>The contracts allow it for hooks that Pactolus has allowlisted after a public 24-hour wait. The vaults the site offers now are on pools without a hook.</p></details>
+        <details><summary>Can vaults run on pools with a hook?</summary><p>The contracts allow it for hooks that Pactolus has allowlisted after a public 24-hour wait. The vaults the site offers now are on pools without a hook.</p></details>
       </section>
 
       <section id="glossary">
@@ -593,7 +513,7 @@
     </form>
   </dialog>
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261224v113"></script>
+  <script src="js/config.js?v=20261224v114"></script>
   <script src="js/eth.js?v=20261224v110"></script>
   <script src="js/poolmath.js?v=20261224v111"></script>
   <script src="js/wallet.js?v=20261223v101"></script>

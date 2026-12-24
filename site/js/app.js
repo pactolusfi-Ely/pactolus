@@ -203,7 +203,7 @@
     return dev || "0x" + "0".repeat(64);
   }
 
-  const NEST = (C.nestFactory || C.retiredNest || "").toLowerCase();
+  const NEST = (C.nestFactory || "").toLowerCase();
   /** one vault from its raw answers (x: name -> hex): read just now, or kept in a snapshot. `me`: whose shares `mine` is */
   function decode(entry, x, mine, me, all = [], cfInfo = new Map()) {
     const cl = entry.kind === "cl";
@@ -773,7 +773,7 @@
     ["official", "Pactolus vaults", (V9ON ? "Run by Pactolus." : "Run and reviewed by Pactolus.") + " Two tokens, one auto-managed range; fees are folded back in."],
     ["community", "Community vaults", "Opened by other users. Same keeper and safety limits as ours, but the pool and tokens are not reviewed by us."],
     ["launch", "Single-sided vaults", "One token only: a sell wall above the price or a buy wall below it. Nothing is swapped on deposit."],
-    ["old", "Older versions", PAUSED || V9ON ? "Withdraw only. Take your funds out here any time." : "Withdraw only. Take your funds out here and deposit into a current vault."],
+    ["old", "Other vaults", "Vaults outside our current list that you hold shares in. Withdraw only: take your funds out here any time."],
   ];
   // community vaults are hidden for now (official vaults only); holders still see theirs to withdraw
   function hiddenCommunity(v) { return !C.communityFactory && v.v4 && !v.official && !v.retired; }
@@ -790,14 +790,13 @@
       ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
-    old: V9ON ? ["Withdraw only", "Older vaults", "Everything before V9. These vaults take no deposits any more and nothing moves by itself: withdraw whenever you like. If you want to go on, you can then deposit into a vault under Pactolus vaults.", null]
-      : ["Withdraw only", "Older versions", "Earlier vault versions, closed to deposits. Every Pactolus vault now runs on V8: withdraw here" + (PAUSED ? " any time." : " and deposit into the same pair under Pactolus vaults."), null],
+    old: ["Withdraw only", "Other vaults", "Vaults outside our current list that your wallet holds shares in. They take no deposits here; withdraw whenever you like.", null],
     mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or " + (PAUSED ? "cancel a stop-loss / take-profit. New ones are paused." : "set a stop-loss / take-profit."), null],
     guide: ["Help", "How it works", "", null],
     orders: ["Trade", "Range Orders", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     swap: ["Trade", "Swap", "Best price from KyberSwap and direct pools. Both are quoted live, and your swap takes whichever pays you more.", null],
-    stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and share the Pactolus vault fees, paid in HYPE and USDC." + (V9ON ? "" : " Fees from vaults on Nest pools don't reach stakers yet."), null],
+    stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and share the Pactolus vault fees, paid in HYPE and USDC.", null],
   };
   // the creator's cut comes from the factory, so the header never disagrees with the contract
   if ($("#appSide") && C.factory) batchCall([{ to: C.factory, data: SEL.creatorShareBps }]).then(([r]) => {
@@ -880,8 +879,8 @@
     else if (view === "pactolus") html = head(view) + grid(lists.pactolus, V9ON ? "The first vault opens soon." : "No Pactolus vaults yet.");
     else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet." + (PAUSED ? "" : " Open the first one with the button above."));
     else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet." + (PAUSED ? "" : " Create the first one with the button above: one token, no swap."));
-    else if (view === "old") html = head(view) + (V9ON && !W.address ? `<div class="app-empty">Connect a wallet to see what you have in older vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
-      : (wait && lists.old.length ? `<p class="muted">Looking for more…</p>` : "") + grid(lists.old, wait ? "Looking for your older vaults…" : V9ON ? "This wallet has nothing in older vaults." : "Nothing to withdraw from older versions."));
+    else if (view === "old") html = head(view) + (V9ON && !W.address ? `<div class="app-empty">Connect a wallet to see what you have in other vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
+      : (wait && lists.old.length ? `<p class="muted">Looking for more…</p>` : "") + grid(lists.old, wait ? "Looking for your other vaults…" : "This wallet has nothing in other vaults."));
     else if (view === "mine") {
       const myUsd = lists.mine.reduce((a, [v]) => a + (vaultValue(v) || 0) * shareOf(v), 0);
       html = head(view) + (!W.address ? `<div class="app-empty">Connect a wallet to see your vaults. <button type="button" class="btn gold" id="appConnect">Connect wallet</button></div>`
