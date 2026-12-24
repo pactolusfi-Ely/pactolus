@@ -245,12 +245,13 @@
 
       <section id="community">
         <h2>Hooked pools &amp; vaults by others</h2>
-        <p>Many Elysium pools run a Uniswap v4 hook, for example every token launched on Montra. A hook is custom code the pool runs on swaps and liquidity changes, so a vault on a hooked pool is only as safe as that hook. <b>The vaults the site offers now are on pools without a hook.</b> The factory opens a vault on a hooked pool only when:</p>
+        <p>Many Elysium pools run a Uniswap v4 hook, for example every token launched on Montra. A hook is custom code the pool runs on swaps and liquidity changes, so a vault on a hooked pool is only as safe as that hook. <b data-off="Nest">The vaults the site offers now are on pools without a hook.</b><b data-on="Nest" hidden>Our vaults on Nest are on pools with Nest's hook, see below; the others are on pools without a hook.</b> The Uniswap v4 factory opens a vault on a hooked pool only when:</p>
         <ul>
           <li>the hook has <b>no permission that could block a withdrawal or take a cut of the liquidity</b> (Uniswap encodes a hook's permissions in its address, so the factory checks this itself);</li>
           <li>Pactolus has allowlisted the hook, which waits <b>24 hours</b> in public on-chain first;</li>
           <li>the hook's code is still exactly the code that was allowlisted. If it changes, no new vaults can be opened on it. Existing vaults stay withdrawable.</li>
         </ul>
+        <p data-on="Nest" hidden><b>Vaults on Nest.</b> Every Nest pool has a hook of its own that sets the swap fee and keeps part of the fees liquidity providers earn: 10% now, and Nest can raise that to 30%. The hook also runs when liquidity leaves the pool, and Nest can replace its code at any time, without notice. Today's code takes nothing from your deposit and stops no withdrawal. If it is replaced, our keeper pauses deposits and moves of these vaults until we have tested the new code. Withdrawals from the vault stay open, but <b>new code of the hook could block or shorten them</b>, for every liquidity provider in that pool. We cannot prevent that, so these vaults have a low deposit cap.</p>
         <h3>Vaults opened by others</h3>
         <p>Anyone can open a vault with the Pactolus factory. It takes no deposits until Pactolus gives it a deposit cap, and the site does not list it. The site lists only the vaults Pactolus runs, plus any vault your wallet already holds shares in, so that you can withdraw. See <a href="#risks">Risks</a>.</p>
       </section>
@@ -354,7 +355,7 @@
           <dt>Range APR</dt><dd>What liquidity concentrated <b>±10%</b> around price would earn per year at today's fee rate. It is calculated as 24h fees × 365 ÷ the value of liquidity in that ±10% band. It is hidden when that band holds less than $10k, because then a single LP or a few swaps would dominate the figure. It is a guide, not a promise: yesterday's volume does not guarantee tomorrow's.</dd>
           <dt>Est. APR (on a vault)</dt><dd>What the last 24 hours of fees would pay per year in a range as wide as the vault's, after the performance fee. A wide range earns less per dollar than a narrow one, and stays in range longer. It does not include the cost of re-centring or impermanent loss.</dd>
           <dt>Since launch vs just holding (on a vault)</dt><dd>The value of one vault share today compared with simply holding the tokens the vault started with, both at today's prices. It includes everything: fees earned, price moves (impermanent loss), rebalancing costs and the performance fee. Positive means the vault did better than holding; a strong trend can make it negative. <b>Fees earned</b> is what the vault has earned for its holders since launch, after the performance fee. Both update about every 3 minutes.</dd>
-          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. Our vaults are on pools without a hook now; a hook has to pass the checks under <a href="#community">Hooked pools</a> first, because it could block withdrawals.</dd>
+          <dt>Hook</dt><dd>Pools marked with a hook run custom code on every swap or liquidity change. <span data-off="Nest">Our vaults are on pools without a hook now; a</span><span data-on="Nest" hidden>Of our vaults only those on Nest are on pools with one. A</span> hook has to pass the checks under <a href="#community">Hooked pools</a> first, because it could block withdrawals.</dd>
         </dl>
       </section>
 
@@ -367,7 +368,7 @@
           <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and limits the swap price. If somebody stole the keeper's key, they could not withdraw funds, but they could try to make the vault trade at bad prices. While the second key is working, its price has to agree too, so the harm would normally stay small. It can be larger when the market moves fast, or if both keys were stolen. The owner can remove a keeper at once. The owner can also pause deposits and change the cap at once. Adding a new keeper, changing the performance fee (up to 20%), the fee recipient, the price check or the safety settings, and handing over ownership each wait <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
           <li><b>Stop-loss orders.</b> They depend on two keys being online and on enough trading in the pool. They are not a guaranteed price, and in a fast market the sale can come late.</li>
           <li><b>Vaults by others.</b> Anyone can open a vault with the Pactolus contracts. The site lists only the ones Pactolus runs. If you follow a link to another one, nobody at Pactolus has looked at it.</li>
-          <li><b>Hooks.</b> A vault on a hooked pool also depends on that hook's code. Pactolus only allowlists hooks without a permission to block withdrawals or take a cut of the liquidity, and stops new vaults if the code changes, but cannot rule out every hook bug.</li>
+          <li><b>Hooks.</b> A vault on a hooked pool also depends on that hook's code. Pactolus only allowlists hooks without a permission to block withdrawals or take a cut of the liquidity, and stops new vaults if the code changes, but cannot rule out every hook bug.<span data-on="Nest" hidden> <b>Nest's hook is the exception:</b> it does have those permissions, and Nest can replace it at any time (see <a href="#community">Hooked pools</a>).</span></li>
           <li><b>Downtime.</b> If the keeper or the second key stops, the position stays where it is: price may leave the range and stop earning, deposits wait, and stop-loss orders do not sell. Withdrawals keep working.</li>
           <li><b>Token risk.</b> A vault is only as safe as the tokens in it. If either token loses its value or is a malicious contract, the vault's value falls with it.</li>
           <li><b>Range Orders.</b> A new, unaudited contract with launch caps. A filled order holds the other token, bought or sold at the average price of your band, wherever the market goes next. Settling depends on a bot: if it is down, a filled order can turn back. The keeper can move Buy Orders that follow the price, within on-chain limits. A second program with its own key records the price, too. Both programs are run by us, on the same machine, so this lowers the risk of a wrong move but does not rule it out. Payouts need USDC itself to work.</li>
@@ -389,6 +390,7 @@
           <tr><th>Vault HYPE/USDC 0.3%</th><td><code>0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65</code></td></tr>
           <tr><th>Vault HYPE/KNTQ 0.3%</th><td><code>0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917</code></td></tr>
           <tr><th>Vault HYPE/USDC on Ramses</th><td><code>0x0F16fb1C83D45469A717D069CF316C60c29C5a9F</code></td></tr>
+          <tr><th>Vault HYPE/USDC on Nest</th><td><code>0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF</code></td></tr>
           <tr><th>Price check of the HYPE/USDC vault</th><td><code>0x1F0B2c6ddFafF35B9d269c174178b2f6B69d64bF</code></td></tr>
           <tr><th>Vault implementation (V9)</th><td><code>0x7eCAbBC8E022244A80a3F4Da435Ef2B0fa6CAd80</code></td></tr>
           <tr><th>Vault module (V9: income, owner settings)</th><td><code>0xF40750cA587D50DDc3653C9F3Bfc7bCA5067BC03</code></td></tr>
@@ -515,7 +517,7 @@
     </form>
   </dialog>
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261224v115"></script>
+  <script src="js/config.js?v=20261224v116"></script>
   <script src="js/eth.js?v=20261224v110"></script>
   <script src="js/poolmath.js?v=20261224v111"></script>
   <script src="js/wallet.js?v=20261223v101"></script>

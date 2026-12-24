@@ -47,7 +47,7 @@ REFERENCE = (NATIVE, WHYPE, USDC, KNTQ, MONTRA)   # only these may price another
 
 # Pools whose price may be trusted: no hook, a hook reviewed by Pactolus, or a genuine Nest hook (asked on chain).
 MONTRA_HOOK = "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec"
-NEST_FACTORY = "0x7f055ce3c20ca04e3c1f2b6bb91b5937e888bfda"
+NEST_FACTORY = "0xbd89ad6011c4073223a4c609cc63d98a4f4bc28e"
 SEL_HOOK_USABLE = "0x15880d97"        # hookUsable(address hook, bytes32 poolId)
 MAX_TRUST_FEE = 50_000                # 5%: above this a wrong price is not worth correcting for anyone
 BAND = 0.10                           # real depth is counted within 10% of the price, both sides
@@ -1263,7 +1263,8 @@ FACTORIES = ["0xaadf283a5d360e2e752bbfe3edaa6d25cae76a54",   # V7 (hookless pool
 # V9 factories: {"0x… (lower case)": block it was deployed in}. Anyone can open a vault there, so only the ones its owner
 # made official are followed. They come from its OfficialSet events, never from the list of all vaults, which can get endless.
 V9_FACTORIES = {"0x37cc8642cd80d6a35b98a985a4d98600cb3058bc": 30013257,
-                "0x6e77ba3468718e71609aa8385a7deeeb770a0011": 30036034}   # Ramses: vaults on v3-style pools, see CL_FACTORIES
+                "0x6e77ba3468718e71609aa8385a7deeeb770a0011": 30036034,    # Ramses: vaults on v3-style pools, see CL_FACTORIES
+                "0xbd89ad6011c4073223a4c609cc63d98a4f4bc28e": 30655041}   # Nest: v4 pools with a hook of Nest's own
 CL_FACTORIES = {"0x6e77ba3468718e71609aa8385a7deeeb770a0011"}             # vaults that read their pool with pool() and params()
 T_OFFICIAL = "0x602f2bd3d4accc0599d0fac860f8ebbd5f3e244cb5f93ead955b22dec0ce8b3e"      # OfficialSet(vault indexed, on)
 SEL_OFFICIAL = "0x0b676d88"                 # official(address)

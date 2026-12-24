@@ -203,7 +203,7 @@
     return dev || "0x" + "0".repeat(64);
   }
 
-  const NEST = (C.nestFactory || "").toLowerCase();
+  const NEST = (C.nestFactory || "").toLowerCase(), onNest = (entry) => entry.tag === "Nest" || (!!NEST && entry.factory.toLowerCase() === NEST);
   /** one vault from its raw answers (x: name -> hex): read just now, or kept in a snapshot. `me`: whose shares `mine` is */
   function decode(entry, x, mine, me, all = [], cfInfo = new Map()) {
     const cl = entry.kind === "cl";
@@ -236,7 +236,7 @@
       buyLower: x.buyLower ? Number(dec.int(x.buyLower)) : 0, buyUpper: x.buyUpper ? Number(dec.int(x.buyUpper)) : 0,
       buyL: x.buyLiquidity ? dec.uint(x.buyLiquidity) : 0n,
       anyRatio: !!x.pricer || cl, v7: !!x.module, income: !!x.module && !cl,
-      nest: !!NEST && entry.factory.toLowerCase() === NEST,
+      nest: onNest(entry),
       cv: cfInfo.has(a), cvOpened: cfInfo.get(a)?.opened ?? false, cvOpensAt: cfInfo.get(a)?.opensAt ?? 0,
       ok: !!(x.currency0 && x.lower && x.upper && x.sqrtPrice && x.getTotalAmounts),
     };
@@ -481,13 +481,14 @@
   const order = (v) => (VLIST.inUsdc(v) ? [1, 0] : [0, 1]);
   const two = (v, f, sep) => order(v).map((k) => f(tokenCache[k ? v.c1 : v.c0], k)).join(sep);
   const pair = (v, sep = " / ") => two(v, (t) => esc(t.sym), sep);
-  /** an empty vault takes one HYPE per share, with the USDC that belongs to it: what its cap leaves room for. { hype, usdc (raw), usd } */
+  /** what the cap of an empty vault leaves room for, both tokens together. It gives one share for each unit of the token that
+   *  has more units (of USDC and HYPE that is HYPE). { raw: [token0, token1], usd } */
   function firstRoom(v) {
-    if (!v.cl || v.c1 !== NATIVE || v.supply > 1000n || v.cap <= v.supply) return null;
-    const sp = Number(v.sqrtP) / 2 ** 96, x0 = 1 / sp - 1 / Math.pow(1.0001, v.upper / 2), x1 = sp - Math.pow(1.0001, v.lower / 2);
-    if (!(x0 > 0 && x1 > 0)) return null;
-    const hype = v.cap - v.supply, usdc = Number(hype) * x0 / x1, p = [priceUsd(v.c0), priceUsd(v.c1)];
-    return { hype, usdc: BigInt(Math.floor(usdc)), usd: p[0] != null && p[1] != null ? usdc / 10 ** tokenCache[v.c0].dec * p[0] + toUnits(hype, tokenCache[v.c1].dec) * p[1] : null };
+    if (!v.v9 || !v.anyRatio || v.launch || v.supply > 1000n || v.cap <= v.supply) return null;
+    const sp = Number(v.sqrtP) / 2 ** 96, x = [1 / sp - 1 / Math.pow(1.0001, v.upper / 2), sp - Math.pow(1.0001, v.lower / 2)];
+    if (!(x[0] > 0 && x[1] > 0)) return null;
+    const room = v.cap - v.supply, most = Math.max(...x), raw = x.map((n) => (n === most ? room : BigInt(Math.floor(Number(room) * n / most)))), p = [priceUsd(v.c0), priceUsd(v.c1)];
+    return { raw, usd: p[0] != null && p[1] != null ? toUnits(raw[0], tokenCache[v.c0].dec) * p[0] + toUnits(raw[1], tokenCache[v.c1].dec) * p[1] : null };
   }
 
   /** how far a vault's range goes up and down from its middle: a range twice as high is half as low, not twice */
@@ -495,13 +496,15 @@
   /** the same in words: ±16% for a narrow range, −39% / +65% for a wide one, where the two sides differ */
   const reachTxt = (v) => { const [up, dn] = reach(v).map((x) => Math.round(x * 100)); return up - dn > 5 ? `−${dn}% / +${up}%` : `±${up}%`; };
 
+  /** what is left of a pool's fees for the depositors: after Nest's part (10% of what its pools' liquidity earns) and our performance fee */
+  const keeps = (v) => (v.nest ? 0.9 : 1) * (1 - v.perf / 10_000);
   /** est. APR for this vault: the shared in-range estimate (PM.plan) at the vault's width, after its performance fee */
   function estApr(v) {
     if (!DEPTH && SNAP) return SNAP.apr[v.addr] ?? null;
     const q = depthOf(v);
     if (!q || q.thin) return null;
     const r = window.PM.plan(q, Math.max(1000, vaultValue(v) || 0), ...reach(v));
-    return r.apr == null ? null : r.apr * (1 - v.perf / 10_000);
+    return r.apr == null ? null : r.apr * keeps(v);
   }
 
   /** what `amount` USD in this vault would have earned over the last 24h, after the performance fee */
@@ -510,7 +513,7 @@
     if (!q || !(amount > 0)) return null;
     const r = window.PM.plan(q, amount, ...reach(v));
     if (r.apr == null) return { thin: true };
-    const apr = r.apr * (1 - v.perf / 10_000), tvl = vaultValue(v) || 0;
+    const apr = r.apr * keeps(v), tvl = vaultValue(v) || 0;
     return { apr, day: amount * apr / 365, month: amount * apr / 12, share: amount / (tvl + amount), timeIn: r.timeIn };
   }
 
@@ -743,7 +746,7 @@
       <p class="range-cap">Range ${pxRange(v, v.lower, v.upper)}${v.v4 && v.limitL > 0n && !v.retired ? ` · <i class="k-limit"></i> reserve for the leftover token` : ""}</p>
       ${perfLine(v)}
       ${v.official || v.retired || !v.v4 ? "" : `<p class="warn-line">Opened by <a href="${C.explorer}/address/${v.creator}" target="_blank" rel="noopener">${window.UI.short(v.creator)}</a>. Not reviewed by Pactolus: ${v.cv ? "a Montra launch token, be cautious and only deposit what you can lose" : "check the pool before you deposit"}.${warming && !PAUSED ? " Deposits open after a 2-hour warm-up, if the price holds." : ""}</p>`}
-      ${v.nest && v.paused && !PAUSED && !(V9ON && v.retired) ? `<p class="warn-line">Paused: Nest upgraded this pool's hook. Deposits reopen once Pactolus has re-tested it; withdrawals work.</p>` : ""}
+      ${v.nest && v.paused && !PAUSED && !(V9ON && v.retired) ? `<p class="warn-line">Paused. We pause this vault when Nest changes the pool's hook, until we have tested the new code. You can still withdraw.</p>` : ""}
       ${wait ? `<p class="wait-line">${wait.text}</p>` : ""}
       ${PAUSED || wait ? "" : pending ? `<p class="warn-line">Deposits open once Pactolus has reviewed this vault.</p>` : !v.retired && !empty && capLeft < 0.05 ? `<p class="warn-line">Deposit cap nearly reached.</p>` : ""}
       ${v.retired || PAUSED ? "" : `<details class="calc"><summary>Estimate earnings · holds ${two(v, (t, k) => `${num(toUnits(k ? v.total1 : v.total0, t.dec))} ${esc(t.sym)}`, " + ")}</summary>
@@ -1053,7 +1056,7 @@
           ${row("Pool", `${pair(v)} · ${v.tag ? esc(v.tag) : "Uniswap v4"} · ${vfee(v)}${v.cl ? ` now, ${esc(v.tag)} can change it · ${link(v.pool)}` : ""}${pool ? ` · <a href="${window.PM.poolUrl(pool.id)}" target="_blank" rel="noopener">chart</a>` : ""}`)}
           ${row("Vault contract", link(v.addr))}
           ${row(v.v9 ? "Run by" : "Reviewed", v.official ? v.v9 ? "Pactolus" : "Yes, run by Pactolus" : v.launch || v.creator ? "No, opened by " + link(v.launch ? v.launcher : v.creator) : "No")}
-          ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal`)}
+          ${row("Performance fee", `${(v.perf / 100).toFixed(0)}% of swap fees earned; nothing on deposit or withdrawal${v.nest ? ". Before that, Nest keeps 10% of the pool's fees" : ""}`)}
           ${v.launch ? "" : yieldRows(v, row)}
           ${v.v9 && v.nine ? row("Fee goes to", `${v.nine.feeTo.toLowerCase() === C.v9.feeRouter.toLowerCase() ? "The fee router, for PCTLS stakers" : "Another address"} · ${link(v.nine.feeTo)}`) : ""}
           ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && v.supply > 1000n ? row("One token alone", aloneTxt(v)) : ""}
@@ -1202,7 +1205,7 @@
       const modes = [...order(v).map((k) => [k, `Only ${esc(T[k].sym)}`]), ["both", pair(v, " + ")]], first = firstRoom(v);
       const one = S.mode !== "both", i = S.mode;
       show(`<h3>Deposit · ${pair(v)}</h3>
-        ${first ? `<p class="wait-line">This vault is still empty. Its deposit cap leaves room for ${first.usd != null ? `about <b>${usd(first.usd)}</b> right now: ` : ""}at most ${num(toUnits(first.hype, 18))} HYPE together with ${num(toUnits(first.usdc, T[h1].dec))} USDC.</p>` : ""}
+        ${first ? `<p class="wait-line">This vault is still empty. Its deposit cap leaves room for ${first.usd != null ? `about <b>${usd(first.usd)}</b> right now: ` : ""}at most ${two(v, (t, k) => `${num(toUnits(first.raw[k], t.dec))} ${esc(t.sym)}`, " together with ")}.</p>` : ""}
         ${v.cl && S.wrapped >= 10n ** 15n ? `<div class="field wrapbox"><span>You also have ${num(toUnits(S.wrapped, 18))} WHYPE (wrapped HYPE, 1:1). Unwrap it if you want to deposit it.</span>
           <div class="wraprow"><button type="button" class="btn sm" id="unwrapGo">Unwrap to HYPE</button></div><small class="muted" id="wrapSt"></small></div>` : ""}
         ${wi >= 0 ? `<div class="field wrapbox"><span>This pool uses WHYPE (wrapped HYPE, 1:1). You have ${num(toUnits(S.hype || 0n, 18))} HYPE and ${num(toUnits(S.bal[wi], 18))} WHYPE.</span>
@@ -1293,14 +1296,14 @@
     function roomOf(k) {
       const f = firstRoom(v), left = v.cap > v.supply ? v.cap - v.supply : 0n;
       if (!v.v9 || (!seeded && !f)) return Infinity;
-      return toUnits(f ? (C2[k] === NATIVE ? f.hype : f.usdc) : (k ? v.total1 : v.total0) * left / v.supply, T[k].dec);
+      return toUnits(f ? f.raw[k] : (k ? v.total1 : v.total0) * left / v.supply, T[k].dec);
     }
     const roomUsd = () => (px[0] == null || px[1] == null || roomOf(0) === Infinity ? Infinity : roomOf(0) * px[0] + roomOf(1) * px[1]);
     const overCap = () => ({ err: `That is more than the vault's deposit cap leaves room for${roomUsd() < Infinity ? ` (about ${usd(roomUsd())})` : ""}. Deposit less.` });
     /** V9: what this deposit gets, or why it does not fit. Same sums as the vault. */
     function v9Quote(m0, m1) {
       const f = firstRoom(v);
-      if (f && (nat ? m1 : m0) > f.hype && toUnits(nat ? m0 : m1, T[h1].dec) > roomOf(h1)) return overCap();
+      if (f && m0 > f.raw[0] && m1 > f.raw[1]) return overCap();
       if (!v.v9 || !seeded || (m0 === 0n && m1 === 0n)) return {};
       const q = V9.quote(v, m0, m1), room = v.cap > v.supply ? v.cap - v.supply : 0n, k = m0 === 0n ? 1 : 0, alone = m0 === 0n || m1 === 0n;
       if (q.refused) return alone && moved(k)

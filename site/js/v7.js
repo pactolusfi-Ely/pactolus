@@ -171,7 +171,7 @@
       <label class="field"><span>Sell into</span><select id="xto"><option value="0" ${stable === 0 ? "selected" : ""}>${esc(t0.sym)}</option><option value="1" ${stable === 1 ? "selected" : ""}>${esc(t1.sym)}</option></select></label>
       <label class="field"><span>Share of your position (%)</span><input id="xpc" inputmode="decimal" value="100"></label>
       <label class="field"><span>Waiting time past the line</span><select id="xde"><option value="300">5 minutes</option><option value="900" selected>15 minutes</option><option value="3600">1 hour</option><option value="21600">6 hours</option><option value="86400">24 hours</option></select></label>
-      <label class="field"><span>Most the sale may cost, pool fee of ${fmt(fee)}% included (%)</span><input id="xsl" inputmode="decimal" value="${cost0}"></label>
+      <label class="field"><span>Most the sale may cost, pool fee of ${v.fee & 0x800000 ? "up to about " : ""}${fmt(fee)}% included (%)</span><input id="xsl" inputmode="decimal" value="${cost0}"></label>
       <details class="calc"><summary>Least you want to receive (optional)</summary>
         <p class="note small">If the sale would pay less than this, it does not happen and the order keeps waiting. Leave empty for no limit.</p>
         <label class="field"><span>From the stop-loss, in <span class="xsym"></span></span><input id="xml" inputmode="decimal" placeholder="no limit"></label>

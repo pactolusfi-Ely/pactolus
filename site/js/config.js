@@ -13,9 +13,10 @@ window.PACTOLUS = {
     //   vaults: [ ]  the released vaults. One that is not in it is shown nowhere, but it opens at its own address
     //                (/app#v/0x…) and for wallets that hold shares in it: that is how the first deposit is made before
     //                everybody else comes. To release a vault, put its address in. Without `vaults` every official one shows.
-    //   { name: "Nest", factory: "0x…", exits: "0x…" },
+    //   { name: "Nest", factory: "0x…", exits: "0x…", vaults: ["0x…"] },      the name "Nest" also brings its texts (pool hook, paused)
     more: [
       { name: "Ramses", kind: "cl", factory: "0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", exits: "0x62f058236F070F920125937e1A78246a8515EeCd", vaults: ["0x0F16fb1C83D45469A717D069CF316C60c29C5a9F"] },
+      { name: "Nest", factory: "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e", exits: "0x5a72bFAC73D383F22F05f262039494D4bbC9E6Bf", vaults: ["0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF"] },
     ],
   },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
@@ -132,6 +133,7 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
       if (n.length) el.textContent = el.dataset.venues === "list" ? `, ${n.join(", ")} and ${last}` : `${n.join(", ")} ${el.dataset.venues} ${last}`;
     });
     document.querySelectorAll("[data-on]").forEach((el) => { el.hidden = !P.shown.some((m) => m.name === el.dataset.on); });   // about one exchange only
+    document.querySelectorAll("[data-off]").forEach((el) => { el.hidden = P.shown.some((m) => m.name === el.dataset.off); });      // true only without that exchange
     document.querySelectorAll("[data-v9-more]").forEach((row) => row.before(...P.shown.flatMap((m) => [[`PactolusFactory${m.kind === "cl" ? "CL" : ""}`, `current vaults on ${m.name}`, m.factory], [`PactolusExits${m.kind === "cl" ? "CL" : "V9"}`, `Stop-Loss / Take-Profit for them`, m.exits]].map(([t, what, a]) => {
       const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), code = document.createElement("code");
       th.textContent = `${t} (${what})`; code.textContent = a; td.append(code); tr.append(th, td); return tr;
