@@ -19,7 +19,7 @@ RPC = os.environ.get("PACTOLUS_RPC", "https://rpc.elysium.kinetiq.xyz")
 HL_API = "https://api.hyperliquid.xyz/info"
 BLOCKS_PER_SEC = 9.5
 BUCKET = 34_200                       # ~1h of blocks
-WINDOW = int(24 * 3600 * BLOCKS_PER_SEC)
+WINDOW = int(24 * 3600 * BLOCKS_PER_SEC)   # blocks read at most; how many of them are the last 24 hours is measured: day_start()
 CHUNK = 10_000
 CHUNK_WIDE = 2_000_000                # block span per query for our own contracts' (rare) events
 MAX_POOLS_OUT = 400
@@ -494,13 +494,15 @@ def sync_v3_pools(st, tip):
 def bucket_add(st, key, b, in0, in1, f0, f1, last):
     bk = st["buckets"].setdefault(key, {})
     k = str(b // BUCKET)
-    v = bk.setdefault(k, [0, 0, 0, 0, 0, None, None])
+    v = bk.setdefault(k, [0, 0, 0, 0, 0, None, None, 0.0, 0.0])
     v[0] += in0; v[1] += in1; v[2] += f0; v[3] += f1; v[4] += 1
     if len(v) < 7:                       # buckets from before price ranges were recorded
         v += [None, None]
     t = last[3]                          # tick after this swap: the hour's price range for fee attribution
     v[5] = t if v[5] is None else min(v[5], t)
     v[6] = t if v[6] is None else max(v[6], t)
+    if len(v) >= 9 and int(last[2]) > 0:     # what one unit of liquidity earned; an hour begun before this was kept stays without
+        v[7] += f0 / int(last[2]); v[8] += f1 / int(last[2])
     cur = st.setdefault("live", {}).get(key)
     if cur is None or last[0] >= cur[0]:
         st["live"][key] = last
@@ -989,9 +991,26 @@ def find_prices(st, pools, lads, hype_usd, tip, now=None):
 _PRICES = {}    # trusted prices of the last build: address -> (decimals, HYPE per token, USD backing it or None)
 
 
+def day_start(st, tip, ts):
+    """The block of 24 hours before `ts`, the time of block `tip`. The chain's speed changes, so it is asked for each run; without
+    an answer the last measured length counts on."""
+    b = max(1, tip - (st.get("day") or WINDOW))
+    try:
+        for _ in range(4):
+            t = u(rpc("eth_getBlockByNumber", [hex(b), False])["timestamp"])
+            if abs(ts - 86400 - t) < 120 or t >= ts or b >= tip:
+                break
+            b = max(1, tip - int((tip - b) * 86400 / (ts - t)))
+        if t < ts and tip - b <= WINDOW:
+            st["day"] = tip - b
+    except (RpcDown, TypeError, KeyError, ValueError) as e:
+        warn(f"length of a day: {e}")
+    return tip - (st.get("day") or WINDOW)
+
+
 def build(st, tip, hype_usd, lads=None):
     """pools.json. `lads`: read_ladders() of these pools (default: read them now)."""
-    lo_bucket = (tip - WINDOW) // BUCKET
+    lo_bucket = round((tip - (st.get("day") or WINDOW)) / BUCKET)       # a bucket that is mostly older than a day is out
     for key in list(st["buckets"]):                 # drop old buckets
         bk = {k: v for k, v in st["buckets"][key].items() if int(k) >= lo_bucket}
         if bk:
@@ -1239,8 +1258,9 @@ def _cl_past(a, now, before):
 
 
 def _hours(st, p, hype_usd):
-    """Per ~1h bucket over the last 24h: [bucket, minTick, maxTick, feesUsd]. Lets the site count only the fees
-    earned while price was inside a chosen range (min/max are None for buckets indexed before ticks were kept)."""
+    """Per ~1h bucket over the last 24h: [bucket, minTick, maxTick, feesUsd, liquidity]. Lets the site count only the fees
+    earned while price was inside a chosen range (min/max are None for buckets indexed before ticks were kept), and share
+    them with the liquidity that was there then: the fee-weighted (harmonic) mean over the hour's swaps, None if not known."""
     bk = (st or {}).get("buckets", {}).get(p["key"], {})
     u0 = p["t0"]["hype"] * hype_usd / 10 ** p["t0"]["dec"]
     u1 = p["t1"]["hype"] * hype_usd / 10 ** p["t1"]["dec"]
@@ -1248,7 +1268,8 @@ def _hours(st, p, hype_usd):
     for k in sorted(bk, key=int):
         v = bk[k]
         lo, hi = (v[5], v[6]) if len(v) >= 7 else (None, None)
-        out.append([int(k), lo, hi, round(v[2] * u0 + v[3] * u1, 2)])
+        fees, per = v[2] * u0 + v[3] * u1, (v[7] * u0 + v[8] * u1) if len(v) >= 9 else 0
+        out.append([int(k), lo, hi, round(fees, 2), int(fees / per) if per > 0 else None])
     return out
 
 
@@ -2086,6 +2107,7 @@ def run(out, state_dir):
         raise RpcDown(f"the node's latest block is {int(time.time() - u(head['timestamp']))}s old")
     tip = u(head["number"]) - 2
     check_reorg(st, tip)
+    day_start(st, tip, u(head["timestamp"]))
     tip = max(tip, st["last"] or 0)                # a node a few blocks behind must not turn time back
     try:
         sync_v3_pools(st, tip)

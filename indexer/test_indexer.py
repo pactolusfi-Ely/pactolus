@@ -476,6 +476,35 @@ class Files(Case):
         self.assertIsNone(self.failed)
         self.assertGreater(self.st()["last"], last)
 
+    def test_hours_carry_the_liquidity_the_fees_were_shared_with(self):
+        st, k = {"buckets": {}}, "v4:x:y"
+        for fee, liq in ((300, 100), (100, 400), (5, 0)):             # 3 + 0.25 per unit; no liquidity left: nothing to share with
+            ix.bucket_add(st, k, 7, 0, 0, fee, 0, [7, "1", str(liq), 5, 3000])
+        side = {"hype": 1.0, "dec": 0}
+        row = lambda: ix._hours(st, {"key": k, "t0": side, "t1": side}, 1.0)[0]
+        self.assertEqual(row(), [0, 5, 5, 405.0, int(405 / 3.25)])
+        st["buckets"][k]["0"] = st["buckets"][k]["0"][:7]             # an hour begun before this was kept
+        ix.bucket_add(st, k, 7, 0, 0, 1, 0, [8, "1", "10", 6, 3000])
+        self.assertEqual(row(), [0, 5, 6, 406.0, None])
+
+    def test_a_day_is_measured_not_assumed(self):
+        now, tip, st = 2_000_000_000, 5_000_000, {}
+        speed = lambda b: now - (tip - b) / (7.0 if b > tip - 300_000 else 6.5)       # it was slower earlier
+        was = ix.rpc
+        ix.rpc = lambda m, p: {"timestamp": hex(int(speed(int(p[0], 16))))}
+        try:
+            self.assertAlmostEqual(speed(ix.day_start(st, tip, now)), now - 86400, delta=121)
+            kept = st["day"]
+
+            def down(m, p):
+                raise ix.RpcDown("stop")
+            ix.rpc = down
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ix.day_start(st, tip + 10, now), tip + 10 - kept)
+                self.assertEqual(ix.day_start({}, tip, now), tip - ix.WINDOW)
+        finally:
+            ix.rpc = was
+
     def test_replaced_blocks_are_counted_once(self):
         n = self.node
         self.run_once(); self.run_once(60_000)

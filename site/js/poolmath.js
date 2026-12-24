@@ -65,17 +65,21 @@
 
   /** Fees the last 24h paid while price was inside ±w of today's price. Each ~1h bucket carries the tick
    *  range price moved through and its fees; fees count in proportion to that range's overlap with ours
-   *  (a one-tick hour counts fully or not at all). Buckets from before ranges were recorded are scaled in. */
-  function feesInRange(q, w, dn = w) {
+   *  (a one-tick hour counts fully or not at all). Buckets from before ranges were recorded are scaled in.
+   *  `got`: the part of them that `Lnew` more liquidity would have been paid, next to the liquidity each hour really had.
+   *  Today's liquidity alone would make the estimate jump whenever somebody adds or removes some. */
+  function feesInRange(q, w, dn = w, Lnew = 0) {
     const tL = q.tick + Math.log(1 - dn) / LN, tH = q.tick + Math.log(1 + w) / LN;
-    let known = 0, inFees = 0, unknown = 0, hours = 0, inHours = 0;
-    for (const [, lo, hi, f] of q.hours || []) {
+    let known = 0, inFees = 0, unknown = 0, hours = 0, inHours = 0, got = 0, f4 = 0, per = 0;
+    for (const [, , , f, L] of q.hours || []) if (L > 0) { f4 += f; per += f / L; }
+    const Lday = per > 0 ? f4 / per : q.L;                              // for hours whose liquidity was not kept
+    for (const [, lo, hi, f, L] of q.hours || []) {
       if (lo == null) { unknown += f; continue; }
       const ov = hi === lo ? (lo >= tL && lo <= tH ? 1 : 0) : Math.max(0, Math.min(hi, tH) - Math.max(lo, tL)) / (hi - lo);
-      known += f; inFees += f * ov; hours++; inHours += ov;
+      known += f; inFees += f * ov; got += f * ov * Lnew / ((L > 0 ? L : Lday) + Lnew); hours++; inHours += ov;
     }
-    if (known + unknown <= 0 || known < 0.5 * (known + unknown)) return { fees: q.fees24h, timeIn: null, rough: true };
-    return { fees: inFees * (known + unknown) / known, timeIn: hours ? inHours / hours : null, rough: false };
+    if (known + unknown <= 0 || known < 0.5 * (known + unknown)) return { fees: q.fees24h, got: q.fees24h * Lnew / (Lday + Lnew), timeIn: null, rough: true };
+    return { fees: inFees * (known + unknown) / known, got: got * (known + unknown) / known, timeIn: hours ? inHours / hours : null, rough: false };
   }
 
   /** A new position of `amount` USD over ±w around price, earning its liquidity share of the fees paid
@@ -87,8 +91,8 @@
     if (!(perUsd > 0) || !(amount > 0)) return {};
     const Lnew = amount / perUsd;
     const share = Lnew / (q.L + Lnew);
-    const fr = feesInRange(q, w, dn);
-    const day = fr.fees * share;
+    const fr = feesInRange(q, w, dn, Lnew);
+    const day = fr.got;
     return { share, day: q.thin ? null : day, apr: q.thin ? null : day * 365 / amount, timeIn: fr.timeIn, rough: fr.rough,
       amt0: Lnew * per0 / 10 ** q.t0.dec, amt1: Lnew * per1 / 10 ** q.t1.dec };
   }
