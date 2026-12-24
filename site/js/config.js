@@ -55,7 +55,7 @@ window.PACTOLUS = {
   autoBuy: "0x08C75f673f890F92EE446160F57Bf58e3c71C60F",
   // Auto-buy for any token whose contract address is pasted (PactolusAutoBuyAny, which works through the one above). null = not offered,
   // and no page says a word about it (data-autobuy-any in the pages). It needs autoBuy. To switch it on: as above.
-  autoBuyAny: null,
+  autoBuyAny: "0x239fa01291cc18eA89820FA53163eda4bEf97102",
   // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus Range Orders (PactolusRangeOrders, HYPE / USDC 0.3% hookless pool); null = orders.html shows "Opening soon"
