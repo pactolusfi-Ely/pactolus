@@ -57,6 +57,13 @@
     const logs = await rpc("eth_getLogs", [{ address: at.length > 1 ? at : at[0], topics: [T_OFFICIAL], fromBlock: FROM_BLOCK, toBlock: "latest" }]);
     return [...new Map(logs.map((l) => { const e = entry("0x" + l.topics[1].slice(26).toLowerCase(), l.address); return [e?.addr, e]; })).values()].filter(Boolean);
   }
+  /** the current factory that names this address official now, asked directly: finds a new vault at once, also when a node's events are behind. Null: none does */
+  async function find(addr) {
+    const at = F.filter((f) => !f.old), r = await batchCall(at.map((f) => ({ to: f.addr, data: S.official + enc.addr(addr) })));
+    const f = at.find((x, i) => r[i] && dec.bool(r[i]));
+    if (!f && r.some((x) => !x)) throw busy();
+    return f ? of(f, low(addr), true) : null;
+  }
   /** what the site knows about a vault of a current factory, before asking the chain (null: not one of our factories).
    *  hidden: official, but config.js does not release it yet. It then shows only at its own address and to wallets with shares in it. */
   function entry(addr, factory, official = true) {
@@ -135,5 +142,5 @@
   const USDC = "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65";
   const inUsdc = (v) => !!v.v9 && low(v.c0) === USDC && low(v.c1) !== USDC;
 
-  window.VLIST = { read, wanted, entry, named, orders, sales, inUsdc, settled: () => scan || Promise.resolve(), scanning: () => !!scan };
+  window.VLIST = { read, wanted, entry, named, find, orders, sales, inUsdc, settled: () => scan || Promise.resolve(), scanning: () => !!scan };
 })();

@@ -252,10 +252,11 @@
   let restFor = null, restDone = false, scanAt = 0; // whose REST is, is it complete, when the factories were last gone through
   let FILES = false, LATE = false;                  // the data files are in; the live numbers keep us waiting
   let run = 0, shownRun = 0, namedAt = 0;
-  const KEEP = "pactolus.vaults", ADDR = /^0x[0-9a-f]{40}$/, SCAN = 10 * 60_000;
+  const KEEP = "pactolus.vaults", ADDR = /^0x[0-9a-f]{40}$/, SCAN = 10 * 60_000, NEW = 50_000;      // how often: this wallet's older vaults; new official ones
   const ourEntry = VLIST.entry;                     // (address, factory)
-  let HIDDEN = [];                                  // official, but not released in config.js
-  const byLink = (addr) => location.hash.slice(1).toLowerCase() === "v/" + addr;
+  let NAMED = [];                                   // every vault the factories named official, also those config.js does not release
+  const linkAddr = () => location.hash.slice(1).toLowerCase().match(/^v\/(0x[0-9a-f]{40})$/)?.[1] || "", byLink = (addr) => linkAddr() === addr;
+  let ASKED = "";                                   // the linked address the factories were asked about
   /** are this wallet's amounts in the vault known? */
   const known = (v) => !v.snap && v.me === W.address;
   const restOpen = () => !!W.address && !(restDone && restFor === W.address);
@@ -322,8 +323,18 @@
   const draw = () => { merge(); if (FILES || SNAP || !VAULTS.length) renderVaults(); };
 
   async function live(me, orders, mine) {
-    const names = Date.now() - namedAt > SCAN ? VLIST.named().then((x) => { namedAt = Date.now(); return x; }) : Promise.resolve([]);
+    const names = Date.now() - namedAt > NEW ? VLIST.named().then((x) => {
+      namedAt = Date.now();
+      if (x.length) NAMED = x;                      // kept: a new vault whose first read fails is asked again in the next round
+      return x;
+    }) : Promise.resolve([]);
     names.catch(() => {});
+    // a link to a vault we do not know (yet): the factories are asked about it directly
+    const link = linkAddr(), linked = link && !LIVE.some((v) => v.addr === link) && !NAMED.some((e) => e.addr === link) ? VLIST.find(link).then((e) => {
+      if (e && !NAMED.some((x) => x.addr === link)) NAMED = [...NAMED, e];
+      ASKED = link; if (!e) draw();
+      return e ? [e] : [];
+    }).catch(() => []) : Promise.resolve([]);
     const take = async (list, had) => {
       const toks = tokens(LIVE.flatMap((v) => [v.c0, v.c1]));           // from a snapshot: confirmed along the way
       toks.catch(() => {});
@@ -331,18 +342,17 @@
       if (next.some((v, i) => !v.ok && !list[i].tag)) throw new Error("busy");
       // a vault on another exchange that gives no answer does not hold up the rest: as it was, until the next round
       const all = [...had, ...next.map((v, i) => (v.ok ? v : LIVE.find((o) => o.addr === list[i].addr))).filter((v) => v && !v.gone)];
-      if (next.some((v) => v.gone)) scanAt = 0;                         // look whether this wallet holds it
+      if (next.some((v) => v.gone)) { NAMED = NAMED.filter((e) => !next.some((v) => v.gone && v.addr === e.addr)); scanAt = 0; }   // look whether this wallet holds it
       await toks; await tokens(all.flatMap((v) => [v.c0, v.c1]));
       if (mine < shownRun) return all;                                  // a later round was quicker
       shownRun = mine; LIVE = all; LATE = false; vaultTries = 0;
       NONE = false; draw(); if (POOLS) keep();
       return all;
     };
-    const seen = new Map([...LIVE.map((v) => v.entry), ...(shownRun ? [] : CARDS?.list || []).map((x) => ADDR.test(x.addr) && ourEntry(x.addr, x.factory)), ...HIDDEN]
+    const seen = new Map([...LIVE.map((v) => v.entry), ...(shownRun ? [] : CARDS?.list || []).map((x) => ADDR.test(x.addr) && ourEntry(x.addr, x.factory)), ...NAMED]
       .filter((e) => e && (!e.hidden || byLink(e.addr))).map((e) => [e.addr, e]));   // where to look; the factory says whether each is ours
     let all = seen.size ? await take([...seen.values()], []) : [];
-    const said = await names;
-    if (said.length) HIDDEN = said.filter((e) => e.hidden);
+    const said = [...new Map([...await names, ...await linked].map((e) => [e.addr, e])).values()];
     const more = said.filter((e) => !seen.has(e.addr) && (!e.hidden || byLink(e.addr)));
     if (more.length) all = await take(more, all);
     if (!all.length && mine >= shownRun) { shownRun = mine; LIVE = []; NONE = true; LATE = false; draw(); }
@@ -875,7 +885,7 @@
     let html;
     LINK_DETAILS = !view.startsWith("v/");
     const wait = looking();
-    if (view.startsWith("v/")) html = !hit && (wait || !namedAt || HIDDEN.some((e) => byLink(e.addr))) ? `<p class="muted">Reading this vault…</p>` : !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
+    if (view.startsWith("v/")) html = !hit && (wait || !namedAt || (linkAddr() && ASKED !== linkAddr()) || NAMED.some((e) => byLink(e.addr))) ? `<p class="muted">Reading this vault…</p>` : !hit ? `<div class="app-empty">This vault isn't listed. <a href="#pactolus">Back to the vaults</a></div>` : vaultDetail(hit, groupOf(hit[0]));
     else if (view === "pactolus") html = head(view) + grid(lists.pactolus, V9ON ? "The first vault opens soon." : "No Pactolus vaults yet.");
     else if (view === "community") html = head(view) + grid(lists.community, "No community vaults yet." + (PAUSED ? "" : " Open the first one with the button above."));
     else if (view === "single") html = head(view) + grid(lists.single, "No single-sided vaults yet." + (PAUSED ? "" : " Create the first one with the button above: one token, no swap."));
@@ -1845,7 +1855,7 @@
   const embedShows = (v) => !E || (!v.retired && (!E.token || v.c0 === E.token || v.c1 === E.token));
   document.addEventListener("pactolus:account", () => ($("#vaultList") || $("#vaultMini")) && loadVaults());
 
-  window.addEventListener("hashchange", () => { if ($("#appSide")) { renderVaults(); window.scrollTo({ top: 0 }); if (HIDDEN.some((e) => byLink(e.addr) && !VAULTS.some((v) => v.addr === e.addr))) loadVaults(); } });
+  window.addEventListener("hashchange", () => { if ($("#appSide")) { renderVaults(); window.scrollTo({ top: 0 }); if (linkAddr() && !VAULTS.some((v) => byLink(v.addr))) loadVaults(); } });
   const wantsVaults = $("#vaultList") || $("#vaultMini");
   if (V9ON && wantsVaults) {
     kept(); draw();                                                   // what this browser saw last, before anything is asked
