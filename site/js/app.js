@@ -840,7 +840,7 @@
     </article>`;
   }
 
-  let stakeAt = 0;
+  let stakeAt = 0, stakeFor = null;
   function renderApp(shown, loading) {
     const view = viewNow(), app = $(".app"), el = $("#vaultList");
     app.dataset.view = view.startsWith("v/") ? "vault" : view;
@@ -905,7 +905,7 @@
       if (!stale(box, v)) return;
       window.V7.mount(v, tokenCache[v.c0], tokenCache[v.c1], loadVaults, box).catch(() => { box.innerHTML = `<p class="muted small">The Elysium RPC is busy; reload in a moment.</p>`; });
     });
-    if (view === "stake" && window.V7 && (changed || Date.now() - stakeAt > 25_000) && (stakeAt = Date.now())) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
+    if (view === "stake" && window.V7 && (changed || stakeFor !== W.address || Date.now() - stakeAt > 25_000) && (stakeFor = W.address, stakeAt = Date.now())) window.V7.stake($("#stakeBox")).catch(() => { $("#stakeBox").innerHTML = `<p class="muted">The Elysium RPC is busy; reload in a moment.</p>`; });
     if (view === "ranking") renderRanking($("#rankBox"));
     if (view === "mine") renderMine($("#myPnl"));
     if (view === "swap" && changed && window.SWAPR) window.SWAPR.render($("#swapBox"));
