@@ -601,7 +601,7 @@ def check_reorg(st, tip):
         if st.get("mint_scan_last"):
             st["mint_scan_last"] = min(st["mint_scan_last"], good)
         # rebuilt from events. vperf is not: it also restarts whenever a vault was emptied, which events alone miss
-        for k in ("pos", "pos_last", "holders", "holders_last", "wfees", "wfees_last", "boxes", "boxes_last"):
+        for k in ("pos", "pos_last", "holders", "holders_last", "wfees", "wfees_last", "boxes", "boxes_at", "boxes_last"):
             st.pop(k, None)
         st["marks"] = [m for m in marks if m[0] <= good]
 
@@ -1767,20 +1767,32 @@ def scan_vault_positions(st, vaults, tip):
     st["pos_last"] = tip
 
 
-AUTOBUY = ["0x08c75f673f890f92ee446160f57bf58e3c71c60f", "0x239fa01291cc18ea89820fa53163eda4bef97102"]   # PactolusAutoBuy, PactolusAutoBuyAny
+# Every contract that parks shares: PactolusAutoBuy and its PactolusAutoBuyAny. To follow a new pair (PactolusAutoBuyV2 and the Any
+# that belongs to it), add both addresses in small letters. An address that is new here is read from the beginning by itself.
+AUTOBUY = ["0x08c75f673f890f92ee446160f57bf58e3c71c60f", "0x239fa01291cc18ea89820fa53163eda4bef97102"]
+AUTOBUY_FIRST = tuple(AUTOBUY[:2])               # those that "boxes_last" in an older state file stands for
 T_AB_OPENED = ["0xbff9b0a1144660ad8a319b82d38f382ec45d912586f412ab0725aa9467f1267e",     # Opened(id, owner, vault, target, box, shares)
                "0xcbe9b32da6a5ed9c215275030b3cea71c16c8002d43d05bded60e381ae273fdb"]     # Opened(id, owner, pool, vault, box, parkedId, shares, maxCostBps)
 
 
 def scan_boxes(st, tip):
-    """Auto-buy parks a wallet's vault shares in a box of its own: {box: owner}. Incremental."""
-    bx = st.setdefault("boxes", {})
-    start = st.get("boxes_last") or VAULTS_FROM_BLOCK - 1
-    if start >= tip:
-        return
-    for l in logs_range({"address": AUTOBUY, "topics": [T_AB_OPENED]}, start + 1, tip, chunk=CHUNK_WIDE):
-        bx[addr(word(l["data"], 1)).lower()] = addr(l["topics"][2]).lower()
-    st["boxes_last"] = tip
+    """Auto-buy parks a wallet's vault shares in a box of its own: {box: owner}. Incremental, for each contract on its own:
+    one that was added later is read from the beginning, whatever block the others have reached."""
+    bx, at = st.setdefault("boxes", {}), st.setdefault("boxes_at", {})
+    old = st.pop("boxes_last", None)
+    if old:
+        for a in AUTOBUY_FIRST:
+            at.setdefault(a, old)
+    todo = {}
+    for a in AUTOBUY:
+        start = at.get(a) or VAULTS_FROM_BLOCK - 1
+        if start < tip:
+            todo.setdefault(start, []).append(a)
+    for start, who in todo.items():
+        for l in logs_range({"address": who, "topics": [T_AB_OPENED]}, start + 1, tip, chunk=CHUNK_WIDE):
+            bx[addr(word(l["data"], 1)).lower()] = addr(l["topics"][2]).lower()
+        for a in who:
+            at[a] = tip
 
 
 def owner_of(st, a):
@@ -2234,7 +2246,7 @@ def pactolus_files(st, data, out, state_dir, tip):
         attempt("vault holders", together, st, ("holders", "holders_last"), scan_vault_holders, vs, tip)
         attempt("vault positions", together, st, ("pos", "pos_last"), scan_vault_positions, vs, tip)
         attempt("wallet fees", together, st, ("wfees", "wfees_last"), scan_wallet_fees, vs, tip)
-        attempt("auto-buy boxes", together, st, ("boxes", "boxes_last"), scan_boxes, tip)
+        attempt("auto-buy boxes", together, st, ("boxes", "boxes_at", "boxes_last"), scan_boxes, tip)
     stats = attempt("stats", together, st, ("vperf", "vreal"), build_stats, data, state_dir)
     if not stats or not attempt("stats file", publish, st, out, "stats.json", stats, stats_doubts(st, stats)):
         return None                                # the other two are made from these numbers

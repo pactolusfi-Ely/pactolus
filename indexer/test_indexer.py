@@ -656,6 +656,33 @@ class Files(Case):
         p = w[me][0]
         self.assertEqual((p["shares"], p["usd"], p["holdUsd"], p["vsHoldUsd"], p["realisedUsd"], p["dep0"]), ("100", 80, 50, 30, 2, 50))
 
+    def test_an_auto_buy_contract_added_later_is_read_from_its_own_beginning(self):
+        me, other = "0x" + "b2" * 20, "0x" + "b3" * 20
+        old, new = list(ix.AUTOBUY_FIRST), ["0x" + "a7" * 20, "0x" + "a8" * 20]
+        chain = [(old[0], 30_000_000, me, "0x" + "c1" * 20), (new[0], 31_000_000, other, "0x" + "c2" * 20), (new[1], 45_000_000, me, "0x" + "c3" * 20)]
+        asked = []
+
+        def logs(q, lo, hi, **k):
+            asked.append((sorted(q["address"]), lo, hi))
+            return [{"topics": [ix.T_AB_OPENED[0], "0x" + W(0), "0x" + W(int(o, 16))], "data": "0x" + W(0) + W(int(b, 16)) + W(5)}
+                    for a, n, o, b in chain if a in q["address"] and lo <= n <= hi]
+        # a state file from before: only the block all of them had reached
+        st = {"boxes": {"0x" + "c1" * 20: me}, "boxes_last": 40_000_000}
+        with patch.object(ix, "logs_range", logs):
+            with patch.object(ix, "AUTOBUY", old):
+                ix.scan_boxes(st, 41_000_000)
+            self.assertEqual(asked, [(sorted(old), 40_000_001, 41_000_000)])
+            self.assertNotIn("boxes_last", st)
+            with patch.object(ix, "AUTOBUY", old + new):
+                ix.scan_boxes(st, 42_000_000)
+                self.assertEqual(asked[1:], [(sorted(old), 41_000_001, 42_000_000), (sorted(new), ix.VAULTS_FROM_BLOCK, 42_000_000)])
+                self.assertEqual(ix.owner_of(st, "0x" + "c2" * 20), other)          # opened long before the others' last block
+                ix.scan_boxes(st, 46_000_000)
+                self.assertEqual(asked[3:], [(sorted(old + new), 42_000_001, 46_000_000)])
+                ix.scan_boxes(st, 46_000_000)                                       # nothing new: nothing asked
+                self.assertEqual(len(asked), 4)
+        self.assertEqual([ix.owner_of(st, "0x" + x * 20) for x in ("c1", "c2", "c3")], [me, other, me])
+
     def test_fields_the_site_reads(self):
         d = self.run_once()
         self.assertEqual(set(d), {"updated", "block", "hypeUsd", "venues", "pools", "tokens"})

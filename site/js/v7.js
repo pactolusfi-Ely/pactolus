@@ -92,7 +92,7 @@
   async function mount(v, t0, t1, reload, el) {
     const box = el || $("#v7tools");
     if (!box || !(v.v7 || v.parked > 0n)) return;
-    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to ${v.income ? `use Pactolus Income ${window.VLIST.autoOk(v) ? "and Auto-buy " : ""}or ` : ""}${PAUSED ? "cancel" : "set"} a stop-loss / take-profit.</p>`; return; }
+    if (!W.address) { box.innerHTML = `<h3>Your tools</h3><p class="muted small">Connect a wallet to ${v.income ? `use Pactolus Income ${window.VLIST.autoOk(v) ? "and Auto-buy " : ""}or ` : window.VLIST.autoOk(v) ? "use Pactolus Auto-buy or " : ""}${PAUSED ? "cancel" : "set"} a stop-loss / take-profit.</p>`; return; }
     const calls = [{ to: v.addr, data: S.incomeMode + enc.addr(W.address) }, { to: v.addr, data: S.incomeOf + enc.addr(W.address) }];
     if (C.exits && !C.v9on) calls.push({ to: C.exits, data: S.ordersOf + enc.addr(W.address) });
     const r = await batchCall(calls);
@@ -159,7 +159,7 @@
 
   // ------------------------------------------------------------------ Auto-buy: the fees of parked shares buy a token (PactolusAutoBuy)
   const A = { open: "0x2868801d", setTarget: "0xbe249f0d", close: "0xd3d202fd", take: "0x9963bcfb", routes: "0xd7409659", routeCount: "0xbf539cb4", keeper: "0xaced1661",
-    minValue: "0x963e63c7", cap: "0x355274ea", parkedValue: "0x28a1e2ae", valueOf: "0x1eec5a9a", accepted: "0x2b34af70", compound: "0xf69e2046" };
+    minValue: "0x963e63c7", cap: "0x355274ea", parkedValue: "0x28a1e2ae", valueOf: "0x1eec5a9a", accepted: "0x2b34af70", compound: "0xf69e2046", boxClaim: "0x1e83409a" };
   const KNTQ = "0xe45a355d9e9cAd2aD85F2d03E3eE3102A036acF0", low = (a) => a.toLowerCase();
   const TARGETS = [[NATIVE, "HYPE", "the network's own token"], [KNTQ, "KNTQ", "Kinetiq's token"], [PCTLS, "PCTLS", "3% tax on every buy"]].map(([addr, sym, note]) => ({ addr: low(addr), sym, note, dec: 18 }));
   const AUTO_ERRORS = [
@@ -183,7 +183,9 @@
     [/revert/i, "The network refused this. Nothing changed. Reload the page and try again."],
   ];
   const autoErr = (e) => { const m = String(e?.data || "") + " " + String(e?.message || e); return /rejected|denied|4001/i.test(m) ? "Cancelled in your wallet." : AUTO_ERRORS.find(([k]) => k.test(m))?.[1] || String(e?.message || e).slice(0, 160); };
-  const symOf = (a, v, t0, t1) => TARGETS.find((t) => t.addr === low(a)) || (low(a) === low(v.c0) ? t0 : low(a) === low(v.c1) ? t1 : window.ANYTOKEN?.META[low(a)] || { sym: a.slice(0, 6) + "…", dec: 18 });
+  // The vaults on other exchanges hold HYPE wrapped. Their Auto-buy unwraps it, so WHYPE is HYPE here
+  const WHYPE = low(C.whype), unwrap = (a) => (low(a) === WHYPE ? NATIVE : low(a));
+  const symOf = (a, v, t0, t1) => TARGETS.find((t) => t.addr === unwrap(a)) || (low(a) === low(v.c0) ? t0 : low(a) === low(v.c1) ? t1 : window.ANYTOKEN?.META[low(a)] || { sym: a.slice(0, 6) + "…", dec: 18 });
   const inUsd = (list) => { let s = 0; for (const [a, x, t] of list) { if (!x) continue; const p = C.priceUsd?.(low(a)); if (p == null) return null; s += units(x, t.dec) * p; } return s; };
   const usdTxt = (x) => (x == null ? "" : x > 0 && x < 0.01 ? "under $0.01" : "$" + x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const hypeTxt = (raw) => { const x = units(raw, 18); return `${x >= 100 ? x.toFixed(0) : +x.toFixed(2)} HYPE`; };
@@ -191,7 +193,7 @@
    *  Gas: the estimate and a third more, never less than `least`: closing goes on when one token cannot be sent, so an estimate alone
    *  could be too low for all of them. Gas that is not used is not charged. */
   const GAS = { open: 1_500_000n, close: 2_500_000n, setTarget: 1_000_000n, take: 600_000n, anyOpen: 3_000_000n, anyClose: 3_000_000n };
-  async function autoSend(data, me, st, least, to = C.autoBuy) {
+  async function autoSend(data, me, st, least, to) {
     st("Checking…");
     const tx = { from: me, to, data };
     await rpc("eth_call", [tx, "latest"]);
@@ -203,7 +205,7 @@
   // Any token (PactolusAutoBuyAny): positions with `any`. js/anytoken.js looks at what was pasted
   const N = { open: "0xd07b33c1", choose: "0x789ad3e9", keepHype: "0x1f40fc90", takeParked: "0xd615a2fe", agree: "0xc8a681bd", on: "0x67b7c034", autoBuy: "0x34e2f9e6", pools: "0xb5217bb4" };
   const TRY_HYPE = 50_000_000_000_000_000n;      // what a test buys for, in js/anytoken.js
-  const ANY = C.autoBuyAny && window.ANYTOKEN, HYPE_BAL = (a) => ({ to: "0xca11bde05977b3631167028862be2a173976ca11", data: "0x4d2301cc" + enc.addr(a) });      // getEthBalance
+  const ANY = C.autoSets.some((s) => s.any) && window.ANYTOKEN, HYPE_BAL = (a) => ({ to: "0xca11bde05977b3631167028862be2a173976ca11", data: "0x4d2301cc" + enc.addr(a) });      // getEthBalance
   const balances = async (who, list) => {      // [[token, raw]] without the empty ones. Pasted tokens each on their own: a hostile one must not spoil the others
     const own = list.filter((t) => !ANY || t === NATIVE || !ANY.META[t]), odd = list.filter((t) => !own.includes(t));
     const r = [...await batchCall(own.map((t) => (t === NATIVE ? HYPE_BAL(who) : { to: t, data: S.balanceOf + enc.addr(who) }))), ...(await Promise.all(odd.map((t) => batchCall([{ to: t, data: S.balanceOf + enc.addr(who) }]).catch(() => [null])))).flat()];
@@ -213,49 +215,53 @@
 
   /** everything the Auto-buy row shows, or null when it is not for this vault */
   async function autoRead(v) {
-    if (!window.VLIST.autoOk(v)) return null;
-    const me = W.address, tok = [...new Set([v.c0, v.c1, ...TARGETS.map((t) => t.addr)].map(low))].filter((a) => a !== NATIVE);
+    const set = window.VLIST.autoSet(v);
+    if (!set) return null;
+    const me = W.address, tok = [...new Set([v.c0, v.c1, ...TARGETS.map((t) => t.addr)].map(unwrap))].filter((a) => a !== NATIVE);
     const names = ["accepted", "minValue", "cap", "parkedValue", "routeCount", "keeper", "valueOf"], arg = { accepted: enc.addr(v.addr), valueOf: enc.addr(v.addr) + enc.uint(v.mine) };
-    const [r, all, sw] = await Promise.all([batchCall([...names.map((n) => ({ to: C.autoBuy, data: A[n] + (arg[n] || "") })), ...tok.map((t) => ({ to: C.autoBuy, data: A.routes + enc.addr(t) }))]), window.VLIST.autos(me, true),
-      ANY ? batchCall([{ to: C.autoBuyAny, data: N.on }, { to: C.autoBuyAny, data: N.autoBuy }]) : null]);
-    const x = Object.fromEntries(names.map((n, i) => [n, r[i]])), mine = all.filter((p) => p.vault === low(v.addr));
+    const [r, all, sw] = await Promise.all([batchCall([...names.map((n) => ({ to: set.autoBuy, data: A[n] + (arg[n] || "") })), ...tok.map((t) => ({ to: set.autoBuy, data: A.routes + enc.addr(t) }))]), window.VLIST.autos(me, true),
+      ANY && set.any ? batchCall([{ to: set.any, data: N.on }, { to: set.any, data: N.autoBuy }]) : null]);
+    const x = Object.fromEntries(names.map((n, i) => [n, r[i]])), here = all.filter((p) => p.set === set), mine = here.filter((p) => p.vault === low(v.addr));
     if (!mine.length && !v.v9) return null;
-    const a = { pos: mine.filter((p) => p.open), left: [], busy: !x.accepted || !x.keeper, ok: !!(x.accepted && dec.bool(x.accepted)), min: dec.uint(x.minValue || "0x0"), room: x.cap && x.parkedValue ? dec.uint(x.cap) - dec.uint(x.parkedValue) : 0n,
+    const a = { set, pos: mine.filter((p) => p.open), left: [], busy: !x.accepted || !x.keeper, ok: !!(x.accepted && dec.bool(x.accepted)), min: dec.uint(x.minValue || "0x0"), room: x.cap && x.parkedValue ? dec.uint(x.cap) - dec.uint(x.parkedValue) : 0n,
       seen: Number(dec.uint(x.routeCount || "0x0")), bot: !!x.keeper && dec.addr(x.keeper) !== NATIVE, value: x.valueOf ? dec.uint(x.valueOf) : null,
-      any: !!(sw?.[0] && sw[1] && dec.bool(sw[0]) && dec.addr(sw[1]) === low(C.autoBuy)),             // pasted tokens: on, and it works through the contract we read
-      agreed: Math.max(0, ...all.map((p) => p.seen)),        // the newest swap setup this wallet has agreed to, in any position; 0: none yet
+      any: !!(sw?.[0] && sw[1] && dec.bool(sw[0]) && dec.addr(sw[1]) === set.autoBuy),             // pasted tokens: on, and it works through the contract we read
+      agreed: Math.max(0, ...here.map((p) => p.seen)),       // the newest swap setup of this set the wallet has agreed to, in any position; 0: none yet
       setup: Object.fromEntries(tok.map((t, i) => [t, r[names.length + i]]).filter(([, y]) => y).map(([t, y]) => [t, { fee: Number(W256(y, 5)) / 1e4, most: W256(y, 9) }])),   // Route.maxFee in %, Route.maxHype
       route: Object.fromEntries(tok.map((t, i) => [t, r[names.length + i] ? Number(W256(r[names.length + i], 7)) : 0])) };           // Route.id; 0: none
-    const pasted = mine.filter((p) => p.any), story = pasted.length ? await window.VLIST.anyStory(pasted.map((p) => p.id)).catch(() => null) : {};
+    const pasted = mine.filter((p) => p.any), story = pasted.length ? await window.VLIST.anyStory(set, pasted.map((p) => p.id)).catch(() => null) : {};
     if (pasted.length && ANY) {      // every token such a position ever had: something of it may be left
-      const ids = [...new Set(pasted.flatMap((p) => [...(story?.[p.id]?.pools || []), p.pool]))].filter((k) => BigInt(k)), k = await batchCall(ids.map((id) => ({ to: C.autoBuyAny, data: N.pools + id.slice(2) })));
+      const ids = [...new Set(pasted.flatMap((p) => [...(story?.[p.id]?.pools || []), p.pool]))].filter((k) => BigInt(k)), k = await batchCall(ids.map((id) => ({ to: set.any, data: N.pools + id.slice(2) })));
       const of = Object.fromEntries(ids.map((id, i) => [id, k[i] ? dec.addr(k[i], 1) : null]));
       for (const p of pasted) p.had = [...new Set([...(story?.[p.id]?.pools || []), p.pool].map((id) => of[id]).concat([...(story?.[p.id]?.tokens || [])]).filter(Boolean))];
       const t = [...new Set(pasted.flatMap((p) => p.had))], m = await ANY.meta(t);
       t.forEach((y, i) => { if (!m[i]) ANY.META[y] = { addr: y, sym: y.slice(0, 6) + "…", name: "", dec: 18, copy: "", mute: true }; });      // it does not answer (any more)
     }
     // every token Auto-buy ever had a swap for, those that are switched off by now, too: a token picked earlier may be left in the box
-    const routed = [...new Set([...TARGETS.map((t) => t.addr), ...(mine.some((p) => !p.any) ? await window.VLIST.routed().catch(() => []) : [])])], strange = routed.filter((x) => !TARGETS.some((t) => t.addr === x) && ![v.c0, v.c1].map(low).includes(x));
+    const routed = [...new Set([...TARGETS.map((t) => t.addr), ...(mine.some((p) => !p.any) ? await window.VLIST.routed(set).catch(() => []) : [])])], strange = routed.filter((x) => !TARGETS.some((t) => t.addr === x) && ![v.c0, v.c1].map(unwrap).includes(x));
     if (strange.length) await window.ANYTOKEN?.meta(strange);
     // what lies in the boxes: fees not swapped yet, tokens on their way to the wallet, and those of a token picked earlier
-    const base = [v.c0, v.c1, NATIVE].map(low);
+    const base = [v.c0, v.c1, NATIVE].map(unwrap);
+    if (v.cl || [v.c0, v.c1].some((x) => low(x) === WHYPE)) base.push(WHYPE);
     await Promise.all(mine.map(async (p) => {
       p.box$ = await balances(p.parkedBox, [...new Set(p.any ? base : [...base, p.target, ...routed])]);
+      const wh = p.box$.find(([x]) => x === WHYPE);      // it leaves as HYPE, together with the HYPE that is there; as WHYPE only for a wallet that takes no HYPE
+      if (wh) { p.wrapped = wh[1]; p.box$ = [[NATIVE, wh[1] + (p.box$.find(([x]) => x === NATIVE)?.[1] || 0n)], ...p.box$.filter(([x]) => x !== WHYPE && x !== NATIVE)]; }
       p.own$ = p.any ? await balances(p.box, [NATIVE, ...(p.had || [])]) : [];
-      if (p.any && p.open && !p.keep && ANY) p.health = await ANY.health(ANY.readKey(p.raw), p.pool);
+      if (p.any && p.open && !p.keep && ANY) p.health = await ANY.health(ANY.readKey(p.raw), p.pool, set.any);
     }));
     a.left = mine.filter((p) => !p.open && (p.box$.length || p.own$.length));
     const first = a.pos.filter((p) => !p.any);
-    const [got] = await Promise.all([window.VLIST.delivered(first.map((p) => p.id)).catch(() => null), ...a.pos.map(async (p) => {
-      // as with income: the payout itself is asked, as a dry run from the box
-      try { const y = await rpc("eth_call", [{ from: p.parkedBox, to: v.addr, data: claimData(p.parkedBox) }, "latest"]); p.due = [W256(y, 0), W256(y, 1)]; }
+    const [got] = await Promise.all([window.VLIST.delivered(set, first.map((p) => p.id)).catch(() => null), ...a.pos.map(async (p) => {
+      // as with income: the payout itself is asked, as a dry run from the box. Without an income mode (Ramses) the box works it out: it is asked as its contract asks it
+      try { const y = await rpc("eth_call", [v.income ? { from: p.parkedBox, to: v.addr, data: claimData(p.parkedBox) } : { from: set.autoBuy, to: p.parkedBox, data: A.boxClaim + enc.addr(v.addr) }, "latest"]); p.due = [W256(y, 0), W256(y, 1)]; }
       catch (e) { p.due = /ZeroShares|0x9811e0c7/.test(String(e?.data || "") + String(e?.message || e)) ? [0n, 0n] : null; }
     })]);
     for (const p of a.pos) p.got = p.any ? story && (story[p.id]?.got || new Map()) : got && (got[p.id] || new Map());
     return a;
   }
   /** the tokens Auto-buy has to swap for this target that have no swap right now, and whether a newer swap needs the owner's yes */
-  const autoRoute = (a, v, target, seen) => { const need = [v.c0, v.c1, target].map(low).filter((t) => t !== NATIVE); return { gone: need.filter((t) => !a.route[t]), newer: need.some((t) => a.route[t] > seen) }; };
+  const autoRoute = (a, v, target, seen) => { const need = [v.c0, v.c1, target].map(unwrap).filter((t) => t !== NATIVE); return { gone: need.filter((t) => !a.route[t]), newer: need.some((t) => a.route[t] > seen) }; };
   const routeOf = (a, v, p) => autoRoute(a, v, p.any ? NATIVE : p.target, p.seen);      // a pasted token has no swap there: only the vault's own tokens have
 
   /** the swap setups that are newer than what was agreed to (`since`), in one line, or "". Agreeing covers all of them, not only the picked token's */
@@ -294,21 +300,24 @@
     return null;
   }
 
+  const CAUTIOUS = "On Ramses your fees are counted cautiously: what is not counted stays in the vault, in your shares.";
   function autoRow(a, v, t0, t1) {
     if (!a) return "";
     const why = autoWhy(a, v, t0, t1), badge = (t, on) => `<span class="badge ${on ? "" : "soon"}">${t}</span>`;
     const sum = (list) => list.map(([t, x]) => { const y = symOf(t, v, t0, t1); return `${small(units(x, y.dec))} ${esc(y.sym)}${y.copy ? ` (${esc(t.slice(0, 6))}…${esc(t.slice(-4))})` : ""}`; }).join(" + ");      // a copied name: with its address
     const fetch = (p, x, text, from = "") => `<p class="small">${text} <button class="btn sm" data-abtake="${p.key}" data-from="${from}" data-token="${esc(x)}">Fetch</button></p>`;
+    // unwrapped HYPE is what everybody gets; a wallet that is a contract and refuses it can still get the wrapped kind
+    const asWrapped = (p, from) => (p.wrapped ? fetch(p, WHYPE, `If your wallet does not take HYPE, get <b>${small(units(p.wrapped, 18))} WHYPE</b> (wrapped HYPE) of it instead.`, from) : "");
     const one = (p) => {
       const t = symOf(p.target, v, t0, t1), sym = esc(t.sym), r = routeOf(a, v, p);
       const val = v.supply ? usdTxt(inUsd([[v.c0, v.total0 * p.shares / v.supply, t0], [v.c1, v.total1 * p.shares / v.supply, t1]])) : "";
       // waiting: not claimed yet, plus what is claimed and not swapped. The token itself goes to the wallet with the next claim (or the
       // wallet did not take it). Any other token was picked earlier: the bot leaves it alone
-      const fees = [v.c0, v.c1, NATIVE].map(low), wait = new Map(p.box$.filter(([x]) => (p.any || x !== p.target) && fees.includes(x)));
+      const fees = [v.c0, v.c1, NATIVE].map(unwrap), wait = new Map(p.box$.filter(([x]) => (p.any || x !== p.target) && fees.includes(x)));
       const here = p.any ? p.own$.filter(([x]) => x !== NATIVE && x === p.target) : p.box$.filter(([x]) => x === p.target);
       const old = p.any ? p.own$.filter(([x]) => x !== NATIVE && x !== p.target) : p.box$.filter(([x]) => x !== p.target && !fees.includes(x));
       const add = (c, x) => { if (x) wait.set(c, (wait.get(c) || 0n) + x); };
-      (p.due || []).forEach((x, i) => add(low(i ? v.c1 : v.c0), x));
+      (p.due || []).forEach((x, i) => add(unwrap(i ? v.c1 : v.c0), x));
       for (const [x, n] of p.own$) if (x === NATIVE) add(NATIVE, n);
       const w = [...wait], wUsd = inUsd(w.map(([x, n]) => [x, n, symOf(x, v, t0, t1)])), bad = p.any && anyTrouble(a, p, sym);
       const state = !a.bot ? ["Bot off", "The bot is switched off at the moment. Nothing is bought until it is back. You can take your shares back any time."]
@@ -320,20 +329,20 @@
           <div><dt>Fees waiting</dt><dd>${w.length ? `about ${sum(w)}${wUsd != null ? ` <small>(${usdTxt(wUsd)})</small>` : ""}` : p.due ? "nothing yet" : "can't be read right now"}</dd></div>
           <div><dt>${p.keep && p.any ? "Received" : "Bought so far"}</dt><dd>${!p.got ? "can't be read right now" : p.got.size ? `${sum([...p.got])}${p.any && (here.length || old.length) ? "" : " <small>(sent to your wallet)</small>"}` : "nothing yet"}</dd></div></dl>
         ${state ? `<p class="small wait-line">${state[1]}</p>` : ""}
-        ${here.map(([x, n]) => fetch(p, x, `<b>${sum([[x, n]])}</b> waits in your Auto-buy box. ${p.any || !a.bot ? "You can fetch it now." : "It is sent with the next claim, or fetch it now."}`)).join("")}
+        ${here.map(([x, n]) => fetch(p, x, `<b>${sum([[x, n]])}</b> waits in your Auto-buy box. ${p.any || !a.bot ? "You can fetch it now." : "It is sent with the next claim, or fetch it now."}`) + (x === NATIVE ? asWrapped(p) : "")).join("")}
         ${old.map(([x, n]) => fetch(p, x, `Left over from the token you picked before: <b>${sum([[x, n]])}</b>`)).join("")}
         <div class="v7acts">${bad ? `<button class="btn sm" data-abkeep="${p.key}">Keep HYPE instead</button>` : ""}<button class="btn sm" data-abchange="${p.key}">Change token</button><button class="btn sm" data-abclose="${p.key}">Take shares back</button></div></div>`;
     };
-    const left = (p) => [...p.box$.map((x) => [x, p.any ? "parked" : ""]), ...p.own$.map((x) => [x, ""])].map(([x, from]) => fetch(p, x[0], `Left over from an Auto-buy you ended: <b>${sum([x])}</b>`, from)).join("");
+    const left = (p) => [...p.box$.map((x) => [x, p.any ? "parked" : ""]), ...p.own$.map((x) => [x, ""])].map(([x, from]) => fetch(p, x[0], `Left over from an Auto-buy you ended: <b>${sum([x])}</b>`, from) + (x[0] === NATIVE && (from || !p.any) ? asWrapped(p, from) : "")).join("");
     return `<div class="v7row v7auto"><div><b>Pactolus Auto-buy</b> ${a.pos.length ? "" : badge("Off")}
-        <p class="muted small">Your fees buy your token. Your deposit stays in the vault.${a.pos.length && v.mine > 0n && !why ? " Shares in your wallet are not part of it yet." : ""}</p>
+        <p class="muted small">Your fees buy your token. Your deposit stays in the vault.${v.cl ? ` ${CAUTIOUS}` : ""}${a.pos.length && v.mine > 0n && !why ? " Shares in your wallet are not part of it yet." : ""}</p>
         ${a.pos.map(one).join("")}
         ${a.left.map(left).join("")}
         ${why && (!a.pos.length || v.mine > 0n) ? `<p class="small abWhy">${why}</p>` : ""}</div>
       ${a.pos.length && v.mine === 0n ? "" : `<div class="v7acts"><button class="btn sm ${why || v.mine === 0n ? "" : "gold"} abNew" ${why || v.mine === 0n ? "disabled" : ""}>${a.pos.length ? "Start another" : "Start"}</button></div>`}</div>`;
   }
 
-  const autoClose = (p, me, st) => autoSend(A.close + enc.uint(p.id) + enc.addr(me), me, st, p.any ? GAS.anyClose : GAS.close, p.any ? C.autoBuyAny : C.autoBuy);      // the same function in both contracts, as take()
+  const autoClose = (p, me, st) => autoSend(A.close + enc.uint(p.id) + enc.addr(me), me, st, p.any ? GAS.anyClose : GAS.close, p.at);      // the same function in both contracts, as take()
   function autoBind(box, a, v, t0, t1, reload, st) {
     if (!a) return;
     const run = (fn) => async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(b); st(""); reload(); } catch (x) { st(autoErr(x)); b.disabled = false; } };
@@ -341,9 +350,9 @@
     box.querySelector(".abNew")?.addEventListener("click", () => openAuto(a, v, t0, t1, null, reload));
     box.querySelectorAll("[data-abchange]").forEach((b) => b.addEventListener("click", () => openAuto(a, v, t0, t1, a.pos.find((p) => p.key === b.dataset.abchange), reload)));
     on("abclose", (p, me) => autoClose(p, me, st));
-    on("abkeep", (p, me) => autoSend(N.keepHype + enc.uint(p.id), me, st, GAS.setTarget, C.autoBuyAny));
-    on("abagree", (p, me) => autoSend(N.agree + enc.uint(p.id) + enc.uint(a.seen), me, st, GAS.setTarget, C.autoBuyAny));
-    on("abtake", (p, me, y) => autoSend((y.dataset.from ? N.takeParked : A.take) + enc.uint(p.id) + enc.addr(y.dataset.token) + enc.addr(me), me, st, GAS.take, p.any ? C.autoBuyAny : C.autoBuy));
+    on("abkeep", (p, me) => autoSend(N.keepHype + enc.uint(p.id), me, st, GAS.setTarget, p.at));
+    on("abagree", (p, me) => autoSend(N.agree + enc.uint(p.id) + enc.uint(a.seen), me, st, GAS.setTarget, p.at));
+    on("abtake", (p, me, y) => autoSend((y.dataset.from ? N.takeParked : A.take) + enc.uint(p.id) + enc.addr(y.dataset.token) + enc.addr(me), me, st, GAS.take, p.at));
   }
 
   /** what we found out about a pasted token */
@@ -368,6 +377,7 @@
     if (!p && (PAUSED || autoWhy(a, v, t0, t1))) return;
     const name = `${window.VLIST.inUsdc(v) ? `${esc(t1.sym)} / ${esc(t0.sym)}` : `${esc(t0.sym)} / ${esc(t1.sym)}`}${wide(v)}`, pasted = !!p?.any;
     const off = (t) => autoRoute(a, v, t.addr, a.seen).gone.length > 0 || (pasted && PAUSED && t.addr !== NATIVE), agree = p && routeOf(a, v, p).newer;
+    const set = a.set, PASTE = ANY && set.any;
     const anyOff = !a.any || (p && !pasted && PAUSED);
     const now = pasted && p.keep ? TARGETS[0] : !pasted && p && TARGETS.find((t) => t.addr === p.target);
     const first = pasted && !p.keep && !anyOff ? "any" : (now && !off(now) ? now : TARGETS.find((t) => !off(t)))?.addr;
@@ -376,14 +386,15 @@
     const pick = (value, title, note, no) => `<label><input type="radio" name="abt" value="${value}" ${value === first ? "checked" : ""} ${no ? "disabled" : ""}><span><b>${title}</b><small>${no ? "not available right now" : note}</small></span></label>`;
     window.UI.show(`<h3>${p ? "Change token" : "Auto-buy"} · ${name}</h3>
       <p class="sub">${p ? "From now on your fees buy the token you pick here. Fees that wait to be swapped buy it, too." : "Your fees buy your token. Your deposit stays in the vault."}</p>
-      <fieldset class="ab-pick ${ANY ? "four" : ""}"><legend>Buy this token</legend>${TARGETS.map((t) => pick(t.addr, t.sym, t.note, off(t))).join("")}${ANY ? pick("any", "Any token", "paste its address", anyOff) : ""}</fieldset>
-      ${ANY ? `<div id="abAny" hidden><label class="ab-paste">Contract address of the token<input type="text" id="abAddr" placeholder="0x…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"></label><div id="abTok" aria-live="polite"></div>
+      <fieldset class="ab-pick ${PASTE ? "four" : ""}"><legend>Buy this token</legend>${TARGETS.map((t) => pick(t.addr, t.sym, t.note, off(t))).join("")}${PASTE ? pick("any", "Any token", "paste its address", anyOff) : ""}</fieldset>
+      ${PASTE ? `<div id="abAny" hidden><label class="ab-paste">Contract address of the token<input type="text" id="abAddr" placeholder="0x…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"></label><div id="abTok" aria-live="polite"></div>
         <p class="wait-line" id="abOwn" hidden>We don't check or recommend pasted tokens. If this one goes bad, you can lose the fees meant for it, not your deposit.</p></div>` : ""}
       ${news ? `<p class="wait-line" id="abNews">${news}</p>` : ""}
       <p class="wait-line" id="abMove" hidden></p>
       ${p ? `<p class="note small" id="abTax">PCTLS has a 3% tax, taken from every buy.</p>` : `<p class="note"><b>Goes in:</b> all your shares in this wallet${worth ? `, worth about ${worth}` : ""}.${v.orders.length ? " Shares in a stop-loss order stay there." : ""}</p>
       <ul class="note small xnotes"><li>Your deposit still moves with the market. It can lose value.</li>
-        <li>Fees of parked shares no longer compound. They buy your token instead and it goes straight to your wallet.</li>
+        <li>Fees of parked shares no longer compound. They buy your token instead and it goes straight to your wallet.</li>${v.cl ? `
+        <li>${CAUTIOUS}</li>` : ""}
         <li id="abTax">PCTLS has a 3% tax, taken from every buy.</li>
         <li>A bot buys once enough fees have come together. Small positions buy rarely, and the first buy can take a long time.</li>
         <li>While parked, these shares cannot be in a stop-loss order.</li>
@@ -406,7 +417,7 @@
       const to = radio(), kind = how(), ol = $("#abSteps"), sym = to === "any" ? found?.token.sym || "your token" : TARGETS.find((t) => t.addr === to)?.sym || "";
       const list = kind === "start" ? ["Approve your shares", "Start Auto-buy"] : kind === "move" ? ["Take your shares back", "Approve them again", `Start with <bdi>${esc(sym)}</bdi>`] : [];
       ol.hidden = !list.length; ol.innerHTML = list.map((x) => `<li><b>${x}</b></li>`).join(""); if (moved) steps(1);
-      if (ANY) { $("#abAny").hidden = to !== "any"; $("#abOwn").hidden = !found; }
+      if (PASTE) { $("#abAny").hidden = to !== "any"; $("#abOwn").hidden = !found; }
       $("#abMove").hidden = kind !== "move";
       $("#abMove").innerHTML = moved ? "Your shares are back in your wallet. Go on with step 2, or close this window and leave them there."
         : `This change takes three steps in your wallet, because pasted tokens are kept apart from the others. Your shares come back to you first, with the fees that wait. Then you park them again. If you stop in between, they simply stay in your wallet.`;
@@ -426,7 +437,7 @@
       }
       if (!quiet) out.innerHTML = `<p class="muted small">Looking at the token and testing a buy and a sale…</p>`;
       let f = null, no = "";
-      try { f = await ANY.look(addr, W.address); } catch (e) { no = e.stop ? e.message : "The network is busy. Try again in a moment."; f = e.found; }
+      try { f = await ANY.look(addr, W.address, set.any); } catch (e) { no = e.stop ? e.message : "The network is busy. Try again in a moment."; f = e.found; }
       if (n !== asked || !alive()) return;
       out.innerHTML = `${f ? tokenCard(f) : ""}${no ? `<p class="err small">${esc(no)}</p>` : ""}`;
       if (!no) found = f;
@@ -440,7 +451,7 @@
     /** can `shares` be parked for this now? Asked before the first signature: the contracts themselves would let you start while the bot is off,
      *  and shares that were taken back for a change must not turn out to be too few */
     async function ready(shares, freed, any, me) {
-      const [k, ok, min, cap, sum, worth, count, on] = await batchCall([[A.keeper], [A.accepted, enc.addr(v.addr)], [A.minValue], [A.cap], [A.parkedValue], [A.valueOf, enc.addr(v.addr) + enc.uint(shares)], [A.routeCount]].map(([s, x = ""]) => ({ to: C.autoBuy, data: s + x })).concat(any ? [{ to: C.autoBuyAny, data: N.on }] : []));
+      const [k, ok, min, cap, sum, worth, count, on] = await batchCall([[A.keeper], [A.accepted, enc.addr(v.addr)], [A.minValue], [A.cap], [A.parkedValue], [A.valueOf, enc.addr(v.addr) + enc.uint(shares)], [A.routeCount]].map(([s, x = ""]) => ({ to: set.autoBuy, data: s + x })).concat(any ? [{ to: set.any, data: N.on }] : []));
       const no = autoWhy({ ...a, moving: !!p, busy: [k, ok, min, cap, sum, count].some((x) => !x), bot: !!k && dec.addr(k) !== NATIVE, ok: !!ok && dec.bool(ok), min: dec.uint(min || "0x0"), room: dec.uint(cap || "0x0") - dec.uint(sum || "0x0") + freed, value: worth ? dec.uint(worth) : null }, { ...v, mine: shares }, t0, t1);
       if (no) throw new Error(no);
       if (any && !(on && dec.bool(on))) throw new Error("Pasted tokens are switched off at the moment.");
@@ -458,16 +469,16 @@
         if (any && Date.now() - found.at > 60_000) {      // the test was a while ago: once more, so that nothing is signed on old news
           st("Testing the token once more…");
           const was = found; found = null;
-          const f = await ANY.look(was.token.addr, me);
+          const f = await ANY.look(was.token.addr, me, set.any);
           if (f.key.id !== was.key.id || f.cost > was.cost + 100) { working = false; found = f; $("#abTok").innerHTML = tokenCard(f); throw new Error("Something about this token changed just now. Look at it again."); }
           found = { ...was, at: Date.now() };
         }
         const poolArgs = any ? ANY.keyWords(found.key) + enc.uint(found.cost) : "";
-        if (kind === "target") await autoSend(A.setTarget + enc.uint(p.id) + enc.addr(to) + enc.uint(a.seen), me, st, GAS.setTarget);
-        else if (kind === "keep") await autoSend(N.keepHype + enc.uint(p.id), me, st, GAS.setTarget, C.autoBuyAny);
+        if (kind === "target") await autoSend(A.setTarget + enc.uint(p.id) + enc.addr(to) + enc.uint(a.seen), me, st, GAS.setTarget, p.at);
+        else if (kind === "keep") await autoSend(N.keepHype + enc.uint(p.id), me, st, GAS.setTarget, p.at);
         else if (kind === "choose") {
           if (p.pool === found.key.id && Math.abs(p.cost - found.cost) < 100) throw new Error(`Your fees already buy ${t.sym}.`);
-          await autoSend(N.choose + enc.uint(p.id) + poolArgs, me, st, GAS.setTarget, C.autoBuyAny);
+          await autoSend(N.choose + enc.uint(p.id) + poolArgs, me, st, GAS.setTarget, p.at);
         } else {
           let shares = v.mine, n = kind === "move" ? 1 : 0;
           st("Checking…");
@@ -483,11 +494,11 @@
             const has = await bal(me); shares = has < p.shares ? has : p.shares;
           } else { shares = await held(v, me); await ready(shares, 0n, any, me); }
           going();
-          const spender = any ? C.autoBuyAny : C.autoBuy;
+          const spender = any ? set.any : set.autoBuy;
           steps(n); await allow(v.addr, spender, shares, st, me);
           going(); steps(n + 1);
           await (any ? autoSend(N.open + enc.addr(v.addr) + enc.uint(shares) + poolArgs + enc.uint(a.seen), me, st, GAS.anyOpen, spender)
-            : autoSend(A.open + enc.addr(v.addr) + enc.uint(shares) + enc.addr(to) + enc.uint(a.seen), me, st, GAS.open));
+            : autoSend(A.open + enc.addr(v.addr) + enc.uint(shares) + enc.addr(to) + enc.uint(a.seen), me, st, GAS.open, spender));
           steps(n + 2);
         }
         done = true; if (alive()) { $("#abSt").innerHTML = `<span class="ok">${kind === "start" ? "Started" : "Changed"}. ${kind === "keep" ? "Your fees now come to you as HYPE." : `Your fees now buy <bdi>${esc(t.sym)}</bdi>.`}</span>`; $("#abMove").hidden = true; dlg.textContent = "Done"; }

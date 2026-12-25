@@ -583,7 +583,7 @@
   };
   /** Withdraw is on for everybody with shares, also when they are all parked in an order: the dialog then helps to get them back first */
   const wdBtn = (v, i) => `<button class="btn${V9ON && v.retired && v.mine + v.parked > 0n ? " gold" : ""}" data-wd="${i}" ${v.mine + v.parked > 0n || youWait(v) ? "" : "disabled"}>Withdraw</button>`;
-  const toolsName = (v) => (v.cl ? "Stop-loss" : VLIST.autoOk(v) ? "Income, Auto-buy &amp; stop-loss" : "Stop-loss &amp; income");      // no income switch on v3-style pools
+  const toolsName = (v) => (v.cl ? (VLIST.autoOk(v) ? "Auto-buy &amp; stop-loss" : "Stop-loss") : VLIST.autoOk(v) ? "Income, Auto-buy &amp; stop-loss" : "Stop-loss &amp; income");      // no income switch on v3-style pools
   const toolsBtn = (v, i) => (v.v7 && window.V7 && C.exits && !toolsIn(v) ? `<button class="btn" data-tools="${i}">${toolsName(v)}</button>` : "");
   const showPaused = () => show(`<h3>Deposits paused</h3><p class="sub">${V9ON ? "Vault deposits are paused at the moment." : "Vault deposits are paused while we do a full security review, followed by an external audit."} Withdrawals stay open.</p>
     <button class="btn full" type="button" data-ui="close">Close</button>`);
@@ -806,7 +806,7 @@
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
       ["launch", "+ Create a single-sided vault", "Launching a token? No HYPE needed"]],
     old: ["Withdraw only", "Other vaults", "Vaults outside our current list that your wallet holds shares in. They take no deposits here; withdraw whenever you like.", null],
-    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or " + (PAUSED ? "cancel a stop-loss / take-profit. New ones are paused." : "set a stop-loss / take-profit.") + (C.autoBuy ? ` With Auto-buy, your fees buy a token you pick${C.shown?.length ? ` (not for vaults on ${C.shown.map((m) => m.name).join(" and ")})` : ""}.` : ""), null],
+    mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or " + (PAUSED ? "cancel a stop-loss / take-profit. New ones are paused." : "set a stop-loss / take-profit.") + (C.autoSets.length ? ` With Auto-buy, your fees buy a token you pick${C.autoOff.length ? ` (not for vaults on ${C.autoOff.join(" and ")})` : ""}.` : ""), null],
     guide: ["Help", "How it works", "", null],
     orders: ["Trade", "Range Orders", "", null],
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],

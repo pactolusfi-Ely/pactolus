@@ -403,8 +403,7 @@
     }
     if (!C.depositsPaused) return;
     if (sel === EXIT_PLACE_V9 || sel === EXIT_PLACE_CL) throw new Error("New stop-loss / take-profit orders are paused.");
-    if (sel === AUTO_OPEN && C.autoBuy && String(to).toLowerCase() === C.autoBuy.toLowerCase()) throw new Error("New Auto-buys are paused.");
-    if (sel === ANY_OPEN && C.autoBuyAny && String(to).toLowerCase() === C.autoBuyAny.toLowerCase()) throw new Error("New Auto-buys are paused.");
+    if ((sel === AUTO_OPEN || sel === ANY_OPEN) && C.autoSets?.some((s) => [s.autoBuy, s.any].includes(String(to).toLowerCase()))) throw new Error("New Auto-buys are paused.");
     if (PAUSED_CALLS.has(sel)) throw new Error("Deposits paused.");
     if (sel === EXIT_PLACE && C.exits && String(to).toLowerCase() === C.exits.toLowerCase()) throw new Error("New stop-loss / take-profit orders are paused.");
   }

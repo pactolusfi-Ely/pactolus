@@ -50,12 +50,18 @@ window.PACTOLUS = {
   factoryV5: null,                                                  // single-sided (launch) vaults: retired for now
   launchModes: true,                                                // true once factoryV5 is a V5.2 factory (4 modes)
   exits: null,                                                      // stop-loss / take-profit: set from `v9` further down
-  // Auto-buy (PactolusAutoBuy): the fees of parked V9 vault shares buy HYPE, KNTQ or PCTLS. null = not offered, and no page says
-  // a word about it (data-autobuy in the pages). To switch it on: its address "0x…", and raise config.js?v= on every page.
-  autoBuy: "0x08C75f673f890F92EE446160F57Bf58e3c71C60F",
-  // Auto-buy for any token whose contract address is pasted (PactolusAutoBuyAny, which works through the one above). null = not offered,
-  // and no page says a word about it (data-autobuy-any in the pages). It needs autoBuy. To switch it on: as above.
-  autoBuyAny: "0x239fa01291cc18eA89820FA53163eda4bEf97102",
+  // Auto-buy: the fees of parked vault shares buy HYPE, KNTQ or PCTLS. One set of contracts per line, each for the vaults of the
+  // factories it was deployed for:
+  //   autoBuy    PactolusAutoBuy or PactolusAutoBuyV2. null = this line is not offered, and no page says a word about it.
+  //   any        the PactolusAutoBuyAny that works through this very autoBuy: for any token whose contract address is pasted. null = not offered.
+  //   factories  whose vaults it accepts, from `v9` above. A factory can be in one line only.
+  // To switch a line on: put in its addresses, and raise config.js?v= on every page. Take no line out that has positions: their owners
+  // could not get at them here.
+  autoBuys: [
+    { autoBuy: "0x08C75f673f890F92EE446160F57Bf58e3c71C60F", any: "0x239fa01291cc18eA89820FA53163eda4bEf97102", factories: ["0x37CC8642cD80d6a35b98A985A4D98600CB3058BC"] },
+    // Ramses and Nest (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own): not deployed yet
+    { autoBuy: null, any: null, factories: ["0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e"] },
+  ],
   // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
   // Pactolus Range Orders (PactolusRangeOrders, HYPE / USDC 0.3% hookless pool); null = orders.html shows "Opening soon"
@@ -100,8 +106,8 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
   if (q.get("ro")) P.rangeOrders = q.get("ro");
-  if (q.has("autobuy")) P.autoBuy = q.get("autobuy") || null;
-  if (q.has("autobuyany")) P.autoBuyAny = q.get("autobuyany") || null;
+  // ?autobuy=autoBuy,any;autoBuy,any: the addresses of the lines in autoBuys, in their order. An empty one switches its line off
+  if (q.has("autobuy")) q.get("autobuy").split(";").forEach((x, i) => { if (P.autoBuys[i]) [P.autoBuys[i].autoBuy, P.autoBuys[i].any] = x.split(","); });
   if (q.has("follow")) P.ordersFollow = q.get("follow") === "1";
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");
@@ -131,16 +137,48 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     P.shown = P.v9more.filter((m) => !m.vaults || m.vaults.length);   // exchanges with something to show: only they change texts
     Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: P.v9more.map((m) => m.factory), communityFactory: null, nestFactory: null, factoryV5: null });
   } else P.depositsPaused = true;
-  P.autoBuy = P.v9on && isAddr(P.autoBuy) ? P.autoBuy : null;
-  P.autoBuyAny = P.autoBuy && isAddr(P.autoBuyAny) ? P.autoBuyAny : null;
+  // autoSets: the lines of autoBuys that are offered, all addresses in small letters. An address or a factory that is there twice counts once
+  P.autoSets = [];
+  if (P.v9on) {
+    const low = (a) => a.toLowerCase(), ours = new Set([P.factory, ...P.moreFactories].map(low)), used = new Set();
+    const once = (a) => isAddr(a) && !used.has(low(a)) && !!used.add(low(a));
+    for (const s of P.autoBuys || []) {
+      if (!s?.autoBuy) continue;                                       // not deployed yet
+      const factories = (s.factories || []).filter(isAddr).map(low).filter((f) => ours.has(f) && !used.has(f));
+      if (!factories.length || !once(s.autoBuy)) { console.warn("config.js: left out an entry of autoBuys", s); continue; }
+      factories.forEach((f) => used.add(f));
+      const any = once(s.any) ? low(s.any) : null;
+      if (s.any && !any) console.warn("config.js: left out the `any` of an entry of autoBuys", s);
+      P.autoSets.push({ autoBuy: low(s.autoBuy), any, factories });
+    }
+  }
+  const autoFor = (m) => P.autoSets.some((s) => s.factories.includes(m.factory.toLowerCase()));
+  P.autoOn = P.shown.filter(autoFor).map((m) => m.name);               // exchanges besides Uniswap v4 whose vaults can take part in Auto-buy
+  P.autoOff = P.shown.filter((m) => !autoFor(m)).map((m) => m.name);   // and those that cannot
   // The HTML is written without Auto-buy
-  if (P.autoBuy) {
+  if (P.autoSets.length) {
+    const any = P.autoSets.some((s) => s.any);
     document.querySelectorAll("[data-autobuy]").forEach((el) => { el.hidden = el.dataset.autobuy === "off"; });
-    document.querySelectorAll("[data-autobuy-addr]").forEach((el) => { el.textContent = P.autoBuy; });
-    document.querySelectorAll("[data-autobuy-any]").forEach((el) => { el.hidden = (el.dataset.autobuyAny === "off") === !!P.autoBuyAny; });
-    if (P.autoBuyAny) document.querySelectorAll("[data-autobuy-any-addr]").forEach((el) => { el.textContent = P.autoBuyAny; });
+    document.querySelectorAll("[data-autobuy-any]").forEach((el) => { el.hidden = (el.dataset.autobuyAny === "off") === any; });
+    // their addresses, one row each
+    document.querySelectorAll("[data-autobuy-rows]").forEach((row) => row.before(...P.autoSets.flatMap((s) => {
+      const v4 = s.factories.includes(P.factory.toLowerCase()), on = P.v9more.filter((m) => s.factories.includes(m.factory.toLowerCase())).map((m) => m.name).join(" and ");
+      const conf = P.autoBuys.find((x) => x?.autoBuy && x.autoBuy.toLowerCase() === s.autoBuy);
+      return [[v4 ? "PactolusAutoBuy (Pactolus Auto-buy)" : `PactolusAutoBuyV2 (Pactolus Auto-buy for vaults on ${on})`, conf.autoBuy], s.any && [`PactolusAutoBuyAny (Auto-buy for any token${v4 ? "" : `, for vaults on ${on}`})`, conf.any]].filter(Boolean);
+    }).map(([t, a]) => {
+      const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), code = document.createElement("code");
+      th.textContent = t; code.textContent = a; td.append(code); tr.append(th, td); return tr;
+    })));
     if (location.hash === "#autobuy") document.getElementById("autobuy")?.scrollIntoView();   // a link to the section: it was hidden until now
   }
+  // about Auto-buy for the vaults on one exchange: data-auto-on where they can take part, data-auto-off where they cannot
+  document.querySelectorAll("[data-auto-on]").forEach((el) => { el.hidden = !P.autoOn.includes(el.dataset.autoOn); });
+  document.querySelectorAll("[data-auto-off]").forEach((el) => { el.hidden = !P.autoOff.includes(el.dataset.autoOff); });
+  // "Uniswap v4" in a text about the vaults that can: <span data-auto-venues="or">Uniswap v4</span> -> "Uniswap v4, Ramses or Nest"
+  document.querySelectorAll("[data-auto-venues]").forEach((el) => {
+    const n = [el.textContent, ...P.autoOn], last = n.pop();
+    if (n.length) el.textContent = `${n.join(", ")} ${el.dataset.autoVenues} ${last}`;
+  });
   // The HTML is written for open deposits, so nothing flashes; data-deposits: "open", or "stopped" while they are paused
   document.querySelectorAll("[data-deposits]").forEach((el) => { el.hidden = el.dataset.deposits !== (P.depositsPaused ? "stopped" : "open"); });
   if (P.v9on) {

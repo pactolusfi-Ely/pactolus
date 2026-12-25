@@ -46,8 +46,8 @@
 
   const keyWords = (k) => enc.addr(k.c0) + enc.addr(k.c1) + enc.uint(k.fee) + enc.uint(k.tick) + enc.addr(k.hooks);
   const readKey = (hex, i = 0) => ({ c0: dec.addr(hex, i), c1: dec.addr(hex, i + 1), fee: Number(W(hex, i + 2)), tick: Number(W(hex, i + 3)), hooks: dec.addr(hex, i + 4) });
-  /** the contract's own answer for these pools: { problem: "0x…" or "", sqrt, depth } */
-  const check = async (keys) => (await batchCall(keys.map((k) => ({ to: C.autoBuyAny, data: "0x0fe623aa" + keyWords(k) })))).map((r) => {
+  /** the contract's own answer for these pools (`any`: the PactolusAutoBuyAny that is asked): { problem: "0x…" or "", sqrt, depth } */
+  const check = async (keys, any) => (await batchCall(keys.map((k) => ({ to: any, data: "0x0fe623aa" + keyWords(k) })))).map((r) => {
     if (!r) throw new Error("The network is busy. Try again in a moment.");
     const p = r.slice(2, 10); return { problem: /^0+$/.test(p) ? "" : "0x" + p, sqrt: W(r, 1), depth: W(r, 2) };
   });
@@ -112,7 +112,7 @@
     "0x2eb6a853": "Its pool is too small. Even a small buy would move the price a lot.", "0xd7e2c766": "One unit of this token is worth too much to be shared out between wallets.", "0xe8664ff8": "Pasted tokens are switched off at the moment." };
 
   /** All about a pasted token, or an error with `stop` and a plain reason. { token, key, pools, depth, hook, test, cost } */
-  async function look(addr, me) {
+  async function look(addr, me, any) {
     if (addr === low(me || "")) throw stop("This is your own wallet, not a token.");
     if (KNOWN[addr] === "USDC") throw stop("USDC cannot be picked here. HYPE, KNTQ, PCTLS or another token can.");
     if (KNOWN[addr] === "WHYPE") throw stop("WHYPE is wrapped HYPE. Pick HYPE instead.");
@@ -125,7 +125,7 @@
     // tokens, the deepest and the oldest ones are asked and tested, and what the test really got decides.
     const lists = [[...live].sort((a, b) => b.out - a.out), [...live].sort((a, b) => b.depth - a.depth), live.filter((x) => x.depth > 1e17)].map((l) => l.slice(0, 12)), some = [...new Set(lists.flat())];
     if (!some.length) throw stop(WHY["0x2eb6a853"]);
-    (await check(some.map((x) => x.key))).forEach((c, i) => Object.assign(some[i], { problem: c.problem, sqrt: c.sqrt, depth: Number(c.depth) }));
+    (await check(some.map((x) => x.key), any)).forEach((c, i) => Object.assign(some[i], { problem: c.problem, sqrt: c.sqrt, depth: Number(c.depth) }));
     const good = [...new Set(lists.flatMap((l) => l.filter((x) => !x.problem).slice(0, 3)))];
     if (!good.length) throw stop(WHY[some.find((x) => x.problem !== "0x2eb6a853")?.problem || some[0].problem] || "Auto-buy cannot use this token's pool.");
     await Promise.all(good.map(async (x) => { x.test = await test(x.key); }));
@@ -144,10 +144,10 @@
 
   const HEALTH = {};
   /** is the token of a running position still fine? { problem, test }, the test at most every five minutes. Null: no answer */
-  async function health(k, id) {
-    const h = HEALTH[id];
+  async function health(k, id, any) {
+    const at = any + id, h = HEALTH[at];
     if (h && Date.now() - h.at < 300_000) return h;
-    try { const [c] = await check([k]); return (HEALTH[id] = { problem: c.problem, test: c.sqrt ? await test(k) : { buys: false, sells: false }, at: Date.now() }); } catch { return null; }
+    try { const [c] = await check([k], any); return (HEALTH[at] = { problem: c.problem, test: c.sqrt ? await test(k) : { buys: false, sells: false }, at: Date.now() }); } catch { return null; }
   }
 
   window.ANYTOKEN = { parse, look, meta, META, health, refusal, test, found, keyWords, readKey, MOST, PROBE };

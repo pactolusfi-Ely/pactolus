@@ -187,9 +187,9 @@
 
       <section id="tools">
         <h2>Your tools: Pactolus Income &amp; Stop-Loss</h2>
-        <p data-autobuy hidden>The cards of our vaults on Uniswap v4 have an <b>Income, Auto-buy &amp; stop-loss</b> button next to Deposit and Withdraw.<span data-on="Nest" hidden> For vaults on Nest it is called <b>Stop-loss &amp; income</b>.</span> It opens the tools for your own position. <a href="#autobuy">Auto-buy</a> has its own section; the other two:</p>
+        <p data-autobuy hidden>The cards of our vaults on Uniswap v4<span data-auto-on="Nest" hidden> and Nest</span> have an <b>Income, Auto-buy &amp; stop-loss</b> button next to Deposit and Withdraw.<span data-auto-off="Nest" hidden> For vaults on Nest it is called <b>Stop-loss &amp; income</b>.</span> It opens the tools for your own position. <a href="#autobuy">Auto-buy</a> has its own section; the other two:</p>
         <p data-autobuy="off">Every vault card has a <b>Stop-loss &amp; income</b> button next to Deposit and Withdraw. It opens two tools for your own position:</p>
-        <p class="note" data-on="Ramses" hidden>For vaults on Ramses the button is called <b>Stop-loss</b>. They have no income switch: the fees always stay in the vault and make your shares worth more.</p>
+        <p class="note" data-on="Ramses" hidden>For vaults on Ramses the button is called <span data-auto-off="Ramses"><b>Stop-loss</b></span><span data-auto-on="Ramses" hidden><b>Auto-buy &amp; stop-loss</b></span>. They have no income switch: <span data-auto-off="Ramses">the fees always stay in the vault and make your shares worth more</span><span data-auto-on="Ramses" hidden>the fees stay in the vault and make your shares worth more, unless you use Auto-buy</span>.</p>
         <table class="spec">
           <tr><th>Pactolus Income</th><td>Off by default: fees compound into your position. Turn it on and the fees your shares earn from then on are <b>paid out to you</b> in the vault's tokens instead: the keeper sends them about once a week, or press <i>Pay out now</i>. It only ever uses your own shares, so other holders are not affected. Shares parked in a stop-loss order earn no income; their fees stay in the vault. Turn it off any time.</td></tr>
           <tr><th>Pactolus Stop-Loss / Take-Profit</th><td>Set a lower price, an upper price or both, the token you want to end up in, the share of your position, how long the price must stay past your line (5 minutes to 24 hours) and the most the sale may cost. You can also set the least you want to receive. Your shares are parked with the stop-loss contract; they stay in the vault. When the price has stayed past your line for your waiting time and a <b>second, separate key has confirmed it</b>, your shares are withdrawn, sold into the token you chose and sent to your wallet. Cancel any time to get your shares back. Orders start at 5 USDC or 0.08 HYPE.</td></tr>
@@ -232,9 +232,9 @@
 
       <section id="autobuy" data-autobuy hidden>
         <h2>Pactolus Auto-buy</h2>
-        <p>Your fees buy your token. Your deposit stays in the vault. You park shares of our HYPE/USDC or HYPE/KNTQ vault on Uniswap v4, pick <b>HYPE</b>, <b>KNTQ</b> or <b>PCTLS</b>, and the swap fees those shares earn keep buying that token. It goes straight to your wallet.</p>
+        <p>Your fees buy your token. Your deposit stays in the vault. You park shares of our HYPE/USDC or HYPE/KNTQ vault on <span data-auto-venues="or">Uniswap v4</span>, pick <b>HYPE</b>, <b>KNTQ</b> or <b>PCTLS</b>, and the swap fees those shares earn keep buying that token. It goes straight to your wallet.</p>
         <table class="spec">
-          <tr><th>Which vaults</th><td>Only our own vaults on Uniswap v4.<span data-on="Ramses" hidden> Vaults on Ramses cannot take part.</span><span data-on="Nest" hidden> Vaults on Nest cannot take part either.</span></td></tr>
+          <tr><th>Which vaults</th><td>Only our own vaults on <span data-auto-venues="and">Uniswap v4</span>.<span data-auto-off="Ramses" hidden> Vaults on Ramses cannot take part.</span><span data-auto-off="Nest" hidden> Vaults on Nest cannot take part either.</span></td></tr>
           <tr><th>Start</th><td>In the dApp, open the tools of your vault, pick a token, approve your shares and start. All shares in your wallet go in together. There is a smallest position and a limit for all positions together; the dApp tells you if either stops you.</td></tr>
           <tr><th>While it runs</th><td>From time to time a bot collects the fees your shares have earned and swaps them into your token. Only shares worth the earned fees are used for this. Fees that are already in your token are sent to you as they are.</td></tr>
           <tr><th>Change token</th><td>Any time. Fees that wait to be swapped buy the new token.</td></tr>
@@ -244,6 +244,7 @@
         <ul>
           <li><b>Your deposit still moves with the market.</b> Auto-buy uses only the fees, but the shares themselves can lose value like any other vault shares.</li>
           <li><b>Fees of parked shares no longer compound.</b> They buy your token instead. Parked shares cannot be in a stop-loss order at the same time.</li>
+          <li data-auto-on="Ramses" hidden><b>On Ramses your fees are counted cautiously.</b> Vaults there have no income switch, so a contract measures what your shares have earned. When in doubt it counts too little. What is not counted stays in the vault, in your shares. At most 2% of your shares are used per day. While the vault is paused or waits for a fresh price, no fees are collected.</li>
           <li><b>Small positions buy rarely.</b> The bot waits until enough fees have come together. The first buy can take a long time.</li>
           <li><b>PCTLS has a 3% tax,</b> taken from every buy. Every swap also pays the fee of its pool.</li>
           <li data-autobuy-any hidden><b>Nobody checks a pasted token.</b> See <i>Any token</i> below.</li>
@@ -432,8 +433,7 @@
           <tr><th>Vault module (V9: income, owner settings)</th><td><code>0xF40750cA587D50DDc3653C9F3Bfc7bCA5067BC03</code></td></tr>
           <tr><th>PactolusMathV9 (deposit pricing)</th><td><code>0x4A5243f328e7C21236b25D69Ff014b21609BACd5</code></td></tr>
           <tr><th>PactolusRangeOrders (Pactolus Range Orders, HYPE / USDC)</th><td><code>0x084a1ae4fd0ce89778dd52da4e9881539824ecc7</code></td></tr>
-          <tr data-autobuy hidden><th>PactolusAutoBuy (Pactolus Auto-buy)</th><td><code data-autobuy-addr></code></td></tr>
-          <tr data-autobuy-any hidden><th>PactolusAutoBuyAny (Auto-buy for any token)</th><td><code data-autobuy-any-addr></code></td></tr>
+          <tr data-autobuy-rows hidden></tr>
           <tr><th>PactolusStaking (PCTLS staking, no owner)</th><td><code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code></td></tr>
           <tr><th>Timelock</th><td>24 hours for new keepers, fee changes, the fee address, the price check, safety settings and ownership of a vault; 3 days for sale routes and ownership of the fee router</td></tr>
         </table>
@@ -555,8 +555,8 @@
     </form>
   </dialog>
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261224v127"></script>
-  <script src="js/eth.js?v=20261224v126"></script>
+  <script src="js/config.js?v=20261225v127"></script>
+  <script src="js/eth.js?v=20261225v126"></script>
   <script src="js/poolmath.js?v=20261224v130"></script>
   <script src="js/wallet.js?v=20261224v128"></script>
 </body>
