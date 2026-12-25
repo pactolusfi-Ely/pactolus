@@ -59,8 +59,8 @@ window.PACTOLUS = {
   // could not get at them here.
   autoBuys: [
     { autoBuy: "0x08C75f673f890F92EE446160F57Bf58e3c71C60F", any: "0x239fa01291cc18eA89820FA53163eda4bEf97102", factories: ["0x37CC8642cD80d6a35b98A985A4D98600CB3058BC"] },
-    // Ramses and Nest (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own): not deployed yet
-    { autoBuy: null, any: null, factories: ["0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e"] },
+    // Ramses and Nest (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own)
+    { autoBuy: "0xEC92Ad63835F768775124a8833E6FA0ADB918531", any: "0xD3487A81c3C8e2dc05594627df8A699A1D064475", factories: ["0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e"] },
   ],
   // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",

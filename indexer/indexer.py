@@ -1769,7 +1769,8 @@ def scan_vault_positions(st, vaults, tip):
 
 # Every contract that parks shares: PactolusAutoBuy and its PactolusAutoBuyAny. To follow a new pair (PactolusAutoBuyV2 and the Any
 # that belongs to it), add both addresses in small letters. An address that is new here is read from the beginning by itself.
-AUTOBUY = ["0x08c75f673f890f92ee446160f57bf58e3c71c60f", "0x239fa01291cc18ea89820fa53163eda4bef97102"]
+AUTOBUY = ["0x08c75f673f890f92ee446160f57bf58e3c71c60f", "0x239fa01291cc18ea89820fa53163eda4bef97102",
+           "0xec92ad63835f768775124a8833e6fa0adb918531", "0xd3487a81c3c8e2dc05594627df8a699a1d064475"]     # Ramses and Nest
 AUTOBUY_FIRST = tuple(AUTOBUY[:2])               # those that "boxes_last" in an older state file stands for
 T_AB_OPENED = ["0xbff9b0a1144660ad8a319b82d38f382ec45d912586f412ab0725aa9467f1267e",     # Opened(id, owner, vault, target, box, shares)
                "0xcbe9b32da6a5ed9c215275030b3cea71c16c8002d43d05bded60e381ae273fdb"]     # Opened(id, owner, pool, vault, box, parkedId, shares, maxCostBps)
