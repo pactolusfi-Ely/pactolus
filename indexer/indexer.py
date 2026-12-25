@@ -601,7 +601,7 @@ def check_reorg(st, tip):
         if st.get("mint_scan_last"):
             st["mint_scan_last"] = min(st["mint_scan_last"], good)
         # rebuilt from events. vperf is not: it also restarts whenever a vault was emptied, which events alone miss
-        for k in ("pos", "pos_last", "holders", "holders_last", "wfees", "wfees_last"):
+        for k in ("pos", "pos_last", "holders", "holders_last", "wfees", "wfees_last", "boxes", "boxes_last"):
             st.pop(k, None)
         st["marks"] = [m for m in marks if m[0] <= good]
 
@@ -1767,8 +1767,35 @@ def scan_vault_positions(st, vaults, tip):
     st["pos_last"] = tip
 
 
+AUTOBUY = ["0x08c75f673f890f92ee446160f57bf58e3c71c60f", "0x239fa01291cc18ea89820fa53163eda4bef97102"]   # PactolusAutoBuy, PactolusAutoBuyAny
+T_AB_OPENED = ["0xbff9b0a1144660ad8a319b82d38f382ec45d912586f412ab0725aa9467f1267e",     # Opened(id, owner, vault, target, box, shares)
+               "0xcbe9b32da6a5ed9c215275030b3cea71c16c8002d43d05bded60e381ae273fdb"]     # Opened(id, owner, pool, vault, box, parkedId, shares, maxCostBps)
+
+
+def scan_boxes(st, tip):
+    """Auto-buy parks a wallet's vault shares in a box of its own: {box: owner}. Incremental."""
+    bx = st.setdefault("boxes", {})
+    start = st.get("boxes_last") or VAULTS_FROM_BLOCK - 1
+    if start >= tip:
+        return
+    for l in logs_range({"address": AUTOBUY, "topics": [T_AB_OPENED]}, start + 1, tip, chunk=CHUNK_WIDE):
+        bx[addr(word(l["data"], 1)).lower()] = addr(l["topics"][2]).lower()
+    st["boxes_last"] = tip
+
+
+def owner_of(st, a):
+    """The wallet behind a box, or the address itself. A pasted token has two boxes, one inside the other."""
+    bx = st.get("boxes", {})
+    for _ in range(4):
+        if a not in bx:
+            break
+        a = bx[a]
+    return a
+
+
 def build_positions(st):
-    """positions.json: per wallet (lowercase), each vault position's value now vs holding what it deposited."""
+    """positions.json: per wallet (lowercase), each vault position's value now vs holding what it deposited.
+    Shares parked in Auto-buy count for the wallet that parked them."""
     out = {}
     for v, pv in st.get("pos", {}).items():
         c = _CTX.get(v)
@@ -1776,7 +1803,11 @@ def build_positions(st):
             continue
         usd = c["usd"]
         val = lambda r0, r1: (usd(c["a0"], r0) or 0) + (usd(c["a1"], r1) or 0)
+        mine = {}
         for h, e in pv.items():
+            h = owner_of(st, h)
+            mine[h] = [x + y for x, y in zip(mine.get(h, [0] * 7), e)]
+        for h, e in mine.items():
             if h in (DEAD, NATIVE) or (e[0] == 0 and e[3] == 0 and e[4] == 0):
                 continue
             now = val(c["tot0"] * e[0] / c["supply"], c["tot1"] * e[0] / c["supply"]) if e[0] else 0.0
@@ -1919,7 +1950,11 @@ def build_leaderboard(st, stats):
     sup = dict(zip(vs, multicall([(v, "0x18160ddd") for v in vs])))
     bal = multicall([(v, "0x70a08231" + h[2:].rjust(64, "0")) for v, h in pairs])
     have = bool(st.get("wfees_last"))          # fee replay done at least once (else no fee fields at all)
-    earned = wallet_fees(st) if have else {}
+    earned = {}
+    for h, per in (wallet_fees(st) if have else {}).items():
+        to = earned.setdefault(owner_of(st, h), {})
+        for v, f in per.items():
+            to[v] = tuple(x + y for x, y in zip(to.get(v, (0, 0)), f))
 
     def fee_usd(v, raw0, raw1):
         c = _CTX.get(v)
@@ -1931,9 +1966,12 @@ def build_leaderboard(st, stats):
     for h, per in earned.items():
         for v, (f0, f1) in per.items():
             fees.setdefault(h, {})[v] = fee_usd(v, f0, f1)
-    by = {}
-    for (v, h), b in zip(pairs, bal):
-        n, tot = (u(word(b, 0)) if b else 0), (u(word(sup[v], 0)) if sup.get(v) else 0)
+    by, own = {}, {}
+    for (v, h), b in zip(pairs, bal):           # shares parked in Auto-buy count for the wallet that parked them
+        k = (v, owner_of(st, h))
+        own[k] = own.get(k, 0) + (u(word(b, 0)) if b else 0)
+    for (v, h), n in own.items():
+        tot = u(word(sup[v], 0)) if sup.get(v) else 0
         if n == 0 or tot == 0:
             continue
         val = rows[v]["tvl"] * n / tot
@@ -2196,6 +2234,7 @@ def pactolus_files(st, data, out, state_dir, tip):
         attempt("vault holders", together, st, ("holders", "holders_last"), scan_vault_holders, vs, tip)
         attempt("vault positions", together, st, ("pos", "pos_last"), scan_vault_positions, vs, tip)
         attempt("wallet fees", together, st, ("wfees", "wfees_last"), scan_wallet_fees, vs, tip)
+        attempt("auto-buy boxes", together, st, ("boxes", "boxes_last"), scan_boxes, tip)
     stats = attempt("stats", together, st, ("vperf", "vreal"), build_stats, data, state_dir)
     if not stats or not attempt("stats file", publish, st, out, "stats.json", stats, stats_doubts(st, stats)):
         return None                                # the other two are made from these numbers

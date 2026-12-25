@@ -641,6 +641,21 @@ class Files(Case):
             self.assertFalse(ok)
             self.assertEqual([v for v in vaults if v in (a, b, stranger)], [b])
 
+    def test_parked_shares_count_for_their_owner(self):
+        v, me, box, inner, token_box = ("0x" + x * 20 for x in ("a1", "b2", "c3", "d4", "e5"))
+        log = lambda topic, owner, b: {"topics": [topic, "0x" + W(0), "0x" + W(int(owner, 16)), "0x" + W(int(v, 16))], "data": "0x" + W(0) + W(int(b, 16)) + W(5)}
+        st = {}
+        with patch.object(ix, "logs_range", lambda *a, **k: [log(ix.T_AB_OPENED[0], me, box), log(ix.T_AB_OPENED[1], me, token_box), log(ix.T_AB_OPENED[0], token_box, inner)]):
+            ix.scan_boxes(st, 40_000_000)
+        self.assertEqual([ix.owner_of(st, x) for x in (me, box, inner, v)], [me, me, me, v])
+        st["pos"] = {v: {me: [0, 0, 0, 7, 0, 5, 0], box: [60, 30, 0, 1, 0, 1, 0], inner: [40, 20, 0, 0, 0, 0, 0]}}
+        ctx = {"supply": 100, "tot0": 80, "tot1": 0, "a0": "a", "a1": "b", "dec0": 0, "dec1": 0, "symbol": "p", "usd": lambda a, r: float(r)}
+        with patch.dict(ix._CTX, {v: ctx}, clear=True):
+            w = ix.build_positions(st)["wallets"]
+        self.assertEqual(list(w), [me])
+        p = w[me][0]
+        self.assertEqual((p["shares"], p["usd"], p["holdUsd"], p["vsHoldUsd"], p["realisedUsd"], p["dep0"]), ("100", 80, 50, 30, 2, 50))
+
     def test_fields_the_site_reads(self):
         d = self.run_once()
         self.assertEqual(set(d), {"updated", "block", "hypeUsd", "venues", "pools", "tokens"})
