@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { generatePrivateKey } from "viem/accounts";
 import { Client, testnetOnly } from "./exchange.js";
-import { ElysiumClient } from "./elysium.js";
+import { ElysiumClient, RPC } from "./elysium.js";
+import { Chain, HYPER_RPC, MIN_TRIP, Road, roadText } from "./road.js";
 import { Engine } from "./engine.js";
 import { MARKETS, readConfig } from "./rules.js";
 import { PaperAccount, PaperClient } from "./paper.js";
@@ -28,6 +29,8 @@ const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet. The fees are pr
 
   node cli.js box          how to deploy your contract (with --elysium)
   node cli.js agent        who signs for your contract, to approve (with --elysium)
+  node cli.js road         where USDC for your Hyperliquid account is on its way from Elysium (with --elysium)
+  node cli.js move         carry it one step on, or keep going for a while with --seconds 1500 (with --elysium)
 
   --elysium      real orders on the testnet with test money, sent through your own contract on
                  Elysium's testnet. The bot can only buy; leverage, close and allowance are set
@@ -82,7 +85,7 @@ function loadKey(path) {
 export async function main(argv, { dir = join(HERE, "data"), out = console.log } = {}) {
   const o = readArgs(argv), [cmd = "help", arg] = o.words;
   if (cmd === "help") return out(HELP);
-  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent"].includes(cmd) || o.words.length > (["add-fees", "leverage"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
+  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent", "road", "move"].includes(cmd) || o.words.length > (["add-fees", "leverage"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
   const raw = JSON.parse(readFileSync(join(HERE, "config.json"), "utf8"));
   const mode = o.elysium ? "elysium" : o.testnet ? "testnet" : "dry";
   const plain = readConfig(raw), url = testnetOnly(plain.exchange), user = o.user ? plain.users.find((u) => u.id === o.user) : plain.users[0];
@@ -110,6 +113,19 @@ export async function main(argv, { dir = join(HERE, "data"), out = console.log }
     return out(`Your contract for ${cfg.market} on Elysium's testnet. OWNER is the wallet that may set, pause and close it, ACCOUNT the one that trades.\n\n  OWNER=${me} ACCOUNT=${me} BOT=${bot} \\\n    ASSET=${asset} SZ_DECIMALS=${universe[asset].szDecimals} ALLOWANCE_USD=100 contracts/deploy.sh --broadcast --interactive`);
   }
   if (cmd === "agent") { const who = await elysium().agent(); return out(who ? `This address signs for your contract. It can trade on your account but not withdraw:\n${who}` : "No answer yet. Call ask() in your contract, wait a minute, and try again. See README.md."); }
+
+  if (cmd === "road" || cmd === "move") {
+    if (mode !== "elysium") throw new Error("The road starts on Elysium: add --elysium.");
+    const bot = cmd === "move" ? loadKey(keyFile) : null, say = (t) => out(`${new Date().toISOString().slice(11, 19)}  ${t}`);
+    const road = new Road({ elysium: new Chain({ rpc: RPC, id: 99801, bot }), hyper: new Chain({ rpc: HYPER_RPC, id: 998, bot }), api: new Client({ url }), account: user.address, log: say });
+    if (cmd === "road") return out(roadText(await road.look()));
+    // The ledger's lock: the same key sends the orders, and two transactions at once would get in each other's way.
+    for (const end = Date.now() + Number(o.seconds ?? 0) * 1000; ;) {
+      let r = null; try { r = await store.locked(() => road.step()); } catch (e) { if (!o.seconds) throw e; say(`problem: ${String(e.message).slice(0, 200)}`); }
+      if (r && !r.waiting.length && r.onHyperEvm === 0n && r.onElysium < MIN_TRIP || Date.now() + 20_000 > end) return out(`\n${roadText(r ?? await road.look())}`);
+      await sleep(20_000);
+    }
+  }
 
   let logged = "";
   const log = (t) => { logged = t; out(`${new Date().toISOString().slice(11, 19)}  ${t}`); };

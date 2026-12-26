@@ -1,0 +1,164 @@
+// Carries USDC from Elysium TESTNET to the user's own account on Hyperliquid's TESTNET, over contracts/src/FeeRoad.sol.
+//
+//   Elysium: road.push()  ->  wait until the rollup is confirmed  ->  HyperEVM: claim, anybody may  ->  HyperEVM: road.push()
+//
+// Nothing about the money is written down here: every look reads both chains anew. So a crash loses nothing. A repeat cannot send twice
+// either: a push moves the whole balance, and the bridge pays each trip once. The bot's key only pays the gas and never holds the USDC.
+
+import { readFileSync } from "node:fs";
+import { concat, decodeAbiParameters, decodeErrorResult, decodeEventLog, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, getContractAddress, parseAbi, parseAbiParameters, parseEventLogs, toEventSelector } from "viem";
+import { setTimeout as pauseFor } from "node:timers/promises";
+import { RPC } from "./elysium.js";
+import { dollars } from "./rules.js";
+
+export const HYPER_RPC = "https://rpc.hyperliquid-testnet.xyz/evm", MIN_TRIP = 5_000_000n;
+const DEPLOYER = "0x4e59b44847b379578588920cA78FbF26c0B4956C", SALT = `0x${"00".repeat(32)}`;
+const ELYSIUM_USDC = "0x7D29d8047B905000459c0E80c34a26CeedcB47b2", USDC = "0x2B3370eE501B4a559b57D449569354196457D8Ab", GATEWAY = "0x792487eF5E423104bec94e8c58E814e5E0450cEA";
+const ROLLUP = "0xEbf08e34941fd93a0Fc1cD89dbBF7447267039Df", OUTBOX = "0x87391D602aaffB3Fe8051EcCDb75d6EEe8C31060";
+const ARB_SYS = "0x0000000000000000000000000000000000000064", NODE = "0x00000000000000000000000000000000000000C8";
+export const ABI = parseAbi([
+  "function push() returns (uint256)", "function moved() view returns (uint256)", "function account() view returns (address)", "event Moved(uint256 amount, uint256 trip)",
+  "error WrongChain()", "error BadAccount()", "error TooLittle()", "error NoAccountYet()", "error NotMoved()", "error Error(string)",
+  "function balanceOf(address) view returns (uint256)",
+  "event L2ToL1Tx(address caller, address indexed destination, uint256 indexed hash, uint256 indexed position, uint256 arbBlockNum, uint256 ethBlockNum, uint256 timestamp, uint256 callvalue, bytes data)",
+  "function finalizeInboundTransfer(address token, address from, address to, uint256 amount, bytes data)",
+  "function latestConfirmed() view returns (bytes32)", "function isSpent(uint256) view returns (bool)",
+  "struct Assertion { uint64 firstChildBlock; uint64 secondChildBlock; uint64 createdAtBlock; bool isFirstChild; uint8 status; bytes32 configHash; }",
+  "function getAssertion(bytes32) view returns (Assertion)",
+  "function constructOutboxProof(uint64 size, uint64 leaf) view returns (bytes32 send, bytes32 root, bytes32[] proof)",
+  "function executeTransaction(bytes32[] proof, uint256 index, address l2Sender, address to, uint256 l2Block, uint256 l1Block, uint256 l2Timestamp, uint256 value, bytes data)",
+]);
+const CREATED = toEventSelector("AssertionCreated(bytes32,bytes32,((bytes32,bytes32,(bytes32,uint256,address,uint64,uint64)),((bytes32[2],uint64[2]),uint8,bytes32),((bytes32[2],uint64[2]),uint8,bytes32)),bytes32,uint256,bytes32,uint256,address,uint64)");
+const STATE = "((bytes32[2] hashes, uint64[2] numbers) globalState, uint8 machine, bytes32 history)";
+const ASSERTED = parseAbiParameters(`((bytes32, bytes32, (bytes32, uint256, address, uint64, uint64)), ${STATE}, ${STATE}), bytes32, uint256, bytes32, uint256, address, uint64`);
+
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+export const creationOf = (account) => concat([JSON.parse(readFileSync(new URL("./road.json", import.meta.url), "utf8")).creation, encodeAbiParameters(parseAbiParameters("address"), [account.toLowerCase()])]);
+/** The road of an account, on both chains, before it is there too. The address contains the code and the account, so it cannot be another's. */
+export const roadOf = (account) => getContractAddress({ opcode: "CREATE2", from: DEPLOYER, salt: SALT, bytecode: creationOf(account) });
+
+/** One chain: reads, and sends with the bot's key. */
+export class Chain {
+  #bot; #id = 0;
+  constructor({ rpc, id, bot = null, local = false, sleep = pauseFor, timeoutMs = 10_000 }) {
+    if (rpc !== { 99801: RPC, 998: HYPER_RPC }[id] && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc))) throw new Error("Refused: this only works with the two testnets.");
+    Object.assign(this, { rpc, id, sleep, timeoutMs }); this.#bot = bot;
+  }
+  async ask(method, params) {
+    for (let i = 0; ; i++) {
+      const r = await fetch(this.rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params }), redirect: "error", signal: AbortSignal.timeout(this.timeoutMs) });
+      const a = r.ok ? await r.json() : { error: { code: r.status, message: `The network answered ${r.status}` } };
+      if (!a.error) return a.result;
+      if ((a.error.code === -32005 || a.error.code === 429) && i < 3) { await this.sleep(2_000 * (i + 1)); continue; }   // asked too often: that call was not taken
+      throw Object.assign(new Error(a.error.message ?? "refused"), { data: a.error.data });
+    }
+  }
+  async read(to, functionName, args = []) { return decodeFunctionResult({ abi: ABI, functionName, data: await this.ask("eth_call", [{ to, data: encodeFunctionData({ abi: ABI, functionName, args }) }, "latest"]) }); }
+  async there(address) { return (await this.ask("eth_getCode", [address, "latest"])) !== "0x"; }
+  async check() { if (Number(await this.ask("eth_chainId", [])) !== this.id) throw new Error(`This is not chain ${this.id}. Nothing is sent.`); }
+
+  /** Sends and waits for the block. Without an answer it throws, and the next look sees on the chain what became of it. */
+  async send(to, data) {
+    if (!this.#bot) throw new Error("No bot key: this can only look.");
+    await this.check();
+    const from = this.#bot.address, call = { from, to, data }; let gas;
+    try { await this.ask("eth_call", [call, "latest"]); gas = await this.ask("eth_estimateGas", [call]); } catch (e) { throw new Error(`Not sent: ${reason(e)}`); }
+    const price = BigInt(await this.ask("eth_gasPrice", [])), nonce = Number(await this.ask("eth_getTransactionCount", [from, "latest"])), tip = price / 10n;
+    const signed = await this.#bot.signTransaction({ type: "eip1559", chainId: this.id, to, data, nonce, gas: (BigInt(gas) * 5n) / 4n, maxFeePerGas: price * 2n + tip, maxPriorityFeePerGas: tip });
+    const hash = await this.ask("eth_sendRawTransaction", [signed]);
+    for (let i = 0; i < 30; i++) {
+      const r = await this.ask("eth_getTransactionReceipt", [hash]);
+      if (r) { if (r.status !== "0x1") throw new Error("The transaction failed in its block. Nothing moved."); return hash; }
+      await this.sleep(1_000);
+    }
+    throw new Error("The transaction is not in a block yet. Look again later.");
+  }
+}
+function reason(e) {
+  try { const d = decodeErrorResult({ abi: ABI, data: e.data }); return d.errorName === "Error" ? d.args[0] : { NoAccountYet: "the Hyperliquid account does not exist yet", TooLittle: "there is nothing to move" }[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
+}
+
+export class Road {
+  #paid = new Set(); #trips = new Map(); #seen = 0n;
+  /** elysium, hyper: Chain. api: Client of exchange.js, only to read. */
+  constructor({ elysium, hyper, api, account, log = () => {}, hook = () => {} }) {
+    if (elysium.id !== 99801 || hyper.id !== 998) throw new Error("The road goes from Elysium's testnet to HyperEVM's testnet.");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(account ?? "")) throw new Error("Put your HyperCore account (address) into config.json first.");
+    Object.assign(this, { elysium, hyper, api, account, log, hook, address: roadOf(account) });
+  }
+
+  /** Every withdrawal of this road, by the bridge's number. */
+  async trips() {
+    const top = BigInt(await this.elysium.ask("eth_blockNumber", []));
+    const logs = parseEventLogs({ abi: ABI, eventName: "Moved", logs: await this.elysium.ask("eth_getLogs", [{ address: this.address, fromBlock: `0x${this.#seen.toString(16)}`, toBlock: `0x${top.toString(16)}` }]) });
+    for (const hash of new Set(logs.map((l) => l.transactionHash))) {
+      const r = await this.elysium.ask("eth_getTransactionReceipt", [hash]); let found = 0;
+      for (const l of r.logs.filter((x) => same(x.address, ARB_SYS))) {
+        let t; try { t = decodeEventLog({ abi: ABI, eventName: "L2ToL1Tx", topics: l.topics, data: l.data }).args; } catch { continue; }
+        if (!same(t.destination, GATEWAY)) continue;
+        const { functionName, args } = decodeFunctionData({ abi: ABI, data: t.data });
+        if (functionName !== "finalizeInboundTransfer" || !same(args[0], USDC) || !same(args[1], this.address) || !same(args[2], this.address)) continue;
+        this.#trips.set(t.position, { ...t, amount: args[3] }); found += 1;
+      }
+      if (found !== logs.filter((l) => l.transactionHash === hash).length) throw new Error(`The withdrawal in ${hash} cannot be read. Look at it before going on.`);
+    }
+    this.#seen = top > 1_000n ? top - 1_000n : 0n;             // a little overlap, for a block that was replaced
+    return [...this.#trips.values()].sort((a, b) => (a.position < b.position ? -1 : 1));
+  }
+  async open() {
+    const out = [];
+    for (const t of await this.trips()) if (!this.#paid.has(t.position)) { if (await this.hyper.read(OUTBOX, "isSpent", [t.position])) this.#paid.add(t.position); else out.push(t); }
+    return out;
+  }
+  /** Up to which withdrawal HyperEVM has confirmed Elysium. */
+  async confirmed() {
+    const hash = await this.hyper.read(ROLLUP, "latestConfirmed"), { createdAtBlock } = await this.hyper.read(ROLLUP, "getAssertion", [hash]), at = `0x${createdAtBlock.toString(16)}`;
+    const [log] = await this.hyper.ask("eth_getLogs", [{ address: ROLLUP, fromBlock: at, toBlock: at, topics: [CREATED, hash] }]);
+    if (!log) throw new Error("The confirmed state of Elysium is not to be found on HyperEVM.");
+    const [[, , after]] = decodeAbiParameters(ASSERTED, log.data), [block, root] = after.globalState.hashes, b = await this.elysium.ask("eth_getBlockByHash", [block, false]);
+    if (!b || !same(b.sendRoot, root)) throw new Error("Elysium and HyperEVM do not agree about the withdrawals.");
+    return { count: BigInt(b.sendCount), root };
+  }
+  async claim(t, { count, root }) {
+    const [, r, proof] = await this.elysium.read(NODE, "constructOutboxProof", [count, t.position]);
+    if (!same(r, root)) throw new Error("The proof does not fit what HyperEVM has confirmed.");
+    return this.hyper.send(OUTBOX, encodeFunctionData({ abi: ABI, functionName: "executeTransaction", args: [proof, t.position, t.caller, t.destination, t.arbBlockNum, t.ethBlockNum, t.timestamp, t.callvalue, t.data] }));
+  }
+
+  /** Where the money is now. */
+  async look() {
+    const { address } = this, [here, there] = [await this.elysium.there(address), await this.hyper.there(address)];
+    const open = here ? await this.open() : [], { count } = open.length ? await this.confirmed() : { count: 0n };
+    return {
+      address, here, there, onElysium: await this.elysium.read(ELYSIUM_USDC, "balanceOf", [address]), onHyperEvm: await this.hyper.read(USDC, "balanceOf", [address]),
+      waiting: open.map((t) => ({ amount: t.amount, position: t.position, ready: t.position < count })), delivered: there ? await this.hyper.read(address, "moved") : 0n,
+    };
+  }
+
+  /** Carries everything one step on where that is possible, the money nearest to its goal first. */
+  async step() {
+    await this.elysium.check(); await this.hyper.check();
+    const role = await this.api.info({ type: "userRole", user: this.account });
+    if (!role?.role || role.role === "missing") throw new Error("Your account does not exist on Hyperliquid's testnet yet. Nothing is sent before it does.");
+    const deploy = async (chain, name) => { if (!(await chain.there(this.address))) { await chain.send(DEPLOYER, concat([SALT, creationOf(this.account)])); this.log(`The road is built on ${name}.`); this.hook("built"); } };
+    const push = (chain) => chain.send(this.address, encodeFunctionData({ abi: ABI, functionName: "push" }));
+
+    const open = (await this.elysium.there(this.address)) ? await this.open() : [];
+    if (open.length) {
+      const upTo = await this.confirmed();
+      for (const t of open.filter((x) => x.position < upTo.count)) { await this.claim(t, upTo); this.log(`${dollars(t.amount)} claimed on HyperEVM.`); this.hook("claimed"); }
+    }
+    const landed = await this.hyper.read(USDC, "balanceOf", [this.address]);
+    if (landed > 0n) { await deploy(this.hyper, "HyperEVM"); await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); }
+    const fees = await this.elysium.read(ELYSIUM_USDC, "balanceOf", [this.address]);
+    if (fees >= MIN_TRIP) { await deploy(this.elysium, "Elysium"); await push(this.elysium); this.log(`${dollars(fees)} left Elysium.`); this.hook("left"); }
+    return this.look();
+  }
+}
+export const roadText = (r) => [
+  `Road             ${r.address}`,
+  `On Elysium       ${dollars(r.onElysium)}${r.onElysium > 0n && r.onElysium < MIN_TRIP ? `, leaves from ${dollars(MIN_TRIP)}` : ""}`,
+  `On the way       ${dollars(r.waiting.reduce((n, t) => n + t.amount, 0n))} in ${r.waiting.length} trip${r.waiting.length === 1 ? "" : "s"}, ${r.waiting.filter((t) => t.ready).length} ready to claim`,
+  `On HyperEVM      ${dollars(r.onHyperEvm)}`,
+  `Handed over      ${dollars(r.delivered)} to your Hyperliquid account so far`,
+].join("\n");

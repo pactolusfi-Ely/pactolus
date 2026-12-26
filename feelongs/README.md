@@ -77,6 +77,23 @@ Commands below ask for your key when they run (`--interactive`). Use a wallet th
    It is reduce-only and also pauses the bot. Look at the position afterwards: a sale without buyers is not filled, then close again. If Elysium does
    not work, close on Hyperliquid's own page; the account is yours. `pause()` and `resume()` stop and start the buying.
 
+### The road: USDC from Elysium to your Hyperliquid account
+
+`contracts/src/FeeRoad.sol`, one per account, at the same address on both chains. USDC sent to it on Elysium can only end up in that account's perp
+balance. It has no owner and no other way out, so the bot carries the money but never holds it. **Send it only USDC, and only the bridged USDC.**
+
+    node cli.js road --elysium                  where it is, and how much is on the way
+    node cli.js move --elysium --seconds 1500   carry it: leave Elysium, wait, claim on HyperEVM, hand over
+
+- The bot's address needs a little test HYPE on **both** chains (0.005 each is plenty). The first `move` builds the road where it is missing.
+- It leaves from $5. On the testnet a trip waits up to about 16 minutes, because Elysium's state is confirmed about every 15. On mainnet it would be about 24 hours.
+- The Hyperliquid account must exist first. Circle's contract accepts money for an account that does not exist, and then nobody is credited.
+  The road refuses that and keeps the USDC until the account is there.
+- Nothing is written down about a trip. Every look reads the chains, so after a crash just run it again. Anybody may push or claim; it always goes to you.
+- Not connected to the ledger yet: `add-fees` is still what the bot counts as fees.
+- `node contracts/road-check.mjs` asks the real testnets, without sending, whether a real withdrawal would be paid with our proof.
+  `FORK=1 forge test --match-contract FeeRoadFork` in `contracts/` runs the contract against the real bridge and Circle contracts.
+
 ### What the contract allows
 
 | Who | What |
