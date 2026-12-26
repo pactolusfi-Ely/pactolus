@@ -1,0 +1,12 @@
+{
+  "exchange": "https://api.hyperliquid-testnet.xyz",
+  "market": "HYPE",
+  "slippageBps": 50,
+  "closeSlippageBps": 100,
+  "maxOracleGapBps": 200,
+  "maxLongUsd": "100",
+  "tickSeconds": 5,
+  "users": [
+    { "id": "demo", "address": "", "depositUsd": "1500", "assumedYearlyPct": "60" }
+  ]
+}

@@ -1,0 +1,4 @@
+# a link to an existing node_modules (a link is not a folder, so the rule with a slash above does not match it)
+node_modules
+# ledgers, simulated trades and agent keys: this machine only
+data/

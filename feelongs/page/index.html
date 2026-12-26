@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fee-funded long (play money)</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<p class="banner">Play money, Hyperliquid testnet<span id="mode"></span></p>
+<main>
+  <h1>Fees into a <span data-is="market">HYPE</span> long</h1>
+  <p class="lead">When enough fees are together, they buy a little more of a long at 1x. The fees on this page are pretend. A long can lose money, up to all the fees put into it.</p>
+  <p id="alert" class="alert" role="alert" hidden></p>
+
+  <section aria-labelledby="h-fees">
+    <h2 id="h-fees">Fees</h2>
+    <div class="line"><span>Collected so far (pretend)</span><strong data-is="fees">-</strong></div>
+    <div class="line"><span>Already put into the long</span><strong data-is="spent">-</strong></div>
+    <div class="line"><span>Waiting</span><strong><span data-is="unspent">-</span> of about <span data-is="need">-</span></strong></div>
+    <progress id="bar" max="100" value="0" aria-label="Progress to the next order"></progress>
+    <p class="small">The exchange's smallest order is $10. It takes a little more because of the trading fee and rounding. <span id="pace"></span></p>
+  </section>
+
+  <section aria-labelledby="h-long">
+    <h2 id="h-long">The long</h2>
+    <div class="line"><span>Size, 1x</span><strong><span data-is="size">-</span> <span data-is="market"></span></strong></div>
+    <div class="line"><span>Average entry</span><strong data-is="entry">-</strong></div>
+    <div class="line"><span>Price now</span><strong data-is="mark">-</strong></div>
+    <div class="line"><span>Worth now</span><strong data-is="value">-</strong></div>
+    <div class="line"><span>Profit or loss</span><strong id="profit" data-is="profit">-</strong></div>
+    <div class="line"><span>Funding paid</span><strong data-is="funding">-</strong></div>
+    <div class="line"><span>Trading fees</span><strong data-is="tradingFees">-</strong></div>
+    <div class="line"><span>Result of closed longs</span><strong data-is="closedResult">-</strong></div>
+    <p class="small">Profit or loss already counts funding and trading fees so far. Closing costs one more trading fee. Funding below zero means you received it.</p>
+  </section>
+
+  <div class="buttons">
+    <button id="pause" type="button" disabled>Pause</button>
+    <button id="close" type="button" class="danger" disabled>Close the long</button>
+  </div>
+  <p id="note" class="small" aria-live="polite">Loading.</p>
+
+  <section aria-labelledby="h-trades">
+    <h2 id="h-trades">Last trades</h2>
+    <ul id="trades"><li>None yet.</li></ul>
+  </section>
+</main>
+</body>
+</html>

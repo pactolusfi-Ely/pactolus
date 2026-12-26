@@ -1,0 +1,249 @@
+// One user's fee-funded long. Every look at it (`tick`) loads the ledger, settles what is open, compares with the exchange,
+// and then does at most one thing: buy with unspent fees, or go on closing.
+//
+// How it never buys twice: the order, with a random id of its own (cloid), is written to disk BEFORE it is sent, and it is sent once.
+// While it stands there nothing else is ordered. What the exchange replies is only used as a text for people. What counts is
+// asked afterwards with that id: the order's status and its fills. An order the exchange has never heard of is only given up
+// once its own expiry (expiresAfter) is long past on the exchange's clock, because then it can no longer arrive.
+
+import { randomBytes } from "node:crypto";
+import { setTimeout as pauseFor } from "node:timers/promises";
+import { LEVERAGE, LIMITS, accrue, book, dollars, e8, min, needed, planBuy, planClose, usd, wire, worth } from "./rules.js";
+import { readMarket } from "./paper.js";
+
+export const TIMES = { expires: 15_000, dead: 30_000, polls: 5, pollMs: 400, funding: 300_000, lateFills: 120_000, backoff: 15_000, backoffMax: 600_000 };
+const FAILS = 5, KEEP = 200;
+
+export const fresh = ({ mode, user, address, market }) => ({
+  version: 1, mode, user, address, market, earned: 0n, added: 0n, carry: 0n, seen: null, spent: 0n,
+  size: 0n, cost: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, realised: 0n, sold: 0n,
+  pending: null, closing: false, halted: null, mismatch: 0, nonce: 0, fails: 0, nextTry: 0, trades: [], note: "", closed: "", lost: false, problem: null, view: null,
+});
+export const unspentOf = (s) => s.earned + s.added - s.spent;
+const short = (x) => String(x?.message ?? x).replace(/0x[0-9a-fA-F]{64,}/g, "[hidden]").replace(/\s+/g, " ").slice(0, 200);
+
+export class Engine {
+  /** client: Client (testnet) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
+  constructor({ store, client, cfg, user, mode, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
+    if (!["dry", "testnet"].includes(mode)) throw new Error("mode must be dry or testnet");
+    if (speed < 1n || speed > LIMITS.maxSpeed) throw new Error(`speed must be from 1 to ${LIMITS.maxSpeed}`);
+    if (mode === "testnet" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
+    Object.assign(this, { store, client, cfg, user, mode, speed, now, sleep, hook, log }); this.approved = false;
+  }
+
+  load() {
+    const want = { mode: this.mode, user: this.user.id, address: this.mode === "dry" ? "" : this.user.address, market: this.cfg.market }, s = this.store.load() ?? fresh(want);
+    if (s.mode !== want.mode || s.user !== want.user) throw new Error("This ledger belongs to another user or mode.");
+    if (s.address !== want.address || s.market !== want.market) {
+      if (s.size || s.pending || s.closing) throw new Error(`This ledger has an open ${s.market} long. Close it before changing the market or the account.`);
+      Object.assign(s, { address: want.address, market: want.market, view: null });
+    }
+    return s;
+  }
+  who() { return this.mode === "dry" ? "0x0000000000000000000000000000000000000000" : this.user.address; }
+  info(type, more = {}) { return this.client.info({ type, user: this.who(), ...more }); }
+
+  addFees(text) {
+    const amount = usd(text);
+    if (amount <= 0n || amount > 10_000n * 1_000_000n) throw new Error("Add between $0.01 and $10,000 of pretend fees.");
+    return this.store.locked(() => { const s = this.load(); s.added += amount; s.note = `${dollars(amount)} of pretend fees added.`; this.refresh(s); this.store.save(s); return s; });
+  }
+  resume() {
+    return this.store.locked(() => {
+      const s = this.load();
+      if (s.closing || this.store.closeAsked) throw new Error("It is still closing. Try again when that is done.");
+      Object.assign(s, { halted: null, mismatch: 0, fails: 0, nextTry: 0, note: "Running again." });
+      this.store.save(s); this.store.resume(); return s;
+    });
+  }
+
+  tick() { return this.store.locked(() => this.look()); }
+  async look() {
+    const s = this.load(), t = this.now();
+    if (this.store.closeAsked) { s.closing = true; s.fails = 0; s.nextTry = 0; this.store.save(s); this.store.closeTaken(); }
+    const a = accrue(s, { deposit: this.user.deposit, aprBps: this.user.aprBps, speed: this.speed }, s.seen === null ? 0 : t - s.seen);
+    s.earned += a.add; s.carry = a.carry; s.seen = t;
+    this.store.save(s); this.hook("accrued");
+    try { await this.act(s); s.problem = null; }
+    catch (e) { if (e?.crash) throw e; s.problem = short(e); this.log(`problem: ${s.problem}`); }
+    this.refresh(s); this.store.save(s);
+    return s;
+  }
+
+  async act(s) {
+    const m = this.m = await this.market(s.market);
+    if (this.mode === "testnet" && !this.approved) await this.checkAgent();
+    if (s.pending && !(await this.settle(s))) return;
+    if (!(await this.reconcile(s))) return;
+    if (s.closing) await this.close(s, m); else await this.buy(s, m);
+    await this.readFunding(s);
+  }
+
+  async market(coin) {
+    const ctxs = await this.client.info({ type: "metaAndAssetCtxs" }), m = readMarket(ctxs, await this.client.info({ type: "l2Book", coin }), coin);
+    if (Math.abs(m.time - this.now()) > LIMITS.clockMs) throw new Error("The prices are old, or this computer's clock is wrong.");
+    return m;
+  }
+  async checkAgent() {
+    const r = await this.client.info({ type: "userRole", user: this.client.agent });
+    if (r?.role !== "agent" || r.data?.user?.toLowerCase() !== this.user.address) throw new Error("This agent key is not approved for your account. See the README, step 3.");
+    this.approved = true;
+  }
+  async position(s) {
+    const a = await this.info("clearinghouseState");
+    if (!Number.isSafeInteger(a?.time) || !Array.isArray(a.assetPositions)) throw new Error("the exchange's answer about the account makes no sense");
+    const p = a.assetPositions.find((x) => x.position.coin === s.market)?.position;
+    return { time: a.time, held: p ? e8(p.szi, { signed: true }) : 0n, leverage: p?.leverage ?? null };
+  }
+
+  /** Does the exchange show what the ledger holds? One odd look only waits, two in a row stop the bot. */
+  async reconcile(s) {
+    const p = this.p = await this.position(s);
+    if (p.held !== s.size) {
+      s.mismatch += 1; s.note = "The exchange shows another size than the ledger. Checking again.";
+      if (s.mismatch < 2) return false;
+      s.halted ??= `The exchange shows ${wire(p.held)} ${s.market}, the ledger ${wire(s.size)}. Somebody traded on this account, or the long was liquidated. Nothing more is bought.`;
+      return s.closing;
+    }
+    s.mismatch = 0;
+    if (s.size > 0n && !s.closing && !this.is1x(p.leverage)) { s.halted ??= "The long is no longer isolated at 1x: somebody changed it on the exchange. Nothing more is bought."; }
+    return true;
+  }
+  is1x(l) { return l?.type === "isolated" && l.value === LEVERAGE; }
+
+  stop(s, text) { s.halted ??= text; s.note = text; this.log(`stopped: ${text}`); }
+  failed(s, text) {
+    s.fails += 1; s.nextTry = this.now() + Math.min(TIMES.backoff * 2 ** (s.fails - 1), TIMES.backoffMax); s.note = text; this.log(text);
+    if (s.fails >= FAILS && !s.closing) this.stop(s, `Stopped after ${FAILS} orders in a row that did not work. Last: ${text}`);
+  }
+
+  async buy(s, m) {
+    if (s.halted) { s.note = s.halted; return; }
+    if (this.store.paused) { s.note = s.closed || "Paused. Nothing is bought."; return; }
+    s.closed = "";
+    const plan = planBuy({ m, unspent: unspentOf(s), cost: s.cost, cfg: this.cfg });
+    if (plan.no) { s.note = plan.text; return; }
+    if (this.now() < s.nextTry) return;
+    if (!(await this.make1x(s, m))) return;
+    await this.order(s, m, { kind: "buy", sz: plan.sz, limit: plan.limit, reserve: plan.reserve });
+  }
+
+  async make1x(s, m) {
+    const read = async () => this.is1x((await this.info("activeAssetData", { coin: s.market })).leverage);
+    if (await read()) return true;
+    const t = Math.max(s.nonce + 1, m.time); s.nonce = t; this.store.save(s);
+    let said = ""; try { const r = await this.client.act({ type: "updateLeverage", asset: m.asset, isCross: false, leverage: LEVERAGE }, t, t + TIMES.expires); if (r?.status !== "ok") said = short(r?.response); } catch (e) { if (e?.crash) throw e; said = short(e); }
+    this.hook("leverage-set");
+    if (await read()) return true;
+    this.failed(s, `Could not set 1x isolated. ${said}`); return false;
+  }
+
+  async order(s, m, { kind, sz, limit, reserve = 0n }) {
+    const t = Math.max(s.nonce + 1, m.time), cloid = `0x${randomBytes(16).toString("hex")}`;
+    s.nonce = t; s.pending = { kind, cloid, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
+    this.store.save(s); this.hook("written");
+    if (kind === "buy" && this.store.paused) { s.pending = null; s.note = "Paused. Nothing is bought."; this.store.save(s); return false; }   // it was never sent
+    const order = { a: m.asset, b: kind === "buy", p: wire(limit), s: wire(sz), r: kind !== "buy", t: { limit: { tif: "Ioc" } }, c: cloid };
+    this.log(`${kind} ${order.s} ${s.market}, at worst ${order.p}`);
+    try {
+      const r = await this.client.act({ type: "order", orders: [order], grouping: "na" }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
+      if (r?.status !== "ok") s.pending.said = short(r?.response); else if (one?.error) s.pending.said = short(one.error);
+    } catch (e) { if (e?.crash) throw e; s.pending.said = `No clear answer (${short(e)}).`; }
+    this.hook("sent");
+    return this.settle(s);
+  }
+
+  /** What became of the order on file? True once it is in the books or certainly dead. */
+  async settle(s) {
+    const p = s.pending;
+    for (let i = 0; i < TIMES.polls; i++) {
+      if (i) await this.sleep(TIMES.pollMs);
+      const { time } = await this.position(s);                 // the clock first, the order after it: not the other way round
+      const st = await this.info("orderStatus", { oid: p.cloid });
+      if (st?.status === "unknownOid") {
+        if (time <= p.expires + TIMES.dead) { if (p.said && !p.said.startsWith("No clear")) break; continue; }
+        if ((await this.fills(p)).length) continue;            // unknown and filled cannot both be: wait
+        s.pending = null; this.failed(s, `The order never arrived. ${p.said}`); this.store.save(s); return true;
+      }
+      const o = st?.order?.order, what = st?.order?.status;
+      if (st?.status !== "order" || o?.cloid !== p.cloid || o.coin !== s.market || typeof what !== "string") throw new Error("the exchange's answer about the order makes no sense");
+      if (what === "open") continue;                           // IOC orders do not rest, so this is over in a moment
+      const fills = await this.fills(p), sum = fills.reduce((n, f) => n + f.sz, 0n), filled = what.endsWith("Rejected") ? 0n : e8(o.origSz) - e8(o.sz);
+      if (sum !== filled || sum > p.sz) {
+        if (time > p.created + TIMES.lateFills) this.stop(s, "The exchange's list of trades does not match the order. Look at the account on the testnet site.");
+        continue;
+      }
+      this.enter(s, p, fills, sum, what); this.hook("entered"); this.store.save(s); this.hook("saved");
+      return true;
+    }
+    s.note = `Waiting to hear what became of the last order. ${p.said}`; return false;
+  }
+  async fills(p) {
+    const all = await this.info("userFillsByTime", { startTime: p.created - 2_000 });
+    return all.filter((f) => f.cloid === p.cloid).map((f) => { if (f.feeToken !== "USDC") throw new Error("a fee in another coin than USDC"); return { sz: e8(f.sz), px: e8(f.px), fee: usd(f.fee, { signed: true, up: true }) }; });
+  }
+  enter(s, p, fills, sum, what) {
+    s.pending = null;
+    if (sum === 0n) return this.failed(s, `The order was not filled (${what}). ${p.said}`.trim());
+    const before = s.spent, b = book(s, p.kind, fills), sold = b.sold;
+    Object.assign(s, b, { sold: s.sold + sold, fails: 0, nextTry: 0 });
+    if (p.kind === "buy") s.fundingFrom ??= p.created;
+    const value = p.kind === "buy" ? s.spent - before : sold;
+    s.trades = [...s.trades, { time: p.created, kind: p.kind, size: sum, price: (fills.reduce((n, f) => n + f.sz * f.px, 0n)) / sum, dollars: value, cloid: p.cloid }].slice(-KEEP);
+    s.note = `${p.kind === "buy" ? "Bought" : "Sold"} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
+    if (p.kind === "buy" && value > p.reserve) this.stop(s, "The order cost more than was set aside for it. Nothing more is bought.");
+  }
+
+  async close(s, m) {
+    for (let i = 0; i < 3 && s.size > 0n; i++) {
+      if (this.now() < s.nextTry) return;
+      const plan = planClose({ m, sz: s.size, held: this.p.held, cfg: this.cfg });
+      if (plan.no) {                                           // seen twice: reconcile() lets us here only then
+        Object.assign(s, { realised: s.realised - s.cost - s.buyFees, size: 0n, cost: 0n, buyFees: 0n, note: "", lost: true }); this.store.save(s); break;
+      }
+      if (!(await this.order(s, m, { kind: "close", ...plan }))) return;
+      if (s.fails) { s.note += ` Trying again. Without buyers within the allowed slippage it stays open.`; return; }
+      this.p = await this.position(s);
+      if (this.p.held !== s.size && s.size > 0n) return;
+      if (s.size > 0n) this.m = m = await this.market(s.market);
+    }
+    if (s.size > 0n) return;
+    await this.readFunding(s, true);                           // the last bill of this long; if that fails, the next look does it
+    s.realised -= s.funding;
+    Object.assign(s, { closing: false, funding: 0n, fundingFrom: null, fundingAt: 0, fails: 0, nextTry: 0, note: s.lost ? "The long was already gone on the exchange. The ledger counts it as a full loss, because what it sold for is not known here." : "Closed. The bot stays paused until you resume it." });
+    s.closed = s.note; s.lost = false; this.log(s.note);
+    if (this.p.held === 0n) s.halted = null;                   // nothing odd is left; the pause stays
+  }
+
+  /** Funding since the first buy of this long. Positive here means paid; the exchange writes payments as negative. */
+  async readFunding(s, now = false) {
+    if (s.fundingFrom === null || (!now && this.now() - s.fundingAt < TIMES.funding)) return;
+    for (let i = 0; i < 20; i++) {
+      const list = await this.info("userFunding", { startTime: s.fundingFrom });
+      let last = s.fundingFrom - 1, paid = 0n;
+      for (const f of list) { if (f.time < s.fundingFrom) continue; last = Math.max(last, f.time); if (f.delta?.type === "funding" && f.delta.coin === s.market) paid -= usd(f.delta.usdc, { signed: true }); }
+      s.funding += paid; s.fundingFrom = last + 1; s.fundingAt = this.now();
+      if (list.length < 500) return;
+    }
+  }
+
+  /** What the page and `status` show. Plain numbers as text; nothing secret is in here. */
+  refresh(s) {
+    const m = this.m?.coin === s.market ? this.m : null, unspent = unspentOf(s), old = s.view;
+    const need = m ? needed(m, this.cfg) : old?.needMicro ?? null, mark = m?.mark ?? old?.markE8 ?? null, value = mark === null ? null : worth(s.size, mark);
+    const profit = value === null ? null : value - s.cost - s.buyFees - s.funding;
+    s.view = {
+      time: this.now(), needMicro: need, markE8: mark,
+      page: {
+        mode: s.mode, user: s.user, market: s.market, speed: Number(this.speed), deposit: dollars(this.user.deposit), yearly: `${wire(this.user.aprBps, 2)}%`,
+        fees: dollars(s.earned + s.added), feesEarned: dollars(s.earned), feesAdded: dollars(s.added), spent: dollars(s.spent), unspent: dollars(unspent),
+        need: need === null ? null : dollars(need), progress: need ? Number((min(unspent, need) * 100n) / need) : 0,
+        size: wire(s.size), entry: s.size ? wire((s.cost * 10_000_000_000n) / s.size / 1_000_000n * 1_000_000n) : null, mark: mark === null ? null : wire(mark),
+        value: value === null ? null : dollars(value), profit: profit === null ? null : dollars(profit), profitSign: profit === null ? 0 : profit > 0n ? 1 : profit < 0n ? -1 : 0,
+        tradingFees: dollars(s.buyFees), funding: dollars(s.funding), closedResult: dollars(s.realised), limit: dollars(this.cfg.maxLong),
+        waiting: Boolean(s.pending), closing: s.closing, halted: s.halted, note: s.note, problem: s.problem,
+        trades: s.trades.slice(-10).reverse().map((t) => ({ time: t.time, kind: t.kind, size: wire(t.size), price: wire(t.price), dollars: dollars(t.dollars) })),
+      },
+    };
+  }
+}

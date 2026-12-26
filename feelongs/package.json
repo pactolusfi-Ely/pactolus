@@ -1,0 +1,11 @@
+{
+  "name": "pactolus-feelongs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-concurrency=2 test/*.test.js"
+  },
+  "dependencies": {
+    "viem": "2.21.54"
+  }
+}
