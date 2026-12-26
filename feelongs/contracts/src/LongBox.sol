@@ -46,6 +46,8 @@ contract LongBox {
     ILane internal constant LANE = ILane(address(0x3333));
     IRegistry internal constant REGISTRY = IRegistry(address(0x3335));
     ICore internal constant CORE = ICore(address(0xE15));
+    /// Where EL1Write's answers come from on the testnet. ANYBODY can send a false answer through it, so this only keeps noise out.
+    address public constant DISPATCHER = 0xBE24C17BD7737129602484D028338d8CA3D6dc64;
     address internal constant MARK = address(0x806);
     address internal constant ORACLE = address(0x807);
     address internal constant POSITION = address(0x813);
@@ -79,6 +81,8 @@ contract LongBox {
     }
 
     Close[] internal _closes;
+    /// The questions sent by `ask`. An answer to anything else is refused.
+    mapping(bytes32 intent => bool) public asked;
 
     event Bought(uint64 indexed number, uint128 cloid, uint64 size, uint64 limitPrice, uint64 deadline, bytes32 intent);
     event Closing(
@@ -86,7 +90,7 @@ contract LongBox {
     );
     event LeverageSent(uint32 leverage, bytes32 intent);
     event Asked(bytes32 intent);
-    /// Anyone can make this event with any content. Only the signature says something, and only about who signed.
+    /// Anyone can make this event for a question that was asked. Only the signature says something, and only about who signed.
     event Answer(bytes32 indexed intent, uint8 status, uint64 height, uint128 filled, bytes signature);
     event Paused(bool paused);
     event BotSet(address bot);
@@ -209,11 +213,15 @@ contract LongBox {
         o.maxVerdictFee = askCost();
         if (msg.value < o.maxVerdictFee) revert Refused("send askCost() along");
         intent = LANE.emitIntentWithOptions{value: msg.value}(_cancel(), o);
+        asked[intent] = true;
         emit Asked(intent);
     }
 
-    /// EL1Write's answer. Nothing here believes it, because anybody can call this.
+    /// EL1Write's answer. Nothing here believes it: the dispatcher passes on whatever anybody gives it. Ask several times and compare
+    /// who signed, as `node cli.js agent --elysium` does.
     function onVerdict(bytes32 intent, uint8 status, uint64 height, uint128 filled, bytes calldata signature) external {
+        if (msg.sender != DISPATCHER) revert Refused("not the dispatcher");
+        if (!asked[intent]) revert Refused("nobody asked this");
         if (signature.length != 65) revert Refused("signature");
         emit Answer(intent, status, height, filled, signature);
     }

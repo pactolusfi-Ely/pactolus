@@ -17,12 +17,13 @@ export const ready = existsSync(`${dir}lib/forge-std`) && spawnSync("forge", ["b
 const made = (file, name) => JSON.parse(readFileSync(`${dir}out/${file}/${name}.json`, "utf8"));
 const at = (n) => padHex(numberToHex(n), { size: 20 }), LANE = at(0x3333), GAS = toHex(10n ** 20n), HEIGHT = 1_000_000_000n;
 const SENT = parseAbi(["event Sent(address indexed from, bytes payload)"]), ORDER = parseAbiParameters("uint256, uint64, uint32, bool, uint64, uint64, bool, uint8, uint128"), LEV = parseAbiParameters("uint32, bool, uint32");
+const DISPATCHER = "0xbe24c17bd7737129602484d028338d8ca3d6dc64";
 /** Code that answers everything with the same bytes. */
 const constant = (data) => { const n = (data.length - 2) / 2; return `0x60${n.toString(16).padStart(2, "0")}600a5f3960${n.toString(16).padStart(2, "0")}5ff3${data.slice(2)}`; };
 
 export async function elysium(o) {
   const w = await world(o), bot = privateKeyToAccount(generatePrivateKey()), agent = privateKeyToAccount(generatePrivateKey());
-  let port; const node = spawn("anvil", ["--port", "0", "--chain-id", "99801", "--timestamp", String(w.t / 1000 - 10), "--accounts", "1", "--no-mining"], { env });
+  let port; const node = spawn("anvil", ["--port", "0", "--chain-id", "99801", "--timestamp", String(w.t / 1000 - 200), "--accounts", "1", "--no-mining"], { env });
   port = await new Promise((ok, no) => { let t = ""; node.stdout.on("data", (d) => { t += d; const m = /Listening on 127\.0\.0\.1:(\d+)/.exec(t); if (m) ok(m[1]); }); node.once("error", no); node.once("exit", () => no(new Error("anvil stopped"))); });
   let id = 0;
   const raw = async (method, params = []) => (await fetch(`http://127.0.0.1:${port}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json();
@@ -90,16 +91,20 @@ export async function elysium(o) {
   await rpc("anvil_setBalance", [bot.address, GAS]);
   const tx = async (t) => { const h = await rpc("eth_sendTransaction", [{ from: owner, gas: toHex(5_000_000), ...t }]); await mine(); const r = await rpc("eth_getTransactionReceipt", [h]); if (r.status !== "0x1") throw new Error("the transaction failed"); return r; };
   w.deploy = async (allowance = 1_000_000_000n) => (await tx({ data: encodeDeployData({ abi, bytecode: bytecode.object, args: [owner, USER, bot.address, 1, 2, allowance] }) })).contractAddress;
+  w.t -= 100_000;                                                // the box and its questions are older than the test
   w.box = await w.deploy(); w.abi = abi; w.rpc = rpc; w.agentKey = agent;
   /** The owner's own wallet: it knows nothing of the bot. */
   w.owner = (functionName, args = [], value = 0n, to = w.box) => tx({ to, value: toHex(value), data: encodeFunctionData({ abi, functionName, args }) });
   w.view = () => w.marketNow();
+  w.mine = mine; await rpc("anvil_impersonateAccount", [DISPATCHER]); await rpc("anvil_setBalance", [DISPATCHER, GAS]);
+  /** Like the real dispatcher: it passes on whatever it is given. */
+  w.deliver = (args) => tx({ from: DISPATCHER, to: w.box, data: encodeFunctionData({ abi, functionName: "onVerdict", args }) });
   w.answer = async (intent, signer = agent) => {
     const { hashOf } = await import("./answer.js"), a = { intent, status: 4, height: 0n, filled: 0n };
-    await w.owner("onVerdict", [a.intent, a.status, a.height, a.filled, await signer.sign({ hash: hashOf(w.box, a) })]);
+    await w.deliver([a.intent, a.status, a.height, a.filled, await signer.sign({ hash: hashOf(w.box, a) })]);
   };
   w.askAgent = async (signer) => { const r = await w.owner("ask", [], 10n ** 16n); const l = r.logs.find((x) => x.address.toLowerCase() === w.box.toLowerCase()); await w.answer(l.data, signer); };
-  await w.askAgent(); w.agent = agent.address.toLowerCase(); w.sent = [];
+  for (let i = 0; i < 3; i++) await w.askAgent(); w.t += 100_000; await mine(); w.agent = agent.address.toLowerCase(); w.sent = [];
   w.client = (more = {}) => new ElysiumClient({ rpc: `http://127.0.0.1:${server.address().port}`, api: new Client({ url: w.url, local: true, timeoutMs: 1_000 }), box: w.box, user: USER, bot, local: true, timeoutMs: 2_000, sleep: async () => { w.t += 100; }, ...more });
   const start = w.start; w.start = (more = {}) => start({ mode: "elysium", client: w.client(), ...more });
   w.deliverTx = async () => { const a = await raw("eth_sendRawTransaction", [w.held_]); await mine(); return a; };

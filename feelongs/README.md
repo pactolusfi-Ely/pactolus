@@ -61,8 +61,9 @@ Commands below ask for your key when they run (`--interactive`). Use a wallet th
    bot's key and prints its address. Send it 0.02 test HYPE: `cast send BOT --value 0.02ether --rpc-url $RPC --interactive`
 3. **Deploy.** `node cli.js box --elysium --market BTC` prints the command. Run it, and put "Deployed to" into `box` in `config.json`.
    Below, `BOX` stands for that address.
-4. **Ask who signs.** `cast send BOX "ask()" --value 0.0001ether --rpc-url $RPC --interactive`, wait a minute, then `node cli.js agent --elysium`.
-   It prints the agent's address. "Not submitted" is the expected answer at this point. If it warns of two signers, approve neither.
+4. **Ask who signs, three times.** `cast send BOX "ask()" --value 0.0001ether --rpc-url $RPC --interactive`, three times. Wait a minute, then
+   `node cli.js agent --elysium`. It prints the agent's address only when there are three answers, the last question is a minute old and one
+   address signed them all. "Not submitted" is the expected answer at this point. If it warns of two signers, approve neither.
 5. **Approve that agent.** On https://app.hyperliquid-testnet.xyz/API with the wallet of step 1: any name, the address of step 4. It can trade
    on the account but not withdraw.
 6. **Leverage, if you want more than 1x.** `cast send BOX "setLeverage(uint32)" 3 --access-list --rpc-url $RPC --interactive`. Only while no long is open.
@@ -87,9 +88,10 @@ Commands below ask for your key when they run (`--interactive`). Use a wallet th
 - Each buy has a number and the contract takes it once, so a repeated transaction cannot buy twice. Every order expires within 30 seconds.
 - **A transaction that went through is not a filled order.** The bot reads the order (by its id) and the position from Elysium's view of HyperCore and
   from Hyperliquid's public API. While they disagree it waits. An order nobody knows is given up only when it can no longer arrive.
-- Anybody can deliver an "answer" to the contract, so the contract believes none. Only step 4 uses one, to learn an address. A false answer from step 4
-  could make you approve a stranger's agent. The bot refuses two different signers, but cannot tell if the only one is false. Before real money this
-  needs the operator's own keys to compare with.
+- The contract takes answers only from EL1Write's dispatcher and only to its own questions, and still believes none: on a local copy of the testnet
+  a stranger's false answer went straight through the dispatcher. Only step 4 uses answers, to learn an address, and a false one could make you
+  approve a stranger's agent. What helps is that the true answer comes too: hence three questions, a minute, and one signer. If true answers fail
+  to come while somebody sends false ones, that is not enough. Before real money this needs the operator's published keys to compare with.
 - The fees, fills and funding in the ledger come from Hyperliquid's API, not from Elysium.
 - What was seen on the live testnet and what only in tests: `node contracts/live-check.mjs` asks the real system contracts what they would say to this
   contract (after `forge build` in `contracts/`; nothing is sent). No order was sent through it so far.

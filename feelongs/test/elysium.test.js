@@ -104,9 +104,18 @@ run("the wrong chain, a stranger's key, another account or no approval: nothing 
   const a = w.agent; w.agent = "0x0"; s = await lives(w.start(), w); assert.match(s.problem, /not approved/); w.agent = a; assert.equal(before(), 0);
   await assert.rejects(w.client().act({ type: "order", orders: [{ a: 1, b: false, r: true }] }), (x) => x.unsent && /only buy/.test(x.message));
 });
-run("a forged answer: a second signer is an alarm, an answer to nobody's question is ignored", async (w) => {
-  const thief = privateKeyToAccount(generatePrivateKey()); await w.answer(`0x${"12".repeat(32)}`, thief); assert.equal(await w.client().agent(), w.agent);
-  await w.askAgent(thief); await assert.rejects(w.client().agent(), /One of them is false/);
+run("who signs: three answers, a minute, one signer. A false answer is an alarm", async (w) => {
+  const thief = privateKeyToAccount(generatePrivateKey()), later = async () => { w.t += 61_000; await w.mine(); };
+  assert.equal(await w.client().agent(), w.agent);
+  await assert.rejects(w.answer(`0x${"12".repeat(32)}`, thief), /failed|revert/i); assert.equal(await w.client().agent(), w.agent);      // nobody asked that
+  await w.askAgent(); await assert.rejects(w.client().agent(), /Wait 60 seconds/); await later();
+  const asked = async (signer) => { const r = await w.owner("ask", [], 10n ** 16n), l = r.logs.find((x) => x.address.toLowerCase() === w.box.toLowerCase()); await w.answer(l.data, signer); return l.data; };
+  const id = await asked(thief); await assert.rejects(w.client().agent(), /One of them is false/); await w.answer(id); await later(); await assert.rejects(w.client().agent(), /One of them is false/);
+});
+run("who signs: one or two answers are not enough, whoever signed them", async (w) => {
+  w.box = await w.deploy(); assert.equal(await w.client().agent(), null);
+  for (const n of [1, 2]) { await w.askAgent(); w.t += 61_000; await w.mine(); await assert.rejects(w.client().agent(), new RegExp(`Only ${n} of 3 answers`)); }
+  await w.askAgent(); w.t += 61_000; await w.mine(); assert.equal(await w.client().agent(), w.agent);
 });
 test("command line: only one mode at a time", async () => {
   await assert.rejects(main(["run", "--elysium", "--testnet"]), /Choose one/);

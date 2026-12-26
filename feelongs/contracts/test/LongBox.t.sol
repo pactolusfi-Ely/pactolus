@@ -310,15 +310,48 @@ contract LongBoxTest is Test {
 
     // ---- Answers, chain, money ----
 
+    function test_answers_only_from_the_dispatcher_and_only_to_a_question() public {
+        vm.deal(owner, 1 ether);
+        vm.prank(owner);
+        bytes32 id = box.ask{value: 1 ether}();
+        assertTrue(box.asked(id));
+        address from = box.DISPATCHER();
+        address[4] memory others = [thief, owner, bot, address(0x3333)];
+        for (uint256 i; i < 4; i++) {
+            no("not the dispatcher");
+            vm.prank(others[i]);
+            box.onVerdict(id, 4, 0, 0, new bytes(65));
+        }
+        no("nobody asked this");
+        vm.prank(from);
+        box.onVerdict(keccak256("any"), 4, 0, 0, new bytes(65));
+        no("signature");
+        vm.prank(from);
+        box.onVerdict(id, 4, 0, 0, new bytes(64));
+        vm.expectEmit(address(box));
+        emit LongBox.Answer(id, 4, 0, 0, new bytes(65));
+        vm.prank(from);
+        box.onVerdict(id, 4, 0, 0, new bytes(65));
+    }
+
+    /// The real dispatcher passes on what anybody gives it, so an answer must not move anything.
     function test_a_forged_answer_changes_nothing() public {
-        buy();
+        vm.prank(bot);
+        bytes32 id = box.buy(0, SIZE, PRICE, now_ + 15_000);
+        vm.deal(owner, 1 ether);
+        vm.prank(owner);
+        bytes32 question = box.ask{value: 1 ether}();
         bytes32 before = keccak256(abi.encode(box.allowance(), box.buys(), box.lastDeadline(), box.paused()));
+        address from = box.DISPATCHER();
+        no("nobody asked this"); // not even for our own order
+        vm.prank(from);
+        box.onVerdict(id, 1, 1, 1e18, new bytes(65));
         for (uint8 status; status < 8; status++) {
-            vm.prank(thief);
-            box.onVerdict(keccak256("any"), status, 1, 1e18, new bytes(65));
+            vm.prank(from);
+            box.onVerdict(question, status, 1, 1e18, new bytes(65));
         }
         assertEq(keccak256(abi.encode(box.allowance(), box.buys(), box.lastDeadline(), box.paused())), before);
-        assertEq(lane.count(), 1);
+        assertEq(lane.count(), 2);
     }
 
     function test_ask() public {

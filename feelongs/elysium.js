@@ -37,6 +37,9 @@ const ANSWER_TAG = "0x2a1368862e617d382322c79e0f7c94968164f35d2de33208a35cc4480a
 /** Who signed an answer. The layout was seen on the testnet, it is not published: see the README. */
 export const signerOf = (box, a) => recoverAddress({ signature: a.signature, hash: keccak256(encodePacked(["bytes32", "uint256", "address", "bytes32", "uint8", "uint64", "uint128"], [ANSWER_TAG, BigInt(CHAIN), box, a.intent, a.status, a.height, a.filled])) });
 
+/** Anybody can deliver a false answer. The true one comes too, so: ask this often, wait this many seconds, and see one signer only. */
+const ASKS = 3, ASK_WAIT = 60;
+
 const unsent = (text) => Object.assign(new Error(text), { unsent: true });
 function reason(e) {
   try { const d = decodeErrorResult({ abi: BOX, data: e.data }); return d.errorName === "Refused" ? d.args[0] : { IsPaused: "it is paused", NotLive: "HyperCore's data is old" }[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
@@ -80,13 +83,17 @@ export class ElysiumClient {
     const role = await this.api.info({ type: "userRole", user: agent });
     if (role?.role !== "agent" || !same(role.data?.user ?? "", this.user)) throw new Error(`The box's agent ${agent} is not approved on Hyperliquid's testnet yet. See the README.`);
   }
-  /** The address that signed every answer to the box's own questions. Anybody can deliver an answer, so two different signers are an alarm. */
+  /** The address that signed every answer to the box's own questions, or why it is too early to say. Two different signers are an alarm. */
   async agent() {
     const logs = parseEventLogs({ abi: BOX, logs: await this.ask("eth_getLogs", [{ address: this.box, fromBlock: "0x0", toBlock: "latest" }]) });
-    const asked = new Set(logs.filter((l) => l.eventName === "Asked").map((l) => l.args.intent)), who = new Set();
-    for (const l of logs) if (l.eventName === "Answer" && asked.has(l.args.intent)) who.add(await signerOf(this.box, l.args).catch(() => "nobody"));
+    const asked = logs.filter((l) => l.eventName === "Asked"), ids = new Set(asked.map((l) => l.args.intent)), answered = new Set(), who = new Set();
+    for (const l of logs) if (l.eventName === "Answer" && ids.has(l.args.intent)) { answered.add(l.args.intent); who.add(await signerOf(this.box, l.args).catch(() => "nobody")); }
     if (who.size > 1) throw new Error("Different addresses signed answers for this box. One of them is false. Approve none, and make a new box.");
-    return who.size ? [...who][0].toLowerCase() : null;
+    if (!who.size) return null;
+    if (answered.size < ASKS) throw new Error(`Only ${answered.size} of ${ASKS} answers so far. Call ask() again, so that a false answer shows. Approve nothing yet.`);
+    const time = async (n) => Number((await this.ask("eth_getBlockByNumber", [n, false])).timestamp), waited = await time("latest") - await time(asked.at(-1).blockNumber);
+    if (!(waited >= ASK_WAIT)) throw new Error(`Wait ${ASK_WAIT} seconds after the last ask(), so that a true answer has time to show up beside a false one. Approve nothing yet.`);
+    return [...who][0].toLowerCase();
   }
 
   /** Hyperliquid's answers, but the size of the position must be the same in Elysium's view. */
