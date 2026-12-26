@@ -1,0 +1,161 @@
+// Sends the bot's orders through the user's box, a contract on Elysium TESTNET (contracts/src/LongBox.sol).
+//
+// A transaction that went through does not mean that HyperCore took the order. So its result is only a text for people, like the
+// answer in exchange.js. What counts is read afterwards, from two places that must agree: Elysium's own view of HyperCore
+// (EL1Read) and Hyperliquid's public API. "Unknown" never means "refused".
+
+import { decodeAbiParameters, decodeErrorResult, encodeAbiParameters, encodeFunctionData, decodeFunctionResult, encodePacked, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseEventLogs, recoverAddress } from "viem";
+import { setTimeout as pauseFor } from "node:timers/promises";
+import { e8 } from "./rules.js";
+
+export const RPC = "https://testnet-rpc.elysium.kinetiq.xyz", CHAIN = 99801;
+export const BOX = parseAbi([
+  "function owner() view returns (address)", "function account() view returns (address)", "function asset() view returns (uint32)", "function toE8() view returns (uint256)",
+  "function state() view returns (address bot, uint32 leverage, bool paused, uint256 allowance, uint64 buys, uint64 closes, uint64 lastDeadline)",
+  "function buyCloid(uint64) view returns (uint128)", "function closeAt(uint64) view returns (uint128 cloid, uint64 size, uint64 sentAt, uint64 deadline)",
+  "function buy(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)", "function sendLeverage() returns (bytes32)",
+  "event Asked(bytes32 intent)", "event Answer(bytes32 indexed intent, uint8 status, uint64 height, uint128 filled, bytes signature)",
+  "error WrongChain()", "error NotOwner()", "error NotBot()", "error IsPaused()", "error Refused(string why)", "error NotLive()",
+]);
+const REGISTRY = "0x0000000000000000000000000000000000003335", CORE = "0x0000000000000000000000000000000000000E15", DECLARE = "0x0000000000000000000000000000000000000e16";
+const CORE_ABI = parseAbi(["function requireLive(uint64) view returns (uint64 height, uint64 timeMs)", "function linkOf(address) view returns (uint256)"]);
+const POSITION = parseAbiParameters("int64, uint64, int64, uint32, bool"), ORDER = parseAbiParameters("bool, (uint128, uint64, bool, uint64, uint64, uint8, bytes32, uint64, uint64, uint64), uint64, uint64");
+const at = (n) => padHex(numberToHex(n), { size: 20 });
+const MAX_AGE = 5_000n;
+
+/** The reads the box makes in `buy`, declared the way EL1Read wants it: a 32-byte input is its own key, a longer one is cut up. */
+export function buyReads(account, asset) {
+  const input = encodeAbiParameters(parseAbiParameters("address, uint32"), [account, asset]).slice(2), word = padHex(numberToHex(asset), { size: 32 });
+  const key = (head, data) => `0x${(head + data).padEnd(64, "0")}`;
+  return [
+    { address: at(0x806), storageKeys: [word] }, { address: at(0x807), storageKeys: [word] },
+    { address: DECLARE, storageKeys: [key("0000130040", input.slice(0, 54)), key("0001", input.slice(54, 114)), key("0002", input.slice(114))] },
+  ];
+}
+
+const ANSWER_TAG = "0x2a1368862e617d382322c79e0f7c94968164f35d2de33208a35cc4480aa17a4e";
+/** Who signed an answer. The layout was seen on the testnet, it is not published: see the README. */
+export const signerOf = (box, a) => recoverAddress({ signature: a.signature, hash: keccak256(encodePacked(["bytes32", "uint256", "address", "bytes32", "uint8", "uint64", "uint128"], [ANSWER_TAG, BigInt(CHAIN), box, a.intent, a.status, a.height, a.filled])) });
+
+const unsent = (text) => Object.assign(new Error(text), { unsent: true });
+function reason(e) {
+  try { const d = decodeErrorResult({ abi: BOX, data: e.data }); return d.errorName === "Refused" ? d.args[0] : { IsPaused: "it is paused", NotLive: "HyperCore's data is old" }[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
+}
+
+export class ElysiumClient {
+  #bot; #id = 0;
+  /** api: Client of exchange.js, only to read. bot: the account that may call `buy`. `local` is for the tests, like there. */
+  constructor({ rpc = RPC, api, box, user, bot = null, local = false, timeoutMs = 10_000, sleep = pauseFor }) {
+    if (rpc !== RPC && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc))) throw new Error("Refused: this only works with Elysium's testnet.");
+    Object.assign(this, { rpc, api, box: box?.toLowerCase(), user, timeoutMs, sleep }); this.#bot = bot;
+  }
+  async ask(method, params) {
+    const r = await fetch(this.rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params }), redirect: "error", signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!r.ok) throw new Error(`Elysium answered ${r.status}`);
+    const a = await r.json();
+    if (a.error) throw Object.assign(new Error(a.error.message ?? "Elysium refused"), { data: a.error.data, answered: true });
+    return a.result;
+  }
+  async chain() { if (Number(await this.ask("eth_chainId", [])) !== CHAIN) throw unsent("This is not Elysium's testnet. Nothing is sent."); }
+  async raw(to, data) { return this.ask("eth_call", [{ to, data }, "latest"]); }
+  async read(functionName, args = [], to = this.box, abi = BOX) { return decodeFunctionResult({ abi, functionName, data: await this.raw(to, encodeFunctionData({ abi, functionName, args })) }); }
+  async state() {
+    const [bot, leverage, paused, allowance, buys, closes, lastDeadline] = await this.read("state");
+    return { bot, leverage, paused, allowance, buys, closes, lastDeadline };
+  }
+  async closeAt(n) { const [cloid, size, sentAt, deadline] = await this.read("closeAt", [BigInt(n)]); return { cloid: padHex(numberToHex(cloid), { size: 16 }), size, sentAt: Number(sentAt) - 5_000, deadline: Number(deadline) }; }
+  live() { return this.read("requireLive", [MAX_AGE], CORE, CORE_ABI); }
+
+  /** Is this the right box, on the right chain, for this account and market, with this bot, and is its agent approved? */
+  async check(m) {
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    await this.chain();
+    if ((await this.ask("eth_getCode", [this.box, "latest"])) === "0x") throw new Error("There is no contract at the box address in config.json.");
+    if (!same(await this.read("account"), this.user)) throw new Error("This box trades for another account than the one in config.json.");
+    if ((await this.read("asset")) !== m.asset || (await this.read("toE8")) !== 10n ** BigInt(2 + m.szDecimals)) throw new Error(`This box is not made for ${m.coin}.`);
+    if (!this.#bot || !same((await this.state()).bot, this.#bot.address)) throw new Error("This bot's key is not the one the box allows. Use setBot, see the README.");
+    if ((await this.read("linkOf", [this.box], REGISTRY, CORE_ABI)) !== BigInt(this.user)) throw new Error("The box is not linked to the account.");
+    const agent = await this.agent();
+    if (!agent) throw new Error("It is not known yet who signs for the box. See the README: ask.");
+    const role = await this.api.info({ type: "userRole", user: agent });
+    if (role?.role !== "agent" || !same(role.data?.user ?? "", this.user)) throw new Error(`The box's agent ${agent} is not approved on Hyperliquid's testnet yet. See the README.`);
+  }
+  /** The address that signed every answer to the box's own questions. Anybody can deliver an answer, so two different signers are an alarm. */
+  async agent() {
+    const logs = parseEventLogs({ abi: BOX, logs: await this.ask("eth_getLogs", [{ address: this.box, fromBlock: "0x0", toBlock: "latest" }]) });
+    const asked = new Set(logs.filter((l) => l.eventName === "Asked").map((l) => l.args.intent)), who = new Set();
+    for (const l of logs) if (l.eventName === "Answer" && asked.has(l.args.intent)) who.add(await signerOf(this.box, l.args).catch(() => "nobody"));
+    if (who.size > 1) throw new Error("Different addresses signed answers for this box. One of them is false. Approve none, and make a new box.");
+    return who.size ? [...who][0].toLowerCase() : null;
+  }
+
+  /** Hyperliquid's answers, but the size of the position must be the same in Elysium's view. */
+  async info(body) {
+    if (body.type !== "clearinghouseState") return this.api.info(body);
+    for (let i = 0; ; i++) {
+      const a = await this.api.info(body), coin = await this.#coin(); await this.live();
+      const [szi] = decodeAbiParameters(POSITION, await this.raw(at(0x813), encodeAbiParameters(parseAbiParameters("address, uint32"), [this.user, coin.asset])));
+      const szi8 = e8(a?.assetPositions?.find((x) => x.position.coin === coin.name)?.position.szi ?? "0", { signed: true });
+      if (szi * coin.step === szi8) return a;
+      if (i === 3) throw new Error("Elysium and Hyperliquid do not show the same position yet.");
+      await this.sleep(500);
+    }
+  }
+  async #coin() {
+    if (!this.coin) {
+      const asset = await this.read("asset"), toE8 = await this.read("toE8"), [{ universe }] = await this.api.info({ type: "metaAndAssetCtxs" });
+      this.coin = { asset, name: universe[asset].name, step: 10n ** 10n / toE8 };
+    }
+    return this.coin;
+  }
+
+  /** What became of an order. p: { cloid, created, expires, number }. "wait" while the two places do not agree or cannot know yet. */
+  async status(p) {
+    const wait = (text) => ({ status: "wait", text });
+    const a = await this.api.info({ type: "orderStatus", user: this.user, oid: p.cloid }), { asset } = await this.#coin(), [top, now] = await this.live();
+    const [, o, height, since] = decodeAbiParameters(ORDER, await this.raw(at(0x8fb), encodeAbiParameters(parseAbiParameters("address, uint32, uint128"), [this.user, asset, BigInt(p.cloid)])));
+    const known = o[5] !== 0, covered = since <= BigInt(p.created);
+    if (a?.status !== "unknownOid") {
+      if (known) return a?.order?.status === "open" || o[5] === 1 ? wait("The order is still open.") : a;
+      return covered ? wait("Elysium does not show the order yet.") : a;   // its records start after the order: then the exchange's own record counts
+    }
+    if (known) return wait("Hyperliquid does not show the order yet.");
+    if (now <= BigInt(p.expires)) return a;                    // the engine waits anyway
+    if (p.number !== undefined && (await this.state()).buys <= BigInt(p.number)) return a;   // the transaction never went in, and now it is too late for it
+    if (!covered) return now > BigInt(p.expires + 600_000) ? a : wait("Elysium's records do not go back far enough. Waiting longer.");
+    // Its view of orders can lag behind the time `now` belongs to. A block takes about 0.1 s; three times that is counted, to be safe.
+    const behind = top > height ? (top - height) * 300n : 0n;
+    return now - behind > BigInt(p.expires) ? a : wait("Elysium has not looked far enough yet.");
+  }
+
+  /** Number and id of the next buy. The box takes each number once, so a repeated transaction cannot buy again. */
+  async next() { const { buys } = await this.state(); return { number: Number(buys), cloid: padHex(numberToHex(await this.read("buyCloid", [buys])), { size: 16 }) }; }
+
+  async act(action, _nonce, expiresAfter) {
+    if (action.type === "updateLeverage") return this.#send("sendLeverage", [], []);
+    const o = action.orders?.[0];
+    if (action.type !== "order" || action.orders.length !== 1 || !o.b || o.r) throw unsent("The bot can only buy.");
+    const { number, cloid } = await this.next().catch((e) => { throw unsent(e.message); });
+    if (cloid !== o.c) throw unsent("The box is at another buy already.");
+    return this.#send("buy", [BigInt(number), e8(o.s), e8(o.p), BigInt(expiresAfter)], buyReads(this.user, o.a));
+  }
+  async #send(functionName, args, accessList) {
+    let signed;
+    try {
+      if (!this.#bot) throw new Error("No bot key: this can only read.");
+      await this.chain();
+      const from = this.#bot.address, data = encodeFunctionData({ abi: BOX, functionName, args }), call = { from, to: this.box, data, accessList };
+      await this.ask("eth_call", [call, "latest"]);            // says why not, before it costs anything
+      const [gas, price, nonce] = [await this.ask("eth_estimateGas", [call]), await this.ask("eth_gasPrice", []), await this.ask("eth_getTransactionCount", [from, "pending"])];
+      const tip = BigInt(price) / 10n;
+      signed = await this.#bot.signTransaction({ type: "eip1559", chainId: CHAIN, to: this.box, data, accessList, nonce: Number(nonce), gas: (BigInt(gas) * 3n) / 2n, maxFeePerGas: BigInt(price) * 2n + tip, maxPriorityFeePerGas: tip });
+    } catch (e) { throw unsent(`Not sent: ${reason(e)}.`); }
+    const hash = await this.ask("eth_sendRawTransaction", [signed]);   // from here on nobody knows until it is looked up
+    for (let i = 0; i < 8; i++) {
+      const r = await this.ask("eth_getTransactionReceipt", [hash]);
+      if (r) return r.status === "0x1" ? { status: "ok" } : { status: "err", response: "The contract refused it when it went in." };
+      await this.sleep(500);
+    }
+    throw new Error("the transaction is not in a block yet");
+  }
+}

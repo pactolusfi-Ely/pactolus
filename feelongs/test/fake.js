@@ -21,6 +21,7 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
   const w = { t: 1_800_000_000_000, orders: 0, acts: [], fault: null, market: { mark: "50", oracle: "50", bids: [["49.99", "100"]], asks: [["50.01", "100"]], szDecimals: 2, funding: "0.0000125" }, statusUnknown: 0, noFills: 0, agent: account.address.toLowerCase(), table: { id: 10, max: 10, tiers: null } };
   const now = () => w.t, paper = new PaperAccount({ now }); w.paper = paper;
   const m = () => ({ coin: "HYPE", asset: 1, tiers: w.table.tiers?.map((t) => ({ from: usd(t.lowerBound), max: t.maxLeverage })) ?? [{ from: 0n, max: w.table.max }], szDecimals: w.market.szDecimals, mark: e8(w.market.mark), oracle: e8(w.market.oracle), funding: w.market.funding, bids: w.market.bids.map((x) => x.map((y) => e8(y))), asks: w.market.asks.map((x) => x.map((y) => e8(y))) });
+  w.marketNow = m;
   const nonces = new Set();
   async function exchange(b) {
     const signature = serializeSignature({ r: b.signature.r, s: b.signature.s, v: BigInt(b.signature.v) });

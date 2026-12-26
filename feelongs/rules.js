@@ -124,12 +124,13 @@ export function risk(m, lev) {
 }
 
 /** Buy, or why not. m: { mark, oracle, bid, ask, asks: [[px, sz]], szDecimals }. Never costs more than `unspent`, whatever fills.
- *  margin: the fees already in the long. The limit in the config is on these, not on the size: they are what can be lost. */
-export function planBuy({ m, unspent, margin, cfg, leverage = 1, pos = NONE }) {
+ *  most: dollars of orders the contract still allows, if there is one. margin: the fees already in the long. The limit in the config is on these, not on the size: they are what can be lost. */
+export function planBuy({ m, unspent, margin, cfg, leverage = 1, pos = NONE, most }) {
   const gap = gapBps(m.mark, m.oracle);
   if (gap > cfg.maxOracleGapBps) return { no: "gap", text: `The test market's price (${wire(m.mark)}) is ${pct(gap)} away from the real-world price it follows (${wire(m.oracle)}). The limit is ${pct(cfg.maxOracleGapBps)}, so nothing is bought.` };
   const limit = buyLimit(m.mark, cfg.slippageBps, m.szDecimals), step = sizeStep(m.szDecimals), least = smallest(m), cost = (sz) => costOf(sz, limit, m.mark, leverage, pos), need = cost(least);
-  const allowed = (sz) => maxLeverage(m, worth(pos.size + sz, limit, true)) >= leverage;
+  const allowed = (sz) => maxLeverage(m, worth(pos.size + sz, limit, true)) >= leverage && (most === undefined || worth(sz, limit, true) <= most);
+  if (most !== undefined && worth(least, limit, true) > most) return { no: "allowance", need, text: `The contract allows only ${dollars(most)} more of orders. You can raise it there: setAllowance.` };
   if (!allowed(least)) return { no: "leverage", need, text: `${leverage}x is not possible for a ${m.coin} long of this size. The most is ${maxLeverage(m, worth(pos.size + least, limit, true))}x.` };
   const room = cfg.maxLong - margin;
   if (room < need) return { no: "cap", need, text: `The long is at its limit of ${dollars(cfg.maxLong)} of fees.` };
@@ -189,10 +190,11 @@ export function readConfig(raw) {
   if (maxLong > LIMITS.maxLong) throw new Error(`config: maxFeesInLongUsd can be at most ${dollars(LIMITS.maxLong)}`);
   if (!Array.isArray(raw.users) || !raw.users.length) throw new Error("config: no users");
   const users = raw.users.map((u) => {
-    for (const k of Object.keys(u)) if (!["id", "address", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);
+    for (const k of Object.keys(u)) if (!["id", "address", "box", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);
     if (!/^[a-z0-9_-]{1,32}$/.test(u.id)) throw new Error("config: a user id is made of a-z, 0-9, - and _");
     if (u.address && !/^0x[0-9a-fA-F]{40}$/.test(u.address)) throw new Error("config: address must be 0x and 40 characters");
-    return { id: u.id, address: (u.address ?? "").toLowerCase(), deposit: usd(u.depositUsd), aprBps: parseAmount(u.assumedYearlyPct, 2) };
+    if (u.box && !/^0x[0-9a-fA-F]{40}$/.test(u.box)) throw new Error("config: box must be 0x and 40 characters");
+    return { id: u.id, address: (u.address ?? "").toLowerCase(), box: (u.box ?? "").toLowerCase(), deposit: usd(u.depositUsd), aprBps: parseAmount(u.assumedYearlyPct, 2) };
   });
   if (new Set(users.map((u) => u.id)).size !== users.length) throw new Error("config: two users with one id");
   return {

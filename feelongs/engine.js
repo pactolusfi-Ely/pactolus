@@ -18,7 +18,7 @@ export const fresh = ({ mode, user, address, market }) => ({
   version: 1, mode, user, address, market, earned: 0n, added: 0n, carry: 0n, seen: null, spent: 0n,
   leverage: DEFAULT_LEVERAGE, margin: 0n, openedAt: null, liqSeen: [], liquidated: null,
   size: 0n, cost: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, realised: 0n, sold: 0n,
-  pending: null, closing: false, halted: null, mismatch: 0, nonce: 0, fails: 0, nextTry: 0, trades: [], note: "", closed: "", lost: false, problem: null, view: null,
+  pending: null, closing: false, halted: null, mismatch: 0, nonce: 0, fails: 0, nextTry: 0, trades: [], note: "", closed: "", lost: false, box: null, closesSeen: 0, problem: null, view: null,
 });
 /** A ledger from before there was leverage: everything in it was 1x, so the fees in the long are what it cost. */
 export function upgrade(s) {
@@ -30,11 +30,11 @@ export const unspentOf = (s) => s.earned + s.added - s.spent;
 const short = (x) => String(x?.message ?? x).replace(/0x[0-9a-fA-F]{64,}/g, "[hidden]").replace(/\s+/g, " ").slice(0, 200);
 
 export class Engine {
-  /** client: Client (testnet) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
+  /** client: Client (testnet), ElysiumClient (elysium: through the user's contract) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
   constructor({ store, client, cfg, user, mode, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
-    if (!["dry", "testnet"].includes(mode)) throw new Error("mode must be dry or testnet");
+    if (!["dry", "testnet", "elysium"].includes(mode)) throw new Error("mode must be dry, testnet or elysium");
     if (speed < 1n || speed > LIMITS.maxSpeed) throw new Error(`speed must be from 1 to ${LIMITS.maxSpeed}`);
-    if (mode === "testnet" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
+    if (mode !== "dry" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
     Object.assign(this, { store, client, cfg, user, mode, speed, now, sleep, hook, log }); this.approved = false;
   }
 
@@ -70,7 +70,9 @@ export class Engine {
       const s = this.load();
       if (s.size || s.pending || s.closing || this.store.closeAsked) throw new Error("Leverage can only be changed while no long is open. Close it first.");
       const m = this.m = await this.market(s.market); checkLeverage(m, lev);
-      const r = risk(m, lev), done = lev === 1 || confirmed === true;
+      const r = risk(m, lev);
+      if (this.mode === "elysium") throw new Error(`${r.text} Only you can set it, in your contract: setLeverage(${lev}), see the README.`);
+      const done = lev === 1 || confirmed === true;
       if (done) { s.leverage = lev; s.fails = 0; s.nextTry = 0; s.note = `Leverage is ${lev}x now.`; this.refresh(s); this.store.save(s); }
       return { done, leverage: lev, text: r.text };
     });
@@ -91,8 +93,9 @@ export class Engine {
 
   async act(s) {
     const m = this.m = await this.market(s.market);
-    if (this.mode === "testnet" && !this.approved) await this.checkAgent();
+    if (this.mode !== "dry" && !this.approved) await this.checkAgent(m);
     if (s.pending && !(await this.settle(s))) return;
+    if (this.mode === "elysium" && !(await this.followBox(s))) return;
     if (!(await this.reconcile(s))) return;
     if (s.closing) await this.close(s, m); else await this.buy(s, m);
     await this.readFunding(s);
@@ -103,10 +106,31 @@ export class Engine {
     if (Math.abs(m.time - this.now()) > LIMITS.clockMs) throw new Error("The prices are old, or this computer's clock is wrong.");
     return m;
   }
-  async checkAgent() {
+  async checkAgent(m) {
+    if (this.mode === "elysium") { await this.client.check(m); this.approved = true; return; }
     const r = await this.client.info({ type: "userRole", user: this.client.agent });
     if (r?.role !== "agent" || r.data?.user?.toLowerCase() !== this.user.address) throw new Error("This agent key is not approved for your account. See the README, step 3.");
     this.approved = true;
+  }
+  /** The owner sets the leverage and closes in the contract, without asking us. Here the ledger follows: a close there is an order like
+   *  any other, with an id that is known, and is booked by what became of it. */
+  async followBox(s) {
+    const b = this.boxState = await this.client.state();
+    if (s.box !== this.client.box) {
+      if (s.size) throw new Error("This ledger has a long from another box. Put the old box back into config.json and close it first.");
+      s.box = this.client.box; s.closesSeen = Number(b.closes);
+    }
+    while (s.closesSeen < Number(b.closes)) {
+      const c = await this.client.closeAt(s.closesSeen);
+      s.pending = { kind: "close", owner: true, cloid: c.cloid, sz: c.size, limit: 0n, reserve: 0n, created: c.sentAt, expires: c.deadline, said: "" };
+      s.closesSeen += 1; this.store.save(s); this.hook("followed");
+      if (!(await this.settle(s))) return false;
+    }
+    if (s.size === 0n && s.fundingFrom !== null) {             // all sold: the last funding bill, then the long is over
+      await this.readFunding(s, true); this.finish(s); s.note = s.closed = "Closed by you, in the contract. It buys nothing until you call resume there."; this.log(s.note);
+    }
+    if (s.size === 0n) s.leverage = b.leverage;
+    return true;
   }
   async position(s) {
     const a = await this.info("clearinghouseState");
@@ -185,8 +209,9 @@ export class Engine {
   async buy(s, m) {
     if (s.halted) { s.note = s.halted; return; }
     if (this.store.paused) { s.note = s.closed || "Paused. Nothing is bought."; return; }
+    if (this.boxState?.paused) { s.note = s.closed || "Paused in the contract. Nothing is bought until you call resume there."; return; }
     s.closed = "";
-    const plan = planBuy({ m, unspent: unspentOf(s), margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
+    const plan = planBuy({ most: this.boxState?.allowance, m, unspent: unspentOf(s), margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
     if (plan.no) { s.note = plan.text; return; }
     if (this.now() < s.nextTry) return;
     if (!(await this.makeLeverage(s, m))) return;
@@ -202,13 +227,13 @@ export class Engine {
     const t = Math.max(s.nonce + 1, m.time); s.nonce = t; this.store.save(s);
     let said = ""; try { const r = await this.client.act({ type: "updateLeverage", asset: m.asset, isCross: false, leverage: s.leverage }, t, t + TIMES.expires); if (r?.status !== "ok") said = short(r?.response); } catch (e) { if (e?.crash) throw e; said = short(e); }
     this.hook("leverage-set");
-    if (await read()) return true;
+    for (let i = 0; i < (this.mode === "elysium" ? 15 : 1); i++) { if (i) await this.sleep(1_000); if (await read()) return true; }   // through the contract it takes a few seconds
     this.failed(s, `Could not set ${s.leverage}x isolated. ${said}`); return false;
   }
 
   async order(s, m, { kind, sz, limit, reserve = 0n }) {
-    const t = Math.max(s.nonce + 1, m.time), cloid = `0x${randomBytes(16).toString("hex")}`;
-    s.nonce = t; s.pending = { kind, cloid, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
+    const t = Math.max(s.nonce + 1, m.time), id = this.mode === "elysium" ? await this.client.next() : { cloid: `0x${randomBytes(16).toString("hex")}` }, { cloid } = id;
+    s.nonce = t; s.pending = { kind, ...id, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
     this.store.save(s); this.hook("written");
     if (kind === "buy" && this.store.paused) { s.pending = null; s.note = "Paused. Nothing is bought."; this.store.save(s); return false; }   // it was never sent
     const order = { a: m.asset, b: kind === "buy", p: wire(limit), s: wire(sz), r: kind !== "buy", t: { limit: { tif: "Ioc" } }, c: cloid };
@@ -216,22 +241,28 @@ export class Engine {
     try {
       const r = await this.client.act({ type: "order", orders: [order], grouping: "na" }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
       if (r?.status !== "ok") s.pending.said = short(r?.response); else if (one?.error) s.pending.said = short(one.error);
-    } catch (e) { if (e?.crash) throw e; s.pending.said = `No clear answer (${short(e)}).`; }
+    } catch (e) {
+      if (e?.crash) throw e;
+      if (e?.unsent) { s.pending = null; this.failed(s, short(e)); this.store.save(s); return false; }   // nothing was signed and sent
+      s.pending.said = `No clear answer (${short(e)}).`;
+    }
     this.hook("sent");
     return this.settle(s);
   }
 
   /** What became of the order on file? True once it is in the books or certainly dead. */
   async settle(s) {
-    const p = s.pending;
+    const p = s.pending; let why = "";
     for (let i = 0; i < TIMES.polls; i++) {
       if (i) await this.sleep(TIMES.pollMs);
       const { time } = await this.position(s);                 // the clock first, the order after it: not the other way round
-      const st = await this.info("orderStatus", { oid: p.cloid });
+      const st = this.mode === "elysium" ? await this.client.status(p) : await this.info("orderStatus", { oid: p.cloid });
+      if (st?.status === "wait") { why = st.text; continue; }
       if (st?.status === "unknownOid") {
         if (time <= p.expires + TIMES.dead) { if (p.said && !p.said.startsWith("No clear")) break; continue; }
         if ((await this.fills(p)).length) continue;            // unknown and filled cannot both be: wait
-        s.pending = null; this.failed(s, `The order never arrived. ${p.said}`); this.store.save(s); return true;
+        s.pending = null;
+        if (p.owner) s.note = "Your close never arrived at the exchange. Close again."; else this.failed(s, `The order never arrived. ${p.said}`); this.store.save(s); return true;
       }
       const o = st?.order?.order, what = st?.order?.status;
       if (st?.status !== "order" || o?.cloid !== p.cloid || o.coin !== s.market || typeof what !== "string") throw new Error("the exchange's answer about the order makes no sense");
@@ -248,7 +279,7 @@ export class Engine {
       this.enter(s, p, fills, sum, what); this.hook("entered"); this.store.save(s); this.hook("saved");
       return true;
     }
-    s.note = `Waiting to hear what became of the last order. ${p.said}`; return false;
+    s.note = `Waiting to hear what became of the last order. ${p.said} ${why}`.trim(); return false;
   }
   async fills(p) {
     const all = await this.info("userFillsByTime", { startTime: p.created - 2_000 });
@@ -256,6 +287,12 @@ export class Engine {
   }
   enter(s, p, fills, sum, what) {
     s.pending = null;
+    if (sum === 0n && p.owner) { s.note = `Your close was not filled (${what}). Close again.`; return; }
+    if (p.owner && sum > s.size) {                             // more than the bot bought: only our part belongs in the books
+      this.log("Your close sold more than the ledger holds."); let left = s.size;
+      fills = fills.map((f) => { const sz = min(left, f.sz); left -= sz; return { ...f, sz, fee: (f.fee * sz) / f.sz }; }).filter((f) => f.sz > 0n); sum = s.size;
+      if (sum === 0n) return;
+    }
     if (sum === 0n) return this.failed(s, `The order was not filled (${what}). ${p.said}`.trim());
     const before = s.spent, b = book(s, p.kind, fills), sold = b.sold;
     Object.assign(s, b, { sold: s.sold + sold, fails: 0, nextTry: 0 });
@@ -273,6 +310,7 @@ export class Engine {
       if (plan.no) {                                           // seen twice: reconcile() lets us here only then
         Object.assign(s, { realised: s.realised - s.margin - s.buyFees, size: 0n, cost: 0n, margin: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, note: "", lost: true }); this.store.save(s); break;
       }
+      if (this.mode === "elysium") { s.closing = false; s.note = s.closed = "The bot cannot sell and is paused. Only you can close, in your contract: see the README, step 8."; return; }
       if (!(await this.order(s, m, { kind: "close", ...plan }))) return;
       if (s.fails) { s.note += ` Trying again. Without buyers within the allowed slippage it stays open.`; return; }
       this.p = await this.position(s);

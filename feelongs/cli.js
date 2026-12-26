@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { generatePrivateKey } from "viem/accounts";
 import { Client, testnetOnly } from "./exchange.js";
+import { ElysiumClient } from "./elysium.js";
 import { Engine } from "./engine.js";
 import { MARKETS, readConfig } from "./rules.js";
 import { PaperAccount, PaperClient } from "./paper.js";
@@ -25,6 +26,12 @@ const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet. The fees are pr
   node cli.js close        sell the whole long, then stay paused
   node cli.js new-agent    make an agent key for real testnet orders (see README.md)
 
+  node cli.js box          how to deploy your contract (with --elysium)
+  node cli.js agent        who signs for your contract, to approve (with --elysium)
+
+  --elysium      real orders on the testnet with test money, sent through your own contract on
+                 Elysium's testnet. The bot can only buy; leverage, close and allowance are set
+                 in the contract, by you (see README.md)
   --testnet      real orders on the testnet with test money. Without it: a dry run with live
                  testnet prices and pretend fills, no key needed
   --market BTC   HYPE or BTC. It is remembered; the first time config.json says which.
@@ -35,7 +42,7 @@ const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet. The fees are pr
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 export function readArgs(argv) {
-  const o = { words: [] }, flags = ["testnet", "dry", "no-page", "yes"], values = ["market", "speed", "user", "port", "seconds"];
+  const o = { words: [] }, flags = ["testnet", "elysium", "dry", "no-page", "yes"], values = ["market", "speed", "user", "port", "seconds"];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) { o.words.push(a); continue; }
@@ -44,7 +51,7 @@ export function readArgs(argv) {
     else if (values.includes(k) && argv[i + 1] && !argv[i + 1].startsWith("--")) o[k] = argv[++i];
     else throw new Error(`Unknown or incomplete option ${a}. See: node cli.js help`);
   }
-  if (o.dry && o.testnet) throw new Error("Choose --dry or --testnet, not both.");
+  if ([o.dry, o.testnet, o.elysium].filter(Boolean).length > 1) throw new Error("Choose one of --dry, --testnet and --elysium.");
   for (const k of ["speed", "port", "seconds"]) if (o[k] !== undefined && !/^[1-9]\d{0,5}$/.test(o[k])) throw new Error(`--${k} must be a whole number`);
   if (o.market && !MARKETS.includes(o.market)) throw new Error(`--market must be ${MARKETS.join(" or ")}`);
   return o;
@@ -75,26 +82,39 @@ function loadKey(path) {
 export async function main(argv, { dir = join(HERE, "data"), out = console.log } = {}) {
   const o = readArgs(argv), [cmd = "help", arg] = o.words;
   if (cmd === "help") return out(HELP);
-  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent"].includes(cmd) || o.words.length > (["add-fees", "leverage"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
+  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent"].includes(cmd) || o.words.length > (["add-fees", "leverage"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
   const raw = JSON.parse(readFileSync(join(HERE, "config.json"), "utf8"));
-  const mode = o.testnet ? "testnet" : "dry";
+  const mode = o.elysium ? "elysium" : o.testnet ? "testnet" : "dry";
   const plain = readConfig(raw), url = testnetOnly(plain.exchange), user = o.user ? plain.users.find((u) => u.id === o.user) : plain.users[0];
   if (!user) throw new Error("No such user in config.json.");
   const store = new Store(dir, `${mode}-${user.id}`), had = store.load();
-  const cfg = readConfig({ ...raw, market: o.market ?? had?.market ?? raw.market }), keyFile = join(dir, `${user.id}.agent.key`);
+  const cfg = readConfig({ ...raw, market: o.market ?? had?.market ?? raw.market }), keyFile = join(dir, `${user.id}.${mode === "elysium" ? "bot" : "agent"}.key`);
 
   if (cmd === "new-agent") {
     if (existsSync(keyFile)) throw new Error("There is an agent key already. It is kept.");
     const key = generatePrivateKey(); writeSafely(keyFile, `${key}\n`);
+    if (mode === "elysium") return out(`Made a new bot key for Elysium's testnet. It stays on this computer. Its address needs a little test HYPE:\n${accountOf(key).address}`);
     return out(`Made a new agent key for testnet. It stays on this computer.\nIts address, to approve on https://app.hyperliquid-testnet.xyz/API :\n${accountOf(key).address}`);
   }
   if (cmd === "status") { const s = store.load(); return out(s ? lines(s, store.paused) : "Nothing yet. Start it with: node cli.js run"); }
   if (cmd === "pause") { store.pause(); return out("Paused. Nothing more is bought. An order already sent can still be filled."); }
 
+  const elysium = () => {
+    if (!user.address || !user.box) throw new Error(`Put ${user.address ? "the box's address (box)" : "your HyperCore account (address)"} into config.json first.`);
+    return new ElysiumClient({ api: new Client({ url }), box: user.box, user: user.address, bot: existsSync(keyFile) ? loadKey(keyFile) : null });
+  };
+  if (cmd === "box") {
+    const { universe } = (await new Client({ url }).info({ type: "metaAndAssetCtxs" }))[0], asset = universe.findIndex((x) => x.name === cfg.market), bot = loadKey(keyFile).address;
+    if (asset < 0) throw new Error(`The testnet has no ${cfg.market} perp.`);
+    const me = user.address || "0x...";
+    return out(`Your contract for ${cfg.market} on Elysium's testnet. OWNER is the wallet that may set, pause and close it, ACCOUNT the one that trades.\n\n  OWNER=${me} ACCOUNT=${me} BOT=${bot} \\\n    ASSET=${asset} SZ_DECIMALS=${universe[asset].szDecimals} ALLOWANCE_USD=100 contracts/deploy.sh --broadcast --interactive`);
+  }
+  if (cmd === "agent") { const who = await elysium().agent(); return out(who ? `This address signs for your contract. It can trade on your account but not withdraw:\n${who}` : "No answer yet. Call ask() in your contract, wait a minute, and try again. See README.md."); }
+
   let logged = "";
   const log = (t) => { logged = t; out(`${new Date().toISOString().slice(11, 19)}  ${t}`); };
   const make = (trades) => {
-    const client = mode === "testnet" ? new Client({ url, account: trades ? loadKey(keyFile) : null }) : new PaperClient(new Client({ url }), new PaperAccount({ file: join(dir, `${mode}-${user.id}.exchange.json`) }));
+    const client = mode === "elysium" ? elysium() : mode === "testnet" ? new Client({ url, account: trades ? loadKey(keyFile) : null }) : new PaperClient(new Client({ url }), new PaperAccount({ file: join(dir, `${mode}-${user.id}.exchange.json`) }));
     return new Engine({ store, client, cfg, user, mode, speed: BigInt(o.speed ?? 1), log });
   };
   if (cmd === "add-fees") { if (!arg) throw new Error("How much? For example: node cli.js add-fees 12"); const s = await make(false).addFees(arg); return out(s.note); }
@@ -117,7 +137,7 @@ export async function main(argv, { dir = join(HERE, "data"), out = console.log }
   process.once("SIGINT", stop); process.once("SIGTERM", stop);
   const status = () => { const s = store.load(); return { page: s?.view?.page ?? null, time: s?.view?.time ?? null, paused: store.paused, closeAsked: store.closeAsked }; };
   const server = o["no-page"] ? null : await serve({ port: Number(o.port ?? 4317), status, actions: { pause: () => store.pause(), resume: async () => { await engine.resume(); wake(); }, close: () => { store.askClose(); wake(); }, leverage: ({ leverage, confirm }) => engine.setLeverage(leverage, confirm === leverage) } });
-  out(`PLAY MONEY, Hyperliquid testnet. ${mode === "dry" ? "Dry run: live testnet prices, pretend fills, no key." : "Real orders with TEST money."}${server ? `\nPage: http://127.0.0.1:${server.address().port}   Stop: Ctrl+C` : ""}`);
+  out(`PLAY MONEY, Hyperliquid testnet. ${mode === "dry" ? "Dry run: live testnet prices, pretend fills, no key." : mode === "elysium" ? "Real orders with TEST money, through your contract on Elysium's testnet." : "Real orders with TEST money."}${server ? `\nPage: http://127.0.0.1:${server.address().port}   Stop: Ctrl+C` : ""}`);
   const until = o.seconds ? Date.now() + Number(o.seconds) * 1000 : Infinity;
   for (let said = ""; !over && Date.now() < until;) {
     // A ledger that cannot be read or written ends the program: looking away would be worse

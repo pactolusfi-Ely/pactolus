@@ -18,7 +18,7 @@ Why BTC? On the testnet the HYPE price is often far from the real one it should 
 buys nothing while that gap is over 2% (`maxOracleGapBps`, at most 1000 = 10%). BTC's gap was 0.04%.
 
 Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `pause`, `resume`, `close`. All of them mean the dry run unless
-`--testnet` is added.
+`--testnet` or `--elysium` is added.
 
 ## Leverage
 
@@ -39,7 +39,62 @@ Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `paus
 - After a liquidation the bot books what the exchange's trades say, tells you, and stays paused until you resume it.
 - The dry run checks margin and liquidation only at the mark price of each look, so it is approximate.
 
-## A first real testnet order (you do this)
+## Two ways to send real test orders
+
+- `--elysium`: through your own contract on Elysium's testnet. The bot's key can only buy, within the limits you set in the contract.
+- `--testnet`: straight to Hyperliquid with an agent key. Simpler, but that key can trade anything on the account.
+
+## A first order through a contract on Elysium's testnet (you do this)
+
+**Testnet, play money, not audited.** The contract is `contracts/src/LongBox.sol`. Every user has their own, linked to their own HyperCore
+account, so nobody's liquidation touches anybody else. (A link belongs to the contract that sends, so a shared one would have one account for all.)
+
+You need [Foundry](https://getfoundry.sh), `contracts/lib/forge-std` (`git clone --depth 1 https://github.com/foundry-rs/forge-std contracts/lib/forge-std`),
+**0.05 test HYPE on Elysium's testnet** in your wallet (0.02 of it goes to the bot; all steps together use far less than 0.01), and
+**20 test USDC on Hyperliquid's testnet** in the perp balance (the first order takes about $10.30 at 1x). No HYPE on HyperEVM is needed.
+Commands below ask for your key when they run (`--interactive`). Use a wallet that only holds test money.
+
+    export RPC=https://testnet-rpc.elysium.kinetiq.xyz
+
+1. **Test USDC.** As in step 1 of the next section. The account must exist on Hyperliquid's testnet before step 5.
+2. **Address and bot key.** Put your account's address into `address` in `config.json`. Then `node cli.js new-agent --elysium` makes the
+   bot's key and prints its address. Send it 0.02 test HYPE: `cast send BOT --value 0.02ether --rpc-url $RPC --interactive`
+3. **Deploy.** `node cli.js box --elysium --market BTC` prints the command. Run it, and put "Deployed to" into `box` in `config.json`.
+   Below, `BOX` stands for that address.
+4. **Ask who signs.** `cast send BOX "ask()" --value 0.0001ether --rpc-url $RPC --interactive`, wait a minute, then `node cli.js agent --elysium`.
+   It prints the agent's address. "Not submitted" is the expected answer at this point. If it warns of two signers, approve neither.
+5. **Approve that agent.** On https://app.hyperliquid-testnet.xyz/API with the wallet of step 1: any name, the address of step 4. It can trade
+   on the account but not withdraw.
+6. **Leverage, if you want more than 1x.** `cast send BOX "setLeverage(uint32)" 3 --access-list --rpc-url $RPC --interactive`. Only while no long is open.
+7. **Go.** `node cli.js add-fees 12 --elysium --market BTC`, then `node cli.js run --elysium --market BTC`. It sets isolated and the leverage, checks that
+   HyperCore shows it, and sends one order of about $10.30. "Bought" appears only once Elysium and Hyperliquid both show the order.
+8. **Close**, without the bot. Look first, then use the two numbers it gives (100 = at most 1% under the price):
+
+       cast call BOX "closeQuote(uint256)(uint64,uint64)" 100 --rpc-url $RPC
+       cast send BOX "close(uint64,uint64)" SIZE PRICE --rpc-url $RPC --interactive
+
+   It is reduce-only and also pauses the bot. Look at the position afterwards: a sale without buyers is not filled, then close again. If Elysium does
+   not work, close on Hyperliquid's own page; the account is yours. `pause()` and `resume()` stop and start the buying.
+
+### What the contract allows
+
+| Who | What |
+|---|---|
+| Bot | Buy the one market: at once or not at all, $10 or more, at most 1% over the mark price, only while mark and oracle are within 2% and the data is under 5 seconds old, only at your leverage and isolated. One order at a time. |
+| You | Leverage 1 to 5, pause, close, another bot, and the allowance: dollars of **orders** the bot may send in all (not of fees: $100 of fees at 5x are $500 of orders). An order that is not filled uses it up too. |
+| Nobody | Move money. There is no function for it. Another chain than 99801 is refused. |
+
+- Each buy has a number and the contract takes it once, so a repeated transaction cannot buy twice. Every order expires within 30 seconds.
+- **A transaction that went through is not a filled order.** The bot reads the order (by its id) and the position from Elysium's view of HyperCore and
+  from Hyperliquid's public API. While they disagree it waits. An order nobody knows is given up only when it can no longer arrive.
+- Anybody can deliver an "answer" to the contract, so the contract believes none. Only step 4 uses one, to learn an address. A false answer from step 4
+  could make you approve a stranger's agent. The bot refuses two different signers, but cannot tell if the only one is false. Before real money this
+  needs the operator's own keys to compare with.
+- The fees, fills and funding in the ledger come from Hyperliquid's API, not from Elysium.
+- What was seen on the live testnet and what only in tests: `node contracts/live-check.mjs` asks the real system contracts what they would say to this
+  contract (after `forge build` in `contracts/`; nothing is sent). No order was sent through it so far.
+
+## A first real testnet order without a contract (you do this)
 
 1. **Test money.** Hyperliquid gives 1,000 mock USDC at https://app.hyperliquid-testnet.xyz/drip, but only to an address that has
    deposited on the real Hyperliquid before (source: https://hyperliquid.gitbook.io/hyperliquid-docs/onboarding/testnet-faucet).
@@ -58,7 +113,7 @@ Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `paus
 ## How it works
 
 - `rules.js` decides, with whole numbers only. `engine.js` does it. `sign.js` signs. `exchange.js` talks to the testnet. `paper.js` is
-  the pretend account. `store.js` is the ledger on disk. `server.js` and `page/` are the page.
+  the pretend account. `store.js` is the ledger on disk. `elysium.js` talks to the contract. `server.js` and `page/` are the page.
 - Pretend income: `depositUsd` x `assumedYearlyPct`, times `--speed`. It only grows while the bot runs.
 - Never twice: an order is written to disk with its own id before it is sent once. Afterwards the exchange is asked what became of it.
   An order nobody knows is given up only when its expiry has long passed.
@@ -80,7 +135,10 @@ the pretend fees only decide when and how much.
 ## Tests
 
     npm test
+    cd contracts && forge test
 
+The tests of the Elysium way run the real contract on a local chain (anvil), with stand-ins for Elysium's system contracts and the fake exchange behind
+them. Without Foundry they are skipped. The orders' bytes are compared with a published example of the testnet's own encoder.
 They run against a fake exchange on this computer. Signatures are compared with the published vectors of Hyperliquid's Python SDK.
 Those have none with an expiry (`expiresAfter`), which every order here carries; that part follows the SDK's source code.
 `node_modules` is a link to the keeper's; without it, `npm install`.

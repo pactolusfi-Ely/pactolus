@@ -7,6 +7,6 @@
   "maxFeesInLongUsd": "100",
   "tickSeconds": 5,
   "users": [
-    { "id": "demo", "address": "", "depositUsd": "1500", "assumedYearlyPct": "60" }
+    { "id": "demo", "address": "", "box": "", "depositUsd": "1500", "assumedYearlyPct": "60" }
   ]
 }
