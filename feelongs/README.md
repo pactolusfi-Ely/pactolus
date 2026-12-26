@@ -62,8 +62,8 @@ Commands below ask for your key when they run (`--interactive`). Use a wallet th
 3. **Deploy.** `node cli.js box --elysium --market BTC` prints the command. Run it, and put "Deployed to" into `box` in `config.json`.
    Below, `BOX` stands for that address.
 4. **Ask who signs, three times.** `cast send BOX "ask()" --value 0.0001ether --rpc-url $RPC --interactive`, three times. Wait a minute, then
-   `node cli.js agent --elysium`. It prints the agent's address only when there are three answers, the last question is a minute old and one
-   address signed them all. "Not submitted" is the expected answer at this point. If it warns of two signers, approve neither.
+   `node cli.js agent --elysium`. It prints the agent's address only when there are three answers, the last question is a minute old, one
+   address signed them all, and it is the one that Kinetiq's published keys give (`keys.js`). "Not submitted" is the expected answer at this point. If it warns of two signers, approve neither.
 5. **Approve that agent.** On https://app.hyperliquid-testnet.xyz/API with the wallet of step 1: any name, the address of step 4. It can trade
    on the account but not withdraw.
 6. **Leverage, if you want more than 1x.** `cast send BOX "setLeverage(uint32)" 3 --access-list --rpc-url $RPC --interactive`. Only while no long is open.
@@ -90,11 +90,12 @@ Commands below ask for your key when they run (`--interactive`). Use a wallet th
   from Hyperliquid's public API. While they disagree it waits. An order nobody knows is given up only when it can no longer arrive.
 - The contract takes answers only from EL1Write's dispatcher and only to its own questions, and still believes none: on a local copy of the testnet
   a stranger's false answer went straight through the dispatcher. Only step 4 uses answers, to learn an address, and a false one could make you
-  approve a stranger's agent. What helps is that the true answer comes too: hence three questions, a minute, and one signer. If true answers fail
-  to come while somebody sends false ones, that is not enough. Before real money this needs the operator's published keys to compare with.
+  approve a stranger's agent. So the address is worked out from the 32 keys Kinetiq publishes in `elysium-lib` (`keys.js`, testnet, epoch 0),
+  and the signed answers are only the second check. If the two differ, nothing is approved and the bot does not start.
 - The fees, fills and funding in the ledger come from Hyperliquid's API, not from Elysium.
 - What was seen on the live testnet and what only in tests: `node contracts/live-check.mjs` asks the real system contracts what they would say to this
-  contract (after `forge build` in `contracts/`; nothing is sent). No order was sent through it so far.
+  contract (after `forge build` in `contracts/`; nothing is sent). The first real order
+  went through on 2026-12-26: 0.00024 BTC, the same on Elysium and on Hyperliquid.
 
 ## A first real testnet order without a contract (you do this)
 

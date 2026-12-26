@@ -7,6 +7,7 @@
 import { decodeAbiParameters, decodeErrorResult, encodeAbiParameters, encodeFunctionData, decodeFunctionResult, encodePacked, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseEventLogs, recoverAddress } from "viem";
 import { setTimeout as pauseFor } from "node:timers/promises";
 import { e8 } from "./rules.js";
+import { officialAgent } from "./keys.js";
 
 export const RPC = "https://testnet-rpc.elysium.kinetiq.xyz", CHAIN = 99801;
 export const BOX = parseAbi([
@@ -48,9 +49,10 @@ function reason(e) {
 export class ElysiumClient {
   #bot; #id = 0;
   /** api: Client of exchange.js, only to read. bot: the account that may call `buy`. `local` is for the tests, like there. */
-  constructor({ rpc = RPC, api, box, user, bot = null, local = false, timeoutMs = 10_000, sleep = pauseFor }) {
+  constructor({ rpc = RPC, api, box, user, bot = null, local = false, timeoutMs = 10_000, sleep = pauseFor, official = officialAgent }) {
+    if (official !== officialAgent && !local) throw new Error("Refused: only the published keys count.");
     if (rpc !== RPC && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc))) throw new Error("Refused: this only works with Elysium's testnet.");
-    Object.assign(this, { rpc, api, box: box?.toLowerCase(), user, timeoutMs, sleep }); this.#bot = bot;
+    Object.assign(this, { rpc, api, box: box?.toLowerCase(), user, timeoutMs, sleep, official }); this.#bot = bot;
   }
   async ask(method, params) {
     const r = await fetch(this.rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params }), redirect: "error", signal: AbortSignal.timeout(this.timeoutMs) });
@@ -83,7 +85,7 @@ export class ElysiumClient {
     const role = await this.api.info({ type: "userRole", user: agent });
     if (role?.role !== "agent" || !same(role.data?.user ?? "", this.user)) throw new Error(`The box's agent ${agent} is not approved on Hyperliquid's testnet yet. See the README.`);
   }
-  /** The address that signed every answer to the box's own questions, or why it is too early to say. Two different signers are an alarm. */
+  /** The address the published keys give, once every answer to the box's own questions was signed by it too. Anything else is an alarm. */
   async agent() {
     const logs = parseEventLogs({ abi: BOX, logs: await this.ask("eth_getLogs", [{ address: this.box, fromBlock: "0x0", toBlock: "latest" }]) });
     const asked = logs.filter((l) => l.eventName === "Asked"), ids = new Set(asked.map((l) => l.args.intent)), answered = new Set(), who = new Set();
@@ -93,7 +95,9 @@ export class ElysiumClient {
     if (answered.size < ASKS) throw new Error(`Only ${answered.size} of ${ASKS} answers so far. Call ask() again, so that a false answer shows. Approve nothing yet.`);
     const time = async (n) => Number((await this.ask("eth_getBlockByNumber", [n, false])).timestamp), waited = await time("latest") - await time(asked.at(-1).blockNumber);
     if (!(waited >= ASK_WAIT)) throw new Error(`Wait ${ASK_WAIT} seconds after the last ask(), so that a true answer has time to show up beside a false one. Approve nothing yet.`);
-    return [...who][0].toLowerCase();
+    const signer = [...who][0].toLowerCase(), want = await this.official(this.box, this.user);
+    if (signer !== want) throw new Error(`The answers were signed by ${signer}, but the published keys give ${want}. Approve neither.`);
+    return want;
   }
 
   /** Hyperliquid's answers, but the size of the position must be the same in Elysium's view. */

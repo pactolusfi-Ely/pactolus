@@ -211,10 +211,15 @@ export class Engine {
     if (this.store.paused) { s.note = s.closed || "Paused. Nothing is bought."; return; }
     if (this.boxState?.paused) { s.note = s.closed || "Paused in the contract. Nothing is bought until you call resume there."; return; }
     s.closed = "";
-    const plan = planBuy({ most: this.boxState?.allowance, m, unspent: unspentOf(s), margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
+    const planned = () => planBuy({ most: this.boxState?.allowance, m, unspent: unspentOf(s), margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
+    let plan = planned();
     if (plan.no) { s.note = plan.text; return; }
     if (this.now() < s.nextTry) return;
-    if (!(await this.makeLeverage(s, m))) return;
+    const set = await this.makeLeverage(s, m); if (!set) return;
+    if (set === "new") {                                       // that took seconds: the price and the clock of the order must be fresh
+      m = this.m = await this.market(s.market); plan = planned();
+      if (plan.no) { s.note = plan.text; return; }
+    }
     if (await this.order(s, m, { kind: "buy", sz: plan.sz, limit: plan.limit, reserve: plan.reserve })) this.p = await this.position(s);
   }
   /** The long as the exchange has it, or as the ledger would expect it. */
@@ -227,7 +232,7 @@ export class Engine {
     const t = Math.max(s.nonce + 1, m.time); s.nonce = t; this.store.save(s);
     let said = ""; try { const r = await this.client.act({ type: "updateLeverage", asset: m.asset, isCross: false, leverage: s.leverage }, t, t + TIMES.expires); if (r?.status !== "ok") said = short(r?.response); } catch (e) { if (e?.crash) throw e; said = short(e); }
     this.hook("leverage-set");
-    for (let i = 0; i < (this.mode === "elysium" ? 15 : 1); i++) { if (i) await this.sleep(1_000); if (await read()) return true; }   // through the contract it takes a few seconds
+    for (let i = 0; i < (this.mode === "elysium" ? 15 : 1); i++) { if (i) await this.sleep(1_000); if (await read()) return "new"; }   // through the contract it takes a few seconds
     this.failed(s, `Could not set ${s.leverage}x isolated. ${said}`); return false;
   }
 

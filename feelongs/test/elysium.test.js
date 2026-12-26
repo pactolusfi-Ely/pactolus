@@ -4,6 +4,7 @@ import { elysium, ready } from "./chain.js";
 import { hashOf } from "./answer.js";
 import { Crash } from "./fake.js";
 import { ElysiumClient, RPC, buyReads, signerOf } from "../elysium.js";
+import { KEYS, officialAgent, shardOf } from "../keys.js";
 import { main } from "../cli.js";
 import { unspentOf } from "../engine.js";
 import { e8, wire } from "../rules.js";
@@ -35,6 +36,10 @@ run("sets 1x isolated, buys through the box, adds, and a restart changes nothing
   const e = w.start(); await e.addFees("11"); let s = await lives(e, w); sound(w, s); assert.equal(w.orders, 1); assert.equal(w.held(), "0.21");
   assert.deepEqual(w.acts, ["0x01010001", "0x01010104"]); assert.equal(w.txs.at(-1).accessList.length, 3); assert.equal(w.txs.at(-1).chainId, 99801);
   await e.addFees("20"); s = await lives(w.start(), w, 5, 10_000); sound(w, s); assert.equal(w.orders, 2); assert.equal(s.trades.length, 2);
+});
+run("setting the leverage takes long: the order gets a fresh price and a fresh deadline", async (w) => {
+  const e = w.start(); await e.addFees("12"); e.hook = (n) => { if (n === "leverage-set") { w.t += 20_000; w.price("51"); w.market.asks = [["51.01", "9"]]; } };
+  const s = await lives(e, w); sound(w, s); assert.equal(w.orders, 1); assert.equal(s.fails, 0); assert.equal(s.trades.length, 1);
 });
 for (const place of ["leverage-set", "written", "sent", "entered", "saved"]) run(`crash at "${place}": one order, right books`, async (w) => {
   await w.start().addFees("12"); let armed = true;
@@ -111,6 +116,16 @@ run("who signs: three answers, a minute, one signer. A false answer is an alarm"
   await w.askAgent(); await assert.rejects(w.client().agent(), /Wait 60 seconds/); await later();
   const asked = async (signer) => { const r = await w.owner("ask", [], 10n ** 16n), l = r.logs.find((x) => x.address.toLowerCase() === w.box.toLowerCase()); await w.answer(l.data, signer); return l.data; };
   const id = await asked(thief); await assert.rejects(w.client().agent(), /One of them is false/); await w.answer(id); await later(); await assert.rejects(w.client().agent(), /One of them is false/);
+});
+test("who signs, by the published keys: the same as the answers seen on the testnet", async () => {
+  const me = "0x22310fA58B512Acaa8Bf18caF4ca84F57aFaD77f"; assert.equal(KEYS.length, 32); assert.equal(new Set(KEYS).size, 32); assert.equal(shardOf(me), 8);
+  assert.equal(await officialAgent("0x9bbf687b2C47f4026Ae9F6b6FF627F48Ca4418ec", me), "0xfb2cf6798ab65eeac5fafb11688a6f9483301c93");
+  assert.equal(await officialAgent("0x4C7b3ED923336f4BbBe9527c0086Ba1775728fA0", me), "0x78bf057b4da1e24c8415fc7f045a71bef4debf0e");
+  assert.throws(() => new ElysiumClient({ official: async () => me }), /only the published keys/);
+});
+run("who signs: a stranger who signs every answer is still refused", async (w) => {
+  const other = generatePrivateKey(), c = w.client({ official: async () => privateKeyToAccount(other).address.toLowerCase() });
+  await assert.rejects(c.agent(), /the published keys give/);
 });
 run("who signs: one or two answers are not enough, whoever signed them", async (w) => {
   w.box = await w.deploy(); assert.equal(await w.client().agent(), null);

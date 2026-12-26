@@ -105,7 +105,7 @@ export async function elysium(o) {
   };
   w.askAgent = async (signer) => { const r = await w.owner("ask", [], 10n ** 16n); const l = r.logs.find((x) => x.address.toLowerCase() === w.box.toLowerCase()); await w.answer(l.data, signer); };
   for (let i = 0; i < 3; i++) await w.askAgent(); w.t += 100_000; await mine(); w.agent = agent.address.toLowerCase(); w.sent = [];
-  w.client = (more = {}) => new ElysiumClient({ rpc: `http://127.0.0.1:${server.address().port}`, api: new Client({ url: w.url, local: true, timeoutMs: 1_000 }), box: w.box, user: USER, bot, local: true, timeoutMs: 2_000, sleep: async () => { w.t += 100; }, ...more });
+  w.client = (more = {}) => new ElysiumClient({ rpc: `http://127.0.0.1:${server.address().port}`, api: new Client({ url: w.url, local: true, timeoutMs: 1_000 }), box: w.box, user: USER, bot, local: true, official: async () => w.agentKey.address.toLowerCase(), timeoutMs: 2_000, sleep: async () => { w.t += 100; }, ...more });
   const start = w.start; w.start = (more = {}) => start({ mode: "elysium", client: w.client(), ...more });
   w.deliverTx = async () => { const a = await raw("eth_sendRawTransaction", [w.held_]); await mine(); return a; };
   const end = w.end; w.end = () => { server.closeAllConnections(); server.close(); node.removeAllListeners("exit"); node.kill(); end(); };
