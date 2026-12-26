@@ -86,7 +86,7 @@ balance. It has no owner and no other way out, so the bot carries the money but 
     node cli.js move --elysium --seconds 1500   carry it: leave Elysium, wait, claim on HyperEVM, hand over
 
 - The bot's address needs a little test HYPE on **both** chains (0.005 each is plenty). The first `move` builds the road where it is missing.
-- It leaves from $5. On the testnet a trip waits up to about 16 minutes, because Elysium's state is confirmed about every 15. On mainnet it would be about 24 hours.
+- It leaves from $5. On the testnet a trip waits up to about 17 minutes, because Elysium's state is confirmed about every 15. On mainnet it would be about 24 hours.
 - The Hyperliquid account must exist first. Circle's contract accepts money for an account that does not exist, and then nobody is credited.
   The road refuses that and keeps the USDC until the account is there.
 - Nothing is written down about a trip. Every look reads the chains, so after a crash just run it again. Anybody may push or claim; it always goes to you.
