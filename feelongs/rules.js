@@ -9,7 +9,7 @@ export const LIMITS = {
   minAim: 10_200_000n,                        // what we aim for, so that a small price move does not make it too small
   feeBps: 5n,                                 // set aside for the trading fee; Hyperliquid's base rate is 4.5
   maxLong: 1_000n * USD,                      // fees in one long; no config can go above this
-  maxLeverage: 10,                            // ours, on every market; the exchange's own limit counts too when it is lower
+  maxLeverage: 5,                             // ours, on every market; the exchange's own limit counts too when it is lower
   maxSlippageBps: 500n, maxGapBps: 1_000n,
   maxSpeed: 10_000n, maxAccrueMs: 120_000n,   // pretend fees only grow while the bot runs: at most this much per look
   clockMs: 60_000,                            // the exchange's clock against ours

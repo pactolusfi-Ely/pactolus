@@ -20,7 +20,7 @@ const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet. The fees are pr
   node cli.js add-fees 12  add $12 of pretend fees
   node cli.js pause        buy nothing more
   node cli.js resume       go on
-  node cli.js leverage 3   show the risk of 3x; add --yes to use it. 1x to 10x, or less where the
+  node cli.js leverage 3   show the risk of 3x; add --yes to use it. 1x to 5x, or less where the
                            exchange allows less. Only while no long is open. It starts at 1x
   node cli.js close        sell the whole long, then stay paused
   node cli.js new-agent    make an agent key for real testnet orders (see README.md)

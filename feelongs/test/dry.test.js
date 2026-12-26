@@ -21,7 +21,7 @@ test("add-fees, run, status, pause, resume, close without a key", async () => {
     px = 45_000; assert.match(await go("close"), /Long +0 BTC[\s\S]*Closed\./); assert.match(await go("status"), /-\$4\.\d\d from closed/);
     assert.ok(asked.length && asked.every((x) => /^https:\/\/api\.hyperliquid-testnet\.xyz\/info (metaAndAssetCtxs|l2Book)$/.test(x)));
     assert.ok(!existsSync(join(dir, "demo.agent.key")));
-    assert.match(await go("leverage"), /Leverage is 1x/); await assert.rejects(go("leverage", "11", "--yes"), /11x is too much: at most 10x is possible for BTC/); await assert.rejects(go("leverage", "2.5"), /whole number/);   // the exchange allows 40x
+    assert.match(await go("leverage"), /Leverage is 1x/); await assert.rejects(go("leverage", "6", "--yes"), /6x is too much: at most 5x is possible for BTC/); await assert.rejects(go("leverage", "2.5"), /whole number/);   // the exchange allows 40x
     assert.match(await go("leverage", "5"), /All fees in the long can be lost[\s\S]*Nothing is changed yet/); assert.match(await go("leverage"), /is 1x/); assert.match(await go("leverage", "5", "--yes"), /Leverage is 5x now/);
     await go("resume"); await go("add-fees", "5"); assert.match(await go("run", ...once), /BTC, 5x[\s\S]*Liquidation +at about/); await assert.rejects(go("leverage", "2", "--yes"), /Close it first/); px = 30_000; assert.match(await go("run", ...once), /Liquidated\./); assert.doesNotMatch(await go("run", ...once), /Bought/);
     await assert.rejects(go("run", "--testnet", ...once), /No agent key/);

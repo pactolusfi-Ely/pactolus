@@ -13,17 +13,17 @@ const sound = (w, s) => { assert.equal(wire(s.size), w.held()); assert.ok(unspen
 /** a long at `lev`, opened with `fees` */
 const opened = async (w, lev, fees = "20", more) => { const e = w.start(more); await e.setLeverage(lev, true); await e.addFees(fees); const s = await lives(e, w); assert.ok(s.size > 0n); sound(w, s); return { e, s }; };
 
-test("the most leverage: ours is 10, the exchange's tier counts when it is lower", () => {
+test("the most leverage: ours is 5, the exchange's tier counts when it is lower", () => {
   const b = mk({ coin: "BTC", tiers: BTC }), h = mk();
-  assert.equal(BTC[0].max, 40); assert.equal(checkLeverage(b, 10), 10); assert.throws(() => checkLeverage(b, 11), /11x is too much: at most 10x is possible for BTC/); assert.throws(() => checkLeverage(b, 40)); assert.throws(() => checkLeverage(h, 11));
+  assert.equal(BTC[0].max, 40); assert.equal(checkLeverage(b, 5), 5); assert.throws(() => checkLeverage(b, 6), /6x is too much: at most 5x is possible for BTC/); assert.throws(() => checkLeverage(b, 40)); assert.throws(() => checkLeverage(h, 6), /at most 5x/); assert.throws(() => checkLeverage(h, 10));
   for (const bad of [0, -1, 1.5, "3", null, undefined, NaN, Infinity]) assert.throws(() => checkLeverage(h, bad), /whole number/);
-  const t = mk({ tiers: [{ from: 0n, max: 10 }, { from: usd("20000"), max: 5 }] }); assert.equal(maxLeverage(t, usd("19999")), 10); assert.equal(maxLeverage(t, usd("20000")), 5);
+  const t = mk({ tiers: [{ from: 0n, max: 10 }, { from: usd("20000"), max: 3 }] }); assert.equal(maxLeverage(t, usd("19999")), 5); assert.equal(maxLeverage(t, usd("20000")), 3);
   assert.throws(() => checkLeverage(mk({ tiers: [{ from: 0n, max: 3 }] }), 4), /at most 3x/);
 });
 test("an order stays inside its tier, and one above is refused with a plain text", () => {
-  const m = mk({ tiers: [{ from: 0n, max: 10 }, { from: usd("300"), max: 5 }] }), at = (leverage, pos) => planBuy({ m, unspent: usd("90"), margin: 0n, cfg, leverage, pos });
-  const p = at(10); assert.ok(worth(p.sz, p.limit, true) < usd("300") && worth(p.sz, p.limit) > usd("298")); assert.ok(worth(at(5).sz, m.mark) > usd("400"));
-  assert.match(at(10, { size: e8("6"), raw: -usd("270") }).text, /10x is not possible for a HYPE long of this size. The most is 5x/);
+  const m = mk({ tiers: [{ from: 0n, max: 10 }, { from: usd("200"), max: 3 }] }), at = (leverage, pos) => planBuy({ m, unspent: usd("90"), margin: 0n, cfg, leverage, pos });
+  const p = at(5); assert.ok(worth(p.sz, p.limit, true) < usd("200") && worth(p.sz, p.limit) > usd("198")); assert.ok(worth(at(3).sz, m.mark) > usd("250"));
+  assert.match(at(5, { size: e8("6"), raw: -usd("270") }).text, /5x is not possible for a HYPE long of this size. The most is 3x/);
 });
 test("limits are read from the exchange's own tables", () => {
   const ctx = [{ markPx: "50", oraclePx: "50", funding: "0" }], book = { coin: "BTC", time: 1, levels: [[], []] }, meta = (u, marginTables) => [{ universe: [{ name: "BTC", szDecimals: 5, ...u }], marginTables }, ctx];
@@ -41,12 +41,12 @@ test("fees needed: a part of the size as margin, but the trading fee on all of i
 });
 test("the $10 minimum is the size: at 5x about $2.15 of fees start it, one step less does not", () => {
   const m = mk(), sz = smallest(m); assert.equal(sz, e8("0.21"));
-  for (const lev of [1, 2, 3, 5, 10]) {
+  for (const lev of [1, 2, 3, 5]) {
     const need = costOf(sz, buyLimit(m.mark, 50n, 2), m.mark, lev), ask = (unspent) => planBuy({ m, unspent, margin: 0n, cfg, leverage: lev });
     assert.equal(ask(need - 1n).no, "wait"); assert.equal(ask(need).sz, sz); assert.ok(ask(usd("50")).reserve <= usd("50"));
     near(need, usd("10.5") / BigInt(lev), 60_000);
   }
-  const p = planBuy({ m, unspent: usd("900"), margin: usd("60"), cfg, leverage: 10 }); assert.ok(p.reserve <= usd("40")); assert.ok(worth(p.sz, m.mark) > usd("370"));   // the limit is on fees, not on size
+  const p = planBuy({ m, unspent: usd("900"), margin: usd("60"), cfg, leverage: 5 }); assert.ok(p.reserve <= usd("40")); assert.ok(worth(p.sz, m.mark) > usd("185"));   // the limit is on fees, not on size
 });
 test("liquidation price: open positions seen on the testnet, by hand, and the formula of the docs", () => {
   // read from the testnet on 2026-12-26: size, rawUsd and the exchange's own liquidationPx, both with 10x as the highest leverage
@@ -74,7 +74,7 @@ test("books of a liquidation: sold on the book gives the rest back, taken over b
 
 run("5x: shown first, used only when confirmed, set and seen on the exchange before the order", async (w) => {
   const e = w.start(), first = await e.setLeverage(5); assert.equal(first.done, false); assert.match(first.text, /All fees in the long can be lost/); assert.equal(w.store.load()?.leverage ?? 1, 1);
-  await assert.rejects(e.setLeverage(11, true), /at most 10x/); assert.equal((await e.setLeverage(5, true)).done, true); assert.equal(w.acts.length, 0);
+  await assert.rejects(e.setLeverage(6, true), /at most 5x/); assert.equal((await e.setLeverage(5, true)).done, true); assert.equal(w.acts.length, 0);
   await e.addFees("2.2"); const s = await lives(e, w); assert.deepEqual(w.acts.map((a) => a.type), ["updateLeverage", "order"]); assert.deepEqual([w.acts[0].leverage, w.acts[0].isCross], [5, false]);
   assert.equal(wire(s.size), "0.21"); near(s.margin, usd("2.1"), 5_000); sound(w, s); assert.equal(s.view.page.liquidation, "42.129"); assert.match(s.view.page.liquidationFall, /^15\.7%$/);
 });
@@ -93,7 +93,7 @@ run("adding to a long shows the new entry and the new liquidation price", async 
   assert.ok(Number(b.view.page.entry) > Number(a.view.page.entry)); assert.ok(Number(b.view.page.liquidation) > Number(a.view.page.liquidation)); assert.ok(b.margin + b.buyFees <= usd("30"));
 });
 run("a losing long asks more fees for the next buy, never more than there are", async (w) => {
-  const { e } = await opened(w, 10, "10"); w.price("48.5"); await e.addFees("1.5"); let s = await lives(e, w, 3); assert.equal(w.orders, 1); assert.match(s.note, /Waiting for fees/); await e.addFees("6"); s = await lives(e, w, 3); assert.equal(w.orders, 2); assert.equal(s.halted, null); sound(w, s);
+  const { e } = await opened(w, 5, "10"); w.price("48.5"); await e.addFees("2.5"); let s = await lives(e, w, 3); assert.equal(w.orders, 1); assert.match(s.note, /Waiting for fees/); await e.addFees("6"); s = await lives(e, w, 3); assert.equal(w.orders, 2); assert.equal(s.halted, null); sound(w, s);
 });
 run("margin that the fees do not explain stops the bot", async (w) => {
   const { e } = await opened(w, 5); w.paper.s.pos.HYPE.raw += usd("50"); const s = await lives(e, w); assert.match(s.halted, /more margin than the fees explain/);
@@ -106,7 +106,7 @@ run("liquidated while running: real result, told plainly, paused, and never boug
   await e.resume(); s = await lives(e, w); assert.equal(w.orders, 2); assert.equal(s.liquidated, null); sound(w, s);
 });
 run("liquidated between two looks without a pause before: the same look does not buy", async (w) => {
-  const { e } = await opened(w, 10); await e.addFees("50"); w.price("40"); const s = await lives(e, w, 5); assert.equal(w.orders, 1); assert.ok(w.store.paused); assert.equal(s.size, 0n); assert.equal(unspentOf(s) > usd("49"), true);
+  const { e } = await opened(w, 5); await e.addFees("50"); w.price("40"); const s = await lives(e, w, 5); assert.equal(w.orders, 1); assert.ok(w.store.paused); assert.equal(s.size, 0n); assert.equal(unspentOf(s) > usd("49"), true);
 });
 run("fell through at once: the liquidator takes all margin, and that is the result", async (w) => {
   const { e, s: a } = await opened(w, 5); w.price("30"); const s = await lives(e, w); assert.equal(s.realised, -(a.margin + a.buyFees)); assert.equal(s.funding, 0n);

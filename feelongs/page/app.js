@@ -30,7 +30,7 @@ function draw() {
     $("liq").textContent = p.liquidation === "none" ? "no such price" : p.liquidation ? `${p.liquidation} (${p.liquidationFall} lower)` : "-";
     $("approx").hidden = p.mode !== "dry";
     if (!typed) $("lev").value = p.leverage;
-    $("lev").max = p.maxLeverage ?? 10;
+    $("lev").max = p.maxLeverage ?? 5;
     const open = p.size !== "0" || p.waiting || closing;
     $("lev").disabled = open; $("set").disabled = busy || open || !p.maxLeverage;
     $("set").textContent = ask ? `Yes, use ${ask.leverage}x` : "Set"; $("set").className = ask ? "danger" : "";

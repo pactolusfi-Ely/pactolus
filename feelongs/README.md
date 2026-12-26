@@ -1,7 +1,7 @@
 # Fee-funded longs (play money)
 
 The swap fees of a deposit are collected. Once they are enough for the exchange's $10 minimum they buy a little more of a HYPE long on
-Hyperliquid. The user picks the leverage, from 1x to 10x. It starts at 1x and is always isolated. **This is play money on Hyperliquid's testnet, and the fees are pretend.** It refuses any
+Hyperliquid. The user picks the leverage, from 1x to 5x. It starts at 1x and is always isolated. **This is play money on Hyperliquid's testnet, and the fees are pretend.** It refuses any
 other address, and its signatures are made for the testnet only.
 
 A long can lose money, up to all the fees put into it. The higher the leverage, the smaller the fall that does it. Past prices promise nothing.
@@ -24,15 +24,15 @@ Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `paus
 
 `node cli.js leverage 3` shows what 3x means for the market now; the same with `--yes` uses it. On the page it is Set and then a second click.
 
-- The most is 10x, on BTC too, or less where Hyperliquid allows less for that market and size. Its limits are read live.
+- The most is 5x, on BTC too, or less where Hyperliquid allows less for that market and size. Its limits are read live.
 - It can only be changed while no long is open. Another market starts at 1x again.
 - Fees are the margin. A $10 order at 5x takes about $2 of fees, plus the trading fee, which is charged on the whole $10. A little
   more is set aside in case the price moves, or when the long is already losing.
 - About how far HYPE may fall before a new long is liquidated (Hyperliquid's highest leverage there is 10x):
 
-  | 1x | 2x | 3x | 5x | 10x |
+  | 1x | 2x | 3x | 4x | 5x |
   |---|---|---|---|---|
-  | 99.9% | 47.3% | 29.7% | 15.7% | 5.2% |
+  | 99.9% | 47.3% | 29.7% | 21.0% | 15.7% |
 
   Funding brings it closer over time, and every new buy moves it. While a long is open the exchange's own liquidation price is shown.
   The rule: https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations and /trading/margin-tiers.
@@ -64,7 +64,7 @@ Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `paus
   An order nobody knows is given up only when its expiry has long passed.
 - Each look compares the long with the exchange. Two differences in a row stop the bot until you press Resume.
 - Buying stops when `maxFeesInLongUsd` of fees are in the long (at most $1,000). This limits the fees, which are what can be lost, not
-  the size: $100 of fees at 10x is a long of about $1,000. The old name `maxLongUsd` still works.
+  the size: $100 of fees at 5x is a long of about $500. The old name `maxLongUsd` still works.
 - Close sells everything the bot bought, reduce-only, and pauses the bot. Without buyers within `closeSlippageBps` it keeps trying.
   What a sale brings stays on the account and is not used for new longs.
 - One bot per user; each needs its own agent key.
