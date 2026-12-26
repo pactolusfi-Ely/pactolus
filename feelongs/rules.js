@@ -190,11 +190,12 @@ export function readConfig(raw) {
   if (maxLong > LIMITS.maxLong) throw new Error(`config: maxFeesInLongUsd can be at most ${dollars(LIMITS.maxLong)}`);
   if (!Array.isArray(raw.users) || !raw.users.length) throw new Error("config: no users");
   const users = raw.users.map((u) => {
-    for (const k of Object.keys(u)) if (!["id", "address", "box", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);
+    for (const k of Object.keys(u)) if (!["id", "address", "box", "feeBox", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);
     if (!/^[a-z0-9_-]{1,32}$/.test(u.id)) throw new Error("config: a user id is made of a-z, 0-9, - and _");
     if (u.address && !/^0x[0-9a-fA-F]{40}$/.test(u.address)) throw new Error("config: address must be 0x and 40 characters");
     if (u.box && !/^0x[0-9a-fA-F]{40}$/.test(u.box)) throw new Error("config: box must be 0x and 40 characters");
-    return { id: u.id, address: (u.address ?? "").toLowerCase(), box: (u.box ?? "").toLowerCase(), deposit: usd(u.depositUsd), aprBps: parseAmount(u.assumedYearlyPct, 2) };
+    if (u.feeBox && !/^0x[0-9a-fA-F]{40}$/.test(u.feeBox)) throw new Error("config: feeBox must be 0x and 40 characters");
+    return { id: u.id, address: (u.address ?? "").toLowerCase(), box: (u.box ?? "").toLowerCase(), feeBox: (u.feeBox ?? "").toLowerCase(), deposit: usd(u.depositUsd), aprBps: parseAmount(u.assumedYearlyPct, 2) };
   });
   if (new Set(users.map((u) => u.id)).size !== users.length) throw new Error("config: two users with one id");
   return {

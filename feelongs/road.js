@@ -9,16 +9,20 @@ import { readFileSync } from "node:fs";
 import { concat, decodeAbiParameters, decodeErrorResult, decodeEventLog, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, getContractAddress, parseAbi, parseAbiParameters, parseEventLogs, toEventSelector } from "viem";
 import { setTimeout as pauseFor } from "node:timers/promises";
 import { RPC } from "./elysium.js";
-import { dollars } from "./rules.js";
+import { dollars, usd } from "./rules.js";
 
 export const HYPER_RPC = "https://rpc.hyperliquid-testnet.xyz/evm", MIN_TRIP = 5_000_000n;
 const DEPLOYER = "0x4e59b44847b379578588920cA78FbF26c0B4956C", SALT = `0x${"00".repeat(32)}`;
-const ELYSIUM_USDC = "0x7D29d8047B905000459c0E80c34a26CeedcB47b2", USDC = "0x2B3370eE501B4a559b57D449569354196457D8Ab", GATEWAY = "0x792487eF5E423104bec94e8c58E814e5E0450cEA";
+const ELYSIUM_USDC = "0x7D29d8047B905000459c0E80c34a26CeedcB47b2", USDC = "0x2B3370eE501B4a559b57D449569354196457D8Ab", GATEWAY = "0x792487eF5E423104bec94e8c58E814e5E0450cEA", CIRCLE = "0x0B80659a4076E9E93C7DbE0f10675A16a3e5C206";
 const ROLLUP = "0xEbf08e34941fd93a0Fc1cD89dbBF7447267039Df", OUTBOX = "0x87391D602aaffB3Fe8051EcCDb75d6EEe8C31060";
 const ARB_SYS = "0x0000000000000000000000000000000000000064", NODE = "0x00000000000000000000000000000000000000C8";
 export const ABI = parseAbi([
   "function push() returns (uint256)", "function moved() view returns (uint256)", "function account() view returns (address)", "event Moved(uint256 amount, uint256 trip)",
-  "error WrongChain()", "error BadAccount()", "error TooLittle()", "error NoAccountYet()", "error NotMoved()", "error Error(string)",
+  "function tripCount() view returns (uint256)", "function trips(uint256) view returns (uint128 amount, uint64 time)", "function stopped() view returns (bool)",
+  "error WrongChain()", "error BadAccount()", "error TooLittle()", "error NoAccountYet()", "error NotMoved()", "error IsStopped()", "error Error(string)",
+  // FeeBox.sol, and what a V9 vault and its second price key may answer to it
+  "function owner() view returns (address)", "function road() view returns (address)", "function vault() view returns (address)", "function bot() view returns (address)", "function sent() view returns (uint256)", "function collect(uint256 minUsdc) returns (uint256)",
+  "error NotBot()", "error NoRoad()", "error OldPrice()", "error PriceMoved()", "error DepositTouched()", "error Slippage()", "error NothingYet()", "error NoFreshPrice()", "error CheckDisagrees()", "error OneKeyForBoth()",
   "function balanceOf(address) view returns (uint256)",
   "event L2ToL1Tx(address caller, address indexed destination, uint256 indexed hash, uint256 indexed position, uint256 arbBlockNum, uint256 ethBlockNum, uint256 timestamp, uint256 callvalue, bytes data)",
   "function finalizeInboundTransfer(address token, address from, address to, uint256 amount, bytes data)",
@@ -54,6 +58,7 @@ export class Chain {
     }
   }
   async read(to, functionName, args = []) { return decodeFunctionResult({ abi: ABI, functionName, data: await this.ask("eth_call", [{ to, data: encodeFunctionData({ abi: ABI, functionName, args }) }, "latest"]) }); }
+  get bot() { return this.#bot?.address ?? null; }
   async there(address) { return (await this.ask("eth_getCode", [address, "latest"])) !== "0x"; }
   async check() { if (Number(await this.ask("eth_chainId", [])) !== this.id) throw new Error(`This is not chain ${this.id}. Nothing is sent.`); }
 
@@ -74,8 +79,13 @@ export class Chain {
     throw new Error("The transaction is not in a block yet. Look again later.");
   }
 }
-function reason(e) {
-  try { const d = decodeErrorResult({ abi: ABI, data: e.data }); return d.errorName === "Error" ? d.args[0] : { NoAccountYet: "the Hyperliquid account does not exist yet", TooLittle: "there is nothing to move" }[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
+const WHY = {
+  NoAccountYet: "the Hyperliquid account does not exist yet", TooLittle: "there is nothing to move", IsStopped: "you stopped the road", NothingYet: "no new fees", NotBot: "this is not the bot your fee box allows",
+  OldPrice: "the vault's price is old", NoFreshPrice: "the second key's price is old", PriceMoved: "the pool is away from the vault's price", CheckDisagrees: "the pool is away from the second key's price",
+  Slippage: "the sale would bring too little", DepositTouched: "the vault asked for more than the fees: your deposit was not touched", NoRoad: "the road is not built yet",
+};
+export function reason(e) {
+  try { const d = decodeErrorResult({ abi: ABI, data: e.data }); return d.errorName === "Error" ? d.args[0] : WHY[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
 }
 
 export class Road {
@@ -132,15 +142,28 @@ export class Road {
     return {
       address, here, there, onElysium: await this.elysium.read(ELYSIUM_USDC, "balanceOf", [address]), onHyperEvm: await this.hyper.read(USDC, "balanceOf", [address]),
       waiting: open.map((t) => ({ amount: t.amount, position: t.position, ready: t.position < count })), delivered: there ? await this.hyper.read(address, "moved") : 0n,
+      stopped: [here && await this.elysium.read(address, "stopped") && "Elysium", there && await this.hyper.read(address, "stopped") && "HyperEVM"].filter(Boolean),
     };
   }
 
-  /** Carries everything one step on where that is possible, the money nearest to its goal first. */
-  async step() {
+  /** Right chains, an account that exists, and one that can use the road's safety exit on both chains: a wallet with a key. */
+  async ready() {
     await this.elysium.check(); await this.hyper.check();
     const role = await this.api.info({ type: "userRole", user: this.account });
     if (!role?.role || role.role === "missing") throw new Error("Your account does not exist on Hyperliquid's testnet yet. Nothing is sent before it does.");
-    const deploy = async (chain, name) => { if (!(await chain.there(this.address))) { await chain.send(DEPLOYER, concat([SALT, creationOf(this.account)])); this.log(`The road is built on ${name}.`); this.hook("built"); } };
+    if (this.wallet) return;
+    for (const c of [this.elysium, this.hyper]) { const code = await c.ask("eth_getCode", [this.account, "latest"]); if (code !== "0x" && !/^0xef0100[0-9a-f]{40}$/i.test(code)) throw new Error("Your account is a contract. It may not exist on both chains, and then nobody could use the safety exit. Use an ordinary wallet."); }
+    this.wallet = true;
+  }
+  async build(chain) {
+    if (await chain.there(this.address)) return;
+    await chain.send(DEPLOYER, concat([SALT, creationOf(this.account)])); this.log(`The road is built on ${chain === this.hyper ? "HyperEVM" : "Elysium"}.`); this.hook("built");
+  }
+  async halted(chain, name) { const on = await chain.read(this.address, "stopped"); if (on) this.log(`You stopped the road on ${name}. The money waits there for you.`); return on; }
+
+  /** Carries everything one step on where that is possible, the money nearest to its goal first. */
+  async step() {
+    await this.ready();
     const push = (chain) => chain.send(this.address, encodeFunctionData({ abi: ABI, functionName: "push" }));
 
     const open = (await this.elysium.there(this.address)) ? await this.open() : [];
@@ -149,10 +172,29 @@ export class Road {
       for (const t of open.filter((x) => x.position < upTo.count)) { await this.claim(t, upTo); this.log(`${dollars(t.amount)} claimed on HyperEVM.`); this.hook("claimed"); }
     }
     const landed = await this.hyper.read(USDC, "balanceOf", [this.address]);
-    if (landed > 0n) { await deploy(this.hyper, "HyperEVM"); await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); }
+    if (landed > 0n) { await this.build(this.hyper); if (!(await this.halted(this.hyper, "HyperEVM"))) { await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); } }
     const fees = await this.elysium.read(ELYSIUM_USDC, "balanceOf", [this.address]);
-    if (fees >= MIN_TRIP) { await deploy(this.elysium, "Elysium"); await push(this.elysium); this.log(`${dollars(fees)} left Elysium.`); this.hook("left"); }
+    if (fees >= MIN_TRIP) { await this.build(this.elysium); if (!(await this.halted(this.elysium, "Elysium"))) { await push(this.elysium); this.log(`${dollars(fees)} left Elysium.`); this.hook("left"); } }
     return this.look();
+  }
+}
+
+/** What the ledger may count as fees: each push the road wrote down on HyperEVM, once Hyperliquid's own record shows its credit.
+ *  Circle's credits carry no number of ours, so a push and a credit belong together by receiver, amount and time, and every credit is
+ *  used once. A deposit of the user's own is no push of the road, so it is never counted. */
+export class Arrivals {
+  constructor({ hyper, api, account, cacheMs = 0, now = Date.now }) { Object.assign(this, { hyper, api, account: account.toLowerCase(), address: roadOf(account), cacheMs, now, asked: null }); }
+  async count() {
+    if (this.asked && this.now() - this.asked.at < this.cacheMs) return this.asked.n;
+    const n = this.asked?.n || await this.hyper.there(this.address) ? Number(await this.hyper.read(this.address, "tripCount")) : 0;
+    this.asked = { at: this.now(), n }; return n;
+  }
+  async trip(i) { const [amount, time] = await this.hyper.read(this.address, "trips", [BigInt(i)]); return { n: i, amount, time: Number(time) * 1000 }; }
+  /** The hash of the credit that belongs to this push, or null. used: hashes that are taken. */
+  async credit(trip, used) {
+    const list = await this.api.info({ type: "userNonFundingLedgerUpdates", user: this.account, startTime: trip.time - 5_000 });
+    const fits = (e) => { const d = e.delta; return d?.type === "send" && same(d.user, CIRCLE) && same(d.destination, this.account) && d.destinationDex === "" && d.token === "USDC" && usd(d.amount) === trip.amount && e.time >= trip.time - 5_000 && e.time <= trip.time + 3_600_000 && !used.includes(e.hash); };
+    return (Array.isArray(list) ? list : []).filter(fits).sort((a, b) => a.time - b.time)[0]?.hash ?? null;
   }
 }
 export const roadText = (r) => [
@@ -161,4 +203,5 @@ export const roadText = (r) => [
   `On the way       ${dollars(r.waiting.reduce((n, t) => n + t.amount, 0n))} in ${r.waiting.length} trip${r.waiting.length === 1 ? "" : "s"}, ${r.waiting.filter((t) => t.ready).length} ready to claim`,
   `On HyperEVM      ${dollars(r.onHyperEvm)}`,
   `Handed over      ${dollars(r.delivered)} to your Hyperliquid account so far`,
+  ...(r.stopped?.length ? [`Stopped by you   on ${r.stopped.join(" and ")}`] : []),
 ].join("\n");

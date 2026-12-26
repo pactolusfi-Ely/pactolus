@@ -12,12 +12,12 @@
 <p class="banner">Play money, Hyperliquid testnet<span id="mode"></span></p>
 <main>
   <h1>Fees into a <span data-is="market">HYPE</span> long</h1>
-  <p class="lead">When enough fees are together, they buy a little more of a long. The fees on this page are pretend. A long can lose money, up to all the fees put into it.</p>
+  <p class="lead">When enough fees are together, they buy a little more of a long. <span id="kind">The fees on this page are pretend.</span> A long can lose money, up to all the fees put into it.</p>
   <p id="alert" class="alert" role="alert" hidden></p>
 
   <section aria-labelledby="h-fees">
     <h2 id="h-fees">Fees</h2>
-    <div class="line"><span>Collected so far (pretend)</span><strong data-is="fees">-</strong></div>
+    <div class="line"><span id="fees-label">Collected so far (pretend)</span><strong data-is="fees">-</strong></div>
     <div class="line"><span>Already put into the long</span><strong data-is="spent">-</strong></div>
     <div class="line"><span>Waiting</span><strong><span data-is="unspent">-</span> of about <span data-is="need">-</span></strong></div>
     <progress id="bar" max="100" value="0" aria-label="Progress to the next order"></progress>

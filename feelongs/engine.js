@@ -16,26 +16,34 @@ const FAILS = 5, KEEP = 200;
 
 export const fresh = ({ mode, user, address, market }) => ({
   version: 1, mode, user, address, market, earned: 0n, added: 0n, carry: 0n, seen: null, spent: 0n,
+  arrived: 0n, road: null, tripsSeen: 0, awaiting: [], credits: [],
   leverage: DEFAULT_LEVERAGE, margin: 0n, openedAt: null, liqSeen: [], liquidated: null,
   size: 0n, cost: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, realised: 0n, sold: 0n,
   pending: null, closing: false, halted: null, mismatch: 0, nonce: 0, fails: 0, nextTry: 0, trades: [], note: "", closed: "", lost: false, box: null, closesSeen: 0, problem: null, view: null,
 });
 /** A ledger from before there was leverage: everything in it was 1x, so the fees in the long are what it cost. */
 export function upgrade(s) {
+  if (s.arrived === undefined) {                               // from before real fees: what was bought stays paid for, and pretend fees that are left buy nothing real
+    s = { ...s, arrived: 0n, road: null, tripsSeen: 0, awaiting: [], credits: [] };
+    if (s.mode !== "dry") Object.assign(s, { arrived: s.spent, earned: 0n, added: 0n, carry: 0n });
+  }
   if (s.margin !== undefined) return s;
   const last = s.trades.findLastIndex((t) => t.kind === "close");
   return { ...s, leverage: DEFAULT_LEVERAGE, margin: s.cost, liqSeen: [], liquidated: null, openedAt: s.size > 0n ? s.trades[last + 1]?.time ?? s.pending?.created ?? null : null };
 }
-export const unspentOf = (s) => s.earned + s.added - s.spent;
+/** earned and added: pretend fees, only in the dry run. arrived: USDC that came over the road and stands on Hyperliquid. */
+export const feesOf = (s) => s.earned + s.added + s.arrived;
+export const unspentOf = (s) => feesOf(s) - s.spent;
 const short = (x) => String(x?.message ?? x).replace(/0x[0-9a-fA-F]{64,}/g, "[hidden]").replace(/\s+/g, " ").slice(0, 200);
 
 export class Engine {
   /** client: Client (testnet), ElysiumClient (elysium: through the user's contract) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
-  constructor({ store, client, cfg, user, mode, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
+  constructor({ store, client, arrivals = null, cfg, user, mode, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
     if (!["dry", "testnet", "elysium"].includes(mode)) throw new Error("mode must be dry, testnet or elysium");
     if (speed < 1n || speed > LIMITS.maxSpeed) throw new Error(`speed must be from 1 to ${LIMITS.maxSpeed}`);
     if (mode !== "dry" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
-    Object.assign(this, { store, client, cfg, user, mode, speed, now, sleep, hook, log }); this.approved = false;
+    if (mode !== "dry" && !arrivals) throw new Error("Real orders need the road: only money that arrived counts.");
+    Object.assign(this, { store, client, arrivals, cfg, user, mode, speed, now, sleep, hook, log }); this.approved = false;
   }
 
   load() {
@@ -43,7 +51,7 @@ export class Engine {
     if (s.mode !== want.mode || s.user !== want.user) throw new Error("This ledger belongs to another user or mode.");
     if (s.address !== want.address || s.market !== want.market) {
       if (s.size || s.pending || s.closing) throw new Error(`This ledger has an open ${s.market} long. Close it before changing the market or the account.`);
-      Object.assign(s, { address: want.address, market: want.market, view: null, leverage: DEFAULT_LEVERAGE });   // the risk of a leverage is another one on another market
+      Object.assign(s, { address: want.address, market: want.market, view: null, leverage: DEFAULT_LEVERAGE, ...(s.address !== want.address ? { arrived: s.spent, road: null, awaiting: [] } : {}) });   // money on another account is not here; the risk of a leverage is another one on another market
     }
     return s;
   }
@@ -51,6 +59,7 @@ export class Engine {
   info(type, more = {}) { return this.client.info({ type, user: this.who(), ...more }); }
 
   addFees(text) {
+    if (this.mode !== "dry") throw new Error("Pretend fees are for the dry run only. Here only USDC counts that arrived on Hyperliquid over the road.");
     const amount = usd(text);
     if (amount <= 0n || amount > 10_000n * 1_000_000n) throw new Error("Add between $0.01 and $10,000 of pretend fees.");
     return this.store.locked(() => { const s = this.load(); s.added += amount; s.note = `${dollars(amount)} of pretend fees added.`; this.refresh(s); this.store.save(s); return s; });
@@ -78,14 +87,29 @@ export class Engine {
     });
   }
 
+  /** Puts every new push of the road on file, and counts it once its credit stands on Hyperliquid. All of it is one save: a crash
+   *  before that only means doing it again, and what is on file is never looked at twice. */
+  async arrive(s) {
+    if (s.road !== this.arrivals.address) Object.assign(s, { road: this.arrivals.address, tripsSeen: await this.arrivals.count(), awaiting: [] });   // a new ledger does not know what older trips were spent on
+    for (const n = await this.arrivals.count(); s.tripsSeen < n; s.tripsSeen += 1) s.awaiting = [...s.awaiting, await this.arrivals.trip(s.tripsSeen)];
+    for (const t of s.awaiting) {
+      const hash = await this.arrivals.credit(t, s.credits); if (!hash) continue;
+      Object.assign(s, { arrived: s.arrived + t.amount, credits: [...s.credits, hash].slice(-1_000), awaiting: s.awaiting.filter((x) => x.n !== t.n) });
+      this.log(`${dollars(t.amount)} of fees arrived on Hyperliquid.`); this.hook("arrived"); this.store.save(s);
+    }
+  }
+  /** Before money is sent on its way: from here on the ledger knows which trips are new. */
+  begin() { return this.store.locked(async () => { const s = this.load(); await this.arrive(s); this.refresh(s); this.store.save(s); return s; }); }
+
   tick() { return this.store.locked(() => this.look()); }
   async look() {
     const s = this.load(), t = this.now();
     if (this.store.closeAsked) { s.closing = true; s.fails = 0; s.nextTry = 0; this.store.save(s); this.store.closeTaken(); }
-    const a = accrue(s, { deposit: this.user.deposit, aprBps: this.user.aprBps, speed: this.speed }, s.seen === null ? 0 : t - s.seen);
-    s.earned += a.add; s.carry = a.carry; s.seen = t;
-    this.store.save(s); this.hook("accrued");
-    try { await this.act(s); s.problem = null; }
+    let blind = null;
+    if (this.mode === "dry") { const a = accrue(s, { deposit: this.user.deposit, aprBps: this.user.aprBps, speed: this.speed }, s.seen === null ? 0 : t - s.seen); s.earned += a.add; s.carry = a.carry; }
+    else try { await this.arrive(s); } catch (e) { if (e?.crash) throw e; blind = `Cannot see whether new fees arrived: ${short(e)}`; }
+    s.seen = t; this.store.save(s); this.hook("accrued");
+    try { await this.act(s); s.problem = blind; }
     catch (e) { if (e?.crash) throw e; s.problem = short(e); this.log(`problem: ${s.problem}`); }
     this.refresh(s); this.store.save(s);
     return s;
@@ -353,7 +377,7 @@ export class Engine {
       time: this.now(), needMicro: need, markE8: mark,
       page: {
         mode: s.mode, user: s.user, market: s.market, speed: Number(this.speed), deposit: dollars(this.user.deposit), yearly: `${wire(this.user.aprBps, 2)}%`,
-        fees: dollars(s.earned + s.added), feesEarned: dollars(s.earned), feesAdded: dollars(s.added), spent: dollars(s.spent), unspent: dollars(unspent),
+        fees: dollars(feesOf(s)), pretend: this.mode === "dry", notCredited: s.awaiting.length ? dollars(s.awaiting.reduce((n, x) => n + x.amount, 0n)) : null, spent: dollars(s.spent), unspent: dollars(unspent),
         need: need === null ? null : dollars(need), progress: need ? Number((min(unspent, need) * 100n) / need) : 0,
         leverage: s.leverage, maxLeverage: m ? maxLeverage(m, LIMITS.minAim) : old?.page?.maxLeverage ?? null, margin: dollars(s.margin), liquidated: s.liquidated,
         liquidation: m ? (liq === null ? null : liq > 0n ? tick(liq) : "none") : s.size ? old?.page?.liquidation ?? null : null, liquidationFall: m && liq ? `${wire(fallBps(mark, liq) / 10n, 1)}%` : m || !s.size ? null : old?.page?.liquidationFall ?? null,

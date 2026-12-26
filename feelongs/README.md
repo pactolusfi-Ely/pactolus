@@ -1,7 +1,8 @@
 # Fee-funded longs (play money)
 
 The swap fees of a deposit are collected. Once they are enough for the exchange's $10 minimum they buy a little more of a HYPE long on
-Hyperliquid. The user picks the leverage, from 1x to 5x. It starts at 1x and is always isolated. **This is play money on Hyperliquid's testnet, and the fees are pretend.** It refuses any
+Hyperliquid. The user picks the leverage, from 1x to 5x. It starts at 1x and is always isolated. **This is play money on Hyperliquid's testnet.** In the dry run the fees
+are pretend; with real test orders only USDC counts that really arrived over the road. It refuses any
 other address, and its signatures are made for the testnet only.
 
 A long can lose money, up to all the fees put into it. The higher the leverage, the smaller the fall that does it. Past prices promise nothing.
@@ -17,7 +18,7 @@ prices. The first order comes after about a minute and a quarter. Stop with Ctrl
 Why BTC? On the testnet the HYPE price is often far from the real one it should follow (on 2026-12-26: 58.40 against 114). The bot
 buys nothing while that gap is over 2% (`maxOracleGapBps`, at most 1000 = 10%). BTC's gap was 0.04%.
 
-Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `pause`, `resume`, `close`. All of them mean the dry run unless
+Other commands: `node cli.js help`. `status`, `add-fees 12` (dry run only), `leverage 3`, `pause`, `resume`, `close`. All of them mean the dry run unless
 `--testnet` or `--elysium` is added.
 
 ## Leverage
@@ -80,7 +81,7 @@ Commands below ask for your key when they run (`--interactive`). Use a wallet th
 ### The road: USDC from Elysium to your Hyperliquid account
 
 `contracts/src/FeeRoad.sol`, one per account, at the same address on both chains. USDC sent to it on Elysium can only end up in that account's perp
-balance. It has no owner and no other way out, so the bot carries the money but never holds it. **Send it only USDC, and only the bridged USDC.**
+balance, unless you take it out yourself. The bot carries the money but never holds it. **Send it only the bridged USDC.**
 
     node cli.js road --elysium                  where it is, and how much is on the way
     node cli.js move --elysium --seconds 1500   carry it: leave Elysium, wait, claim on HyperEVM, hand over
@@ -90,9 +91,36 @@ balance. It has no owner and no other way out, so the bot carries the money but 
 - The Hyperliquid account must exist first. Circle's contract accepts money for an account that does not exist, and then nobody is credited.
   The road refuses that and keeps the USDC until the account is there.
 - Nothing is written down about a trip. Every look reads the chains, so after a crash just run it again. Anybody may push or claim; it always goes to you.
-- Not connected to the ledger yet: `add-fees` is still what the bot counts as fees.
+- **The safety exit.** `exit(token, to)` takes everything the road holds of one token on that chain (`0x000...0` is HYPE), also things sent there
+  by mistake. Only your account can call it, with its own key, on either chain. It asks no bridge, no Circle deposit contract and no Hyperliquid account.
+  You name the receiver, because an account that Circle has blocked cannot receive USDC itself. So whoever has your key has the money, as with any wallet.
+- `stop(true)` holds the road still on that chain until `stop(false)`. Without it, anybody could push before your exit gets through. That push still pays only you.
+- The exit cannot help with money that is inside the bridge (it comes to the road when it is claimed, and can leave there), when Circle blocks the
+  road itself or pauses USDC, or after Circle took it over.
+- Your account must be an ordinary wallet. A contract (a multisig, for example) may not exist on the other chain, and then nobody could use the exit there.
+- The first road (`0xa1ebb4E9...6b64`) has no exit. It is empty and not used any more; the program works out the new address from the new code.
 - `node contracts/road-check.mjs` asks the real testnets, without sending, whether a real withdrawal would be paid with our proof.
   `FORK=1 forge test --match-contract FeeRoadFork` in `contracts/` runs the contract against the real bridge and Circle contracts.
+
+### Vault fees: from your shares to the road
+
+`contracts/src/FeeBox.sol`, one per user, holds your shares of a Pactolus V9 HYPE/USDC vault and sends only what they **earn** to your road.
+
+    node cli.js fee-box VAULT --elysium     prints the command that deploys it; put its address into feeBox in config.json
+    node cli.js fees --elysium              your shares and the new fees
+
+Approve your shares to the box and call `park(shares)` with your wallet. From then on `move` and `run --elysium` collect too.
+
+- The bot can only say "collect now, and not for less than this". The vault pays out the fees with its own income function (the live Auto-buy uses the same one),
+  the HYPE of it is sold in the vault's pool, and the USDC can go only to your road.
+- The box has no function that turns parked shares into money. It also checks the vault's sum: if more shares were burned than the fees are worth, all of it is undone.
+- The sale needs a vault price under 15 minutes old, the pool within 1% of it, and a yes from the vault's second price key. It stops 1% lower. HYPE that does not fit waits in the box.
+- `leave(to)` gives you everything back at once, `take(token, to)` one thing. No bot, price or open vault is needed.
+- It collects from $0.50 and lets the USDC wait on the road for the $5 of a trip. An order needs $10 (at 5x about $2 of fees), so small fees simply wait.
+- Your shares can lose value when the price moves, with or without the box. Fees are not profit.
+
+**What counts as fees.** With real orders: every push the road wrote down on HyperEVM, once its credit stands in Hyperliquid's own record. Each push and each credit
+counts once. Your own deposits never count, nor trips from before the ledger was made (nobody knows what those were spent on). If a credit cannot be matched it is not used.
 
 ### What the contract allows
 
@@ -133,8 +161,8 @@ balance. It has no owner and no other way out, so the bot carries the money but 
 ## How it works
 
 - `rules.js` decides, with whole numbers only. `engine.js` does it. `sign.js` signs. `exchange.js` talks to the testnet. `paper.js` is
-  the pretend account. `store.js` is the ledger on disk. `elysium.js` talks to the contract. `server.js` and `page/` are the page.
-- Pretend income: `depositUsd` x `assumedYearlyPct`, times `--speed`. It only grows while the bot runs.
+  the pretend account. `store.js` is the ledger on disk. `elysium.js` talks to the contract. `road.js` carries the USDC and counts what arrived. `fees.js` collects from the vault. `server.js` and `page/` are the page.
+- Pretend income (dry run): `depositUsd` x `assumedYearlyPct`, times `--speed`. It only grows while the bot runs.
 - Never twice: an order is written to disk with its own id before it is sent once. Afterwards the exchange is asked what became of it.
   An order nobody knows is given up only when its expiry has long passed.
 - Each look compares the long with the exchange. Two differences in a row stop the bot until you press Resume.
@@ -145,18 +173,20 @@ balance. It has no owner and no other way out, so the bot carries the money but 
 - One bot per user; each needs its own agent key.
 - The page is served to this computer only. Its buttons check Host, Origin and a header of their own, so other websites cannot press them.
 
-## Not solved: real fees
+## Not solved
 
-Fees are earned on Elysium, the long is on Hyperliquid. Nothing here moves money between the two. Before any of this could use real fees
-these need an answer: who moves them and with whose permission, what the bridge costs next to a $10 order, how long it takes, what
-happens when it stops half way, and how the money comes back after a close. The test account's own test USDC pays for the orders here;
-the pretend fees only decide when and how much.
+- Nothing here is audited, and nothing is made for real money. Mainnet needs other addresses, a wait of about 24 hours per trip, and its own review.
+- There is no Pactolus vault on the testnet. The box is tested against the real vault on a local copy of mainnet, not with a live one.
+- What a sale of the long brings stays on Hyperliquid. Nothing carries it back to Elysium.
+- A credit is matched by sender, receiver, amount and time, because Circle's credits carry no number of ours.
 
 ## Tests
 
     npm test
     cd contracts && forge test
 
+`FORK=1 forge test --match-contract 'FeeBoxLive|FeeRoadFork' -j 3` runs the box against the real live V9 vault, and the road against the real bridge and Circle, on local
+copies of the chains. Nothing is sent. The keeper's keys, the trades and the time are pretended there. In `npm test` the vault, its pool, the bridge and Circle are stand-ins.
 The tests of the Elysium way run the real contract on a local chain (anvil), with stand-ins for Elysium's system contracts and the fake exchange behind
 them. Without Foundry they are skipped. The orders' bytes are compared with a published example of the testnet's own encoder.
 They run against a fake exchange on this computer. Signatures are compared with the published vectors of Hyperliquid's Python SDK.

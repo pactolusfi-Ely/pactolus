@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 interface IERC20 {
     function balanceOf(address who) external view returns (uint256);
     function approve(address spender, uint256 amount) external returns (bool);
+    function transfer(address to, uint256 amount) external returns (bool);
 }
 
 interface IRouter {
@@ -21,7 +22,13 @@ interface ICircleDeposit {
 /// @notice One per account, at the same address on both chains (CREATE2 through the usual deployer, salt 0).
 ///         - On Elysium `push` sends all its USDC to itself on HyperEVM, through Elysium's own bridge.
 ///         - On HyperEVM `push` hands all its USDC to Circle's deposit contract, for `account`'s perp balance.
-///         Anybody may push. There is no owner, no setting, no upgrade and no other way out. Send it nothing but USDC.
+///         Anybody may push, and a push can only pay `account`. There is no owner, no bot and no upgrade.
+///
+///         IF THE WAY IS BLOCKED (Circle refuses the account or changes its contract, the bridge refuses, the Hyperliquid account
+///         never comes to exist) `account` itself, and nobody else, can `exit`: everything of one token leaves to an address it names.
+///         It names one because a blocked account cannot receive USDC itself. The name stands in the account's own transaction, so it
+///         takes the account's key to choose it, the same key that owns the money at the end of the road anyway.
+///         `stop` holds the road still, so that no stranger's push gets in between.
 contract FeeRoad {
     uint256 internal constant ELYSIUM = 99801;
     uint256 internal constant HYPER_EVM = 998;
@@ -41,29 +48,48 @@ contract FeeRoad {
     address public immutable account;
     /// @notice All USDC pushed on this chain so far.
     uint256 public moved;
+    /// @notice While true nothing is pushed on this chain. Only `account` changes it.
+    bool public stopped;
+
+    struct Trip {
+        uint128 amount;
+        uint64 time;
+    }
+
+    /// @notice Every push on this chain. On HyperEVM the bot's books are made from these: each one counts once.
+    Trip[] public trips;
 
     /// @param trip on Elysium the bridge's number of the withdrawal, 0 on HyperEVM
     event Moved(uint256 amount, uint256 trip);
+    event Exited(address indexed token, address indexed to, uint256 amount);
+    event Stopped(bool stopped);
 
     error WrongChain();
     error BadAccount();
     error TooLittle();
     error NoAccountYet();
     error NotMoved();
+    error NotAccount();
+    error IsStopped();
+    error BadReceiver();
+    error NotPaid();
 
     constructor(address account_) {
         if (block.chainid != ELYSIUM && block.chainid != HYPER_EVM) revert WrongChain();
         // the ones Circle's contract refuses: money for them could never leave
         if (account_ == address(0) || account_ == address(CIRCLE) || account_ == USDC_SYSTEM) revert BadAccount();
+        // A contract on Elysium cannot sign for a Hyperliquid account, and may not exist on HyperEVM to call `exit` there.
+        if (block.chainid == ELYSIUM && _isContract(account_)) revert BadAccount();
         account = account_;
     }
 
     /// @notice Sends everything one step on.
     function push() external returns (uint256 amount) {
+        if (stopped) revert IsStopped();
         if (block.chainid == ELYSIUM) {
             amount = ELYSIUM_USDC.balanceOf(address(this));
             if (amount < MIN_TRIP) revert TooLittle();
-            moved += amount;
+            _note(amount);
             bytes memory trip = ROUTER.outboundTransfer(address(USDC), address(this), amount, 0, 0, "");
             if (ELYSIUM_USDC.balanceOf(address(this)) != 0) revert NotMoved();
             emit Moved(amount, abi.decode(trip, (uint256)));
@@ -72,7 +98,7 @@ contract FeeRoad {
             if (amount == 0) revert TooLittle();
             // Circle takes a deposit for an account that does not exist, and then nobody is credited (seen on the testnet).
             if (!_exists(account)) revert NoAccountYet();
-            moved += amount;
+            _note(amount);
             USDC.approve(address(CIRCLE), amount);
             CIRCLE.depositFor(account, amount, PERPS);
             if (USDC.balanceOf(address(this)) != 0) revert NotMoved();
@@ -80,6 +106,52 @@ contract FeeRoad {
         } else {
             revert WrongChain();
         }
+    }
+
+    function tripCount() external view returns (uint256) {
+        return trips.length;
+    }
+
+    // ---- only `account`, on this chain ----
+
+    modifier onlyAccount() {
+        if (msg.sender != account) revert NotAccount();
+        _;
+    }
+
+    /// @notice The safety exit. Takes all this road holds of `token` on this chain; address(0) is HYPE. It asks nobody else: no
+    ///         bridge, no Circle deposit contract, no Hyperliquid account. It works while the road is stopped too.
+    function exit(address token, address to) external onlyAccount returns (uint256 amount) {
+        if (to == address(0) || to == address(this)) revert BadReceiver();
+        amount = token == address(0) ? address(this).balance : IERC20(token).balanceOf(address(this));
+        if (amount == 0) revert TooLittle();
+        bool ok;
+        bytes memory out;
+        if (token == address(0)) {
+            (ok,) = to.call{value: amount}("");
+        } else {
+            (ok, out) = token.call(abi.encodeCall(IERC20.transfer, (to, amount)));
+            ok = ok && (out.length == 0 || (out.length >= 32 && abi.decode(out, (uint256)) == 1)); // some tokens answer nothing
+        }
+        if (!ok) revert NotPaid();
+        emit Exited(token, to, amount);
+    }
+
+    /// @notice Holds the road still on this chain, or lets it go on.
+    function stop(bool yes) external onlyAccount {
+        stopped = yes;
+        emit Stopped(yes);
+    }
+
+    function _note(uint256 amount) internal {
+        moved += amount;
+        trips.push(Trip(uint128(amount), uint64(block.timestamp)));
+    }
+
+    /// @dev a wallet that only borrows code (EIP-7702) still has its key and counts as a wallet
+    function _isContract(address who) internal view returns (bool) {
+        bytes memory code = who.code;
+        return code.length != 0 && !(code.length == 23 && code[0] == 0xef && code[1] == 0x01 && code[2] == 0x00);
     }
 
     function _exists(address who) internal view returns (bool) {

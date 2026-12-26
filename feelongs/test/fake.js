@@ -7,6 +7,7 @@ import { recoverTypedDataAddress, serializeSignature } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 import { Client } from "../exchange.js";
 import { Engine } from "../engine.js";
+import { Arrivals } from "../road.js";
 import { PaperAccount } from "../paper.js";
 import { e8, readConfig, usd, wire } from "../rules.js";
 import { accountOf, actionHash, typedAgent } from "../sign.js";
@@ -40,6 +41,7 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
     if (q.type === "l2Book") return { coin: q.coin, time: w.t, levels: [level(w.market.bids), level(w.market.asks)] };
     if (q.type === "userRole") return q.user === w.agent ? { role: "agent", data: { user: USER } } : { role: "missing" };
     if (q.user !== USER) return {};
+    if (q.type === "userNonFundingLedgerUpdates") return w.credits.filter((c) => c.time >= q.startTime);
     if (q.type === "orderStatus" && w.statusUnknown > 0) { w.statusUnknown -= 1; return { status: "unknownOid" }; }
     if (q.type === "userFillsByTime" && w.noFills > 0) { w.noFills -= 1; return []; }
     return paper.info(q, m());
@@ -60,11 +62,19 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
     res.end(JSON.stringify(a));
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  // The road as HyperEVM shows it, and Hyperliquid's record of what came in. w.trip: a push, w.credit: the deposit that belongs to it.
+  w.trips = []; w.credits = []; let hashes = 0;
+  w.trip = (amount) => { w.trips.push([usd(amount), BigInt(Math.floor(w.t / 1000))]); };
+  w.credit = (amount, more = {}, time = w.t) => { w.credits.push({ time, hash: `0x${(hashes += 1).toString(16).padStart(64, "0")}`, delta: { type: "send", user: "0x0b80659a4076e9e93c7dbe0f10675a16a3e5c206", destination: USER, sourceDex: "spot", destinationDex: "", token: "USDC", amount, ...more } }); };
+  const evm = { there: async () => true, read: async (_, name, [i] = []) => { if (w.blind) throw new Error("HyperEVM is down"); return name === "tripCount" ? BigInt(w.trips.length) : w.trips[Number(i)]; } };
+  w.arrivals = (more = {}) => new Arrivals({ hyper: evm, api: new Client({ url: w.url, account, local: true, timeoutMs: 300 }), account: USER, now, ...more });
   const dir = mkdtempSync(join(tmpdir(), "feelongs-")), url = `http://127.0.0.1:${server.address().port}`;
   w.deliverLate = () => exchange(w.late);
   w.store = new Store(dir, "x"); w.dir = dir; w.cfg = cfg; w.url = url;
   // A new engine is a restart: only the files stay
-  w.start = (more = {}) => new Engine({ store: new Store(dir, "x"), client: new Client({ url, account, local: true, timeoutMs: 300 }), cfg, user: cfg.users[0], mode: "testnet", now, sleep: async () => { w.t += 400; }, ...more });
+  // addFees here means: that much came over the road
+  const real = (e) => { if (e.mode !== "dry") e.addFees = async (amount) => { await e.begin(); w.trip(amount); w.credit(amount); }; return e; };
+  w.start = (more = {}) => real(new Engine({ arrivals: w.arrivals(), store: new Store(dir, "x"), client: new Client({ url, account, local: true, timeoutMs: 300 }), cfg, user: cfg.users[0], mode: "testnet", now, sleep: async () => { w.t += 400; }, ...more }));
   w.price = (p, spread = 0.0002) => { const n = Number(p); Object.assign(w.market, { mark: p, oracle: p, bids: [[wire(e8((n * (1 - spread)).toFixed(3))), "100"]], asks: [[wire(e8((n * (1 + spread)).toFixed(3))), "100"]] }); };
   w.end = () => { server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); };
   w.held = () => wire(paper.size("HYPE"));

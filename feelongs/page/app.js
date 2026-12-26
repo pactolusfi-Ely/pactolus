@@ -36,7 +36,8 @@ function draw() {
     $("set").textContent = ask ? `Yes, use ${ask.leverage}x` : "Set"; $("set").className = ask ? "danger" : "";
     if (open) { ask = null; typed = false; $("risk").textContent = "Leverage can only be changed while no long is open. Close it first."; }
     else if ($("risk").textContent.startsWith("Leverage can only")) $("risk").textContent = "";
-    $("pace").textContent = `Pretend income: ${p.deposit} deposited at an assumed ${p.yearly} a year${p.speed > 1 ? `, sped up ${p.speed.toLocaleString("en")} times` : ""}. This is no promise.`;
+    if (!p.pretend) { $("kind").textContent = "Only vault fees that arrived on Hyperliquid count here."; $("fees-label").textContent = "Arrived so far"; }
+    $("pace").textContent = !p.pretend ? (p.notCredited ? `${p.notCredited} more is handed over but not on the account yet.` : "Fees need at least $5 for a trip from Elysium and take a while.") : `Pretend income: ${p.deposit} deposited at an assumed ${p.yearly} a year${p.speed > 1 ? `, sped up ${p.speed.toLocaleString("en")} times` : ""}. This is no promise.`;
     $("trades").replaceChildren(...(p.trades.length ? p.trades : [null]).map((t) => {
       const li = document.createElement("li");
       li.textContent = t ? `${new Date(t.time).toLocaleString()}: ${({ buy: "bought", close: "sold", liquidated: "liquidated" })[t.kind]} ${t.size} ${p.market} at ${t.price} (${t.dollars})` : "None yet.";

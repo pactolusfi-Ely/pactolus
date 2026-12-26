@@ -7,7 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { generatePrivateKey } from "viem/accounts";
 import { Client, testnetOnly } from "./exchange.js";
 import { ElysiumClient, RPC } from "./elysium.js";
-import { Chain, HYPER_RPC, MIN_TRIP, Road, roadText } from "./road.js";
+import { Fees, carry, feesText } from "./fees.js";
+import { Arrivals, Chain, HYPER_RPC, MIN_TRIP, Road, roadOf, roadText } from "./road.js";
 import { Engine } from "./engine.js";
 import { MARKETS, readConfig } from "./rules.js";
 import { PaperAccount, PaperClient } from "./paper.js";
@@ -15,11 +16,11 @@ import { accountOf } from "./sign.js";
 import { Store, writeSafely } from "./store.js";
 import { serve } from "./server.js";
 
-const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet. The fees are pretend.
+const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet.
 
   node cli.js run          the bot, and a page on http://127.0.0.1:4317
   node cli.js status       what it has and what it waits for
-  node cli.js add-fees 12  add $12 of pretend fees
+  node cli.js add-fees 12  add $12 of pretend fees (dry run only; real orders use only money that arrived)
   node cli.js pause        buy nothing more
   node cli.js resume       go on
   node cli.js leverage 3   show the risk of 3x; add --yes to use it. 1x to 5x, or less where the
@@ -29,8 +30,10 @@ const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet. The fees are pr
 
   node cli.js box          how to deploy your contract (with --elysium)
   node cli.js agent        who signs for your contract, to approve (with --elysium)
+  node cli.js fee-box 0x.. how to deploy the box that holds your shares of that vault (with --elysium)
+  node cli.js fees         your fee box and the new fees in it (with --elysium)
   node cli.js road         where USDC for your Hyperliquid account is on its way from Elysium (with --elysium)
-  node cli.js move         carry it one step on, or keep going for a while with --seconds 1500 (with --elysium)
+  node cli.js move         collect the fees and carry them one step on, or keep going for a while with --seconds 1500 (with --elysium)
 
   --elysium      real orders on the testnet with test money, sent through your own contract on
                  Elysium's testnet. The bot can only buy; leverage, close and allowance are set
@@ -64,7 +67,7 @@ function lines(s, paused) {
   const p = s.view?.page; if (!p) return "Nothing yet. Start it with: node cli.js run";
   return [
     `PLAY MONEY, Hyperliquid testnet${p.mode === "dry" ? " (dry run: pretend fills at live testnet prices, liquidation only approximate)" : ""}`,
-    `Pretend fees     ${p.fees} collected, ${p.spent} used, ${p.unspent} left`,
+    `${p.pretend === false ? "Fees arrived     " : "Pretend fees     "}${p.fees}${p.pretend === false ? "" : " collected"}, ${p.spent} used, ${p.unspent} left${p.notCredited ? `, ${p.notCredited} handed over but not seen on the account yet` : ""}`,
     `Next order       ${p.need ? `${p.progress}% of about ${p.need}` : "no price yet"}`,
     `Long             ${p.size} ${p.market}, ${p.leverage ?? 1}x${p.entry ? `, average entry ${p.entry}` : ""}, price now ${p.mark ?? "-"}`,
     `Worth            ${p.value ?? "-"}, with ${p.margin ?? p.value} of fees in it (limit ${p.limit} of fees)`,
@@ -85,7 +88,7 @@ function loadKey(path) {
 export async function main(argv, { dir = join(HERE, "data"), out = console.log } = {}) {
   const o = readArgs(argv), [cmd = "help", arg] = o.words;
   if (cmd === "help") return out(HELP);
-  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent", "road", "move"].includes(cmd) || o.words.length > (["add-fees", "leverage"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
+  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent", "road", "move", "fees", "fee-box"].includes(cmd) || o.words.length > (["add-fees", "leverage", "fee-box"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
   const raw = JSON.parse(readFileSync(join(HERE, "config.json"), "utf8"));
   const mode = o.elysium ? "elysium" : o.testnet ? "testnet" : "dry";
   const plain = readConfig(raw), url = testnetOnly(plain.exchange), user = o.user ? plain.users.find((u) => u.id === o.user) : plain.users[0];
@@ -114,25 +117,35 @@ export async function main(argv, { dir = join(HERE, "data"), out = console.log }
   }
   if (cmd === "agent") { const who = await elysium().agent(); return out(who ? `This address signs for your contract. It can trade on your account but not withdraw:\n${who}` : "No answer yet. Call ask() in your contract, wait a minute, and try again. See README.md."); }
 
-  if (cmd === "road" || cmd === "move") {
-    if (mode !== "elysium") throw new Error("The road starts on Elysium: add --elysium.");
-    const bot = cmd === "move" ? loadKey(keyFile) : null, say = (t) => out(`${new Date().toISOString().slice(11, 19)}  ${t}`);
+  const roadAt = (bot, say) => {
     const road = new Road({ elysium: new Chain({ rpc: RPC, id: 99801, bot }), hyper: new Chain({ rpc: HYPER_RPC, id: 998, bot }), api: new Client({ url }), account: user.address, log: say });
-    if (cmd === "road") return out(roadText(await road.look()));
-    // The ledger's lock: the same key sends the orders, and two transactions at once would get in each other's way.
-    for (const end = Date.now() + Number(o.seconds ?? 0) * 1000; ;) {
-      let r = null; try { r = await store.locked(() => road.step()); } catch (e) { if (!o.seconds) throw e; say(`problem: ${String(e.message).slice(0, 200)}`); }
-      if (r && !r.waiting.length && r.onHyperEvm === 0n && r.onElysium < MIN_TRIP || Date.now() + 20_000 > end) return out(`\n${roadText(r ?? await road.look())}`);
-      await sleep(20_000);
-    }
+    return { road, fees: user.feeBox ? new Fees({ road, box: user.feeBox, log: say }) : null };
+  };
+  if (["road", "move", "fees", "fee-box"].includes(cmd) && mode !== "elysium") throw new Error("The road starts on Elysium: add --elysium.");
+  if (cmd === "fee-box") {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(arg ?? "") || !user.address) throw new Error("Give the vault's address, and put your account (address) into config.json first.");
+    return out(`Your fee box on Elysium's testnet. OWNER owns the shares in it and is the Hyperliquid account the fees go to.\nIts road will be ${roadOf(user.address)}\n\n  OWNER=${user.address} VAULT=${arg} BOT=${loadKey(keyFile).address} contracts/deploy-fees.sh --broadcast --interactive`);
   }
+  if (cmd === "fees") { const { fees } = roadAt(null); if (!fees) throw new Error("Put your fee box (feeBox) into config.json first. See: node cli.js fee-box"); return out(feesText(await fees.look())); }
+  if (cmd === "road") return out(roadText(await roadAt(null).road.look()));
 
   let logged = "";
   const log = (t) => { logged = t; out(`${new Date().toISOString().slice(11, 19)}  ${t}`); };
   const make = (trades) => {
     const client = mode === "elysium" ? elysium() : mode === "testnet" ? new Client({ url, account: trades ? loadKey(keyFile) : null }) : new PaperClient(new Client({ url }), new PaperAccount({ file: join(dir, `${mode}-${user.id}.exchange.json`) }));
-    return new Engine({ store, client, cfg, user, mode, speed: BigInt(o.speed ?? 1), log });
+    const arrivals = mode === "dry" || !user.address ? null : new Arrivals({ hyper: new Chain({ rpc: HYPER_RPC, id: 998 }), api: new Client({ url }), account: user.address, cacheMs: 30_000 });
+    return new Engine({ store, client, arrivals, cfg, user, mode, speed: BigInt(o.speed ?? 1), log });
   };
+  if (cmd === "move") {
+    const say = (t) => out(`${new Date().toISOString().slice(11, 19)}  ${t}`), { road, fees } = roadAt(loadKey(keyFile), say);
+    await make(false).begin();                                 // the ledger must know which trips are new
+    // The ledger's lock: the same key sends the orders, and two transactions at once would get in each other's way.
+    for (const end = Date.now() + Number(o.seconds ?? 0) * 1000; ;) {
+      let r = null; try { r = await store.locked(() => carry({ road, fees })); } catch (e) { if (!o.seconds) throw e; say(`problem: ${String(e.message).slice(0, 200)}`); }
+      if (r && !r.waiting.length && r.onHyperEvm === 0n && r.onElysium < MIN_TRIP || Date.now() + 20_000 > end) { await make(false).begin(); return out(`\n${fees?.note ? `${fees.note}\n` : ""}${roadText(r ?? await road.look())}`); }
+      await sleep(20_000);
+    }
+  }
   if (cmd === "add-fees") { if (!arg) throw new Error("How much? For example: node cli.js add-fees 12"); const s = await make(false).addFees(arg); return out(s.note); }
   if (cmd === "leverage") {
     const e = make(false); if (arg === undefined) return out(`Leverage is ${e.load().leverage}x. To change it: node cli.js leverage 3`);
@@ -154,12 +167,17 @@ export async function main(argv, { dir = join(HERE, "data"), out = console.log }
   const status = () => { const s = store.load(); return { page: s?.view?.page ?? null, time: s?.view?.time ?? null, paused: store.paused, closeAsked: store.closeAsked }; };
   const server = o["no-page"] ? null : await serve({ port: Number(o.port ?? 4317), status, actions: { pause: () => store.pause(), resume: async () => { await engine.resume(); wake(); }, close: () => { store.askClose(); wake(); }, leverage: ({ leverage, confirm }) => engine.setLeverage(leverage, confirm === leverage) } });
   out(`PLAY MONEY, Hyperliquid testnet. ${mode === "dry" ? "Dry run: live testnet prices, pretend fills, no key." : mode === "elysium" ? "Real orders with TEST money, through your contract on Elysium's testnet." : "Real orders with TEST money."}${server ? `\nPage: http://127.0.0.1:${server.address().port}   Stop: Ctrl+C` : ""}`);
+  const way = mode === "elysium" && user.feeBox ? roadAt(loadKey(keyFile), log) : null; let next = 0, trouble = "";
   const until = o.seconds ? Date.now() + Number(o.seconds) * 1000 : Infinity;
   for (let said = ""; !over && Date.now() < until;) {
     // A ledger that cannot be read or written ends the program: looking away would be worse
     const s = await engine.tick(), now = `${s.note}${s.problem ? ` (${s.problem})` : ""}`;
     if (now !== said && now !== logged) log(now);
     said = now;
+    if (way && !over && Date.now() >= next) {                  // once a minute: fees into the road, and what is on the road one step on
+      next = Date.now() + 60_000; let t = ""; try { await store.locked(() => carry(way)); } catch (e) { t = String(e?.message ?? e).slice(0, 200); }
+      if (t && t !== trouble) log(`fees: ${t}`); trouble = t;
+    }
     if (!over) await new Promise((ok) => { const t = setTimeout(ok, Math.min(cfg.tickMs, Math.max(0, until - Date.now()))); wake = () => { clearTimeout(t); ok(); }; });
   }
   if (server) { server.closeAllConnections(); server.close(); }

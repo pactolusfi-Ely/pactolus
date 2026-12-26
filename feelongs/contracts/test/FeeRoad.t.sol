@@ -24,6 +24,20 @@ contract Token {
         return true;
     }
 
+    /// a token's issuer can refuse somebody, as Circle can
+    mapping(address => bool) public blocked;
+
+    function block_(address who, bool yes) external {
+        blocked[who] = yes;
+    }
+
+    function transfer(address t, uint256 n) external returns (bool) {
+        require(!blocked[msg.sender] && !blocked[t], "blocked");
+        balanceOf[msg.sender] -= n;
+        balanceOf[t] += n;
+        return true;
+    }
+
     function burn(address f, uint256 n) external {
         balanceOf[f] -= n;
     }
@@ -73,6 +87,18 @@ contract Exists {
 
     fallback(bytes calldata d) external returns (bytes memory) {
         return abi.encode(known[abi.decode(d, (address))]);
+    }
+}
+
+contract Pusher {
+    FeeRoad immutable road;
+
+    constructor(FeeRoad r) {
+        road = r;
+    }
+
+    receive() external payable {
+        road.push();
     }
 }
 
@@ -193,6 +219,170 @@ contract FeeRoadTest is Test {
         }
     }
 
+    // ---- the safety exit ----
+
+    function _exit(address token, address to) internal returns (uint256) {
+        vm.prank(user);
+        return road.exit(token, to);
+    }
+
+    function test_exit_when_the_bridge_refuses() public {
+        Token(EL).mint(address(road), 7e6);
+        vm.etch(ROUTER, hex"fd"); // every call fails
+        vm.expectRevert();
+        road.push();
+        assertEq(_exit(EL, user), 7e6);
+        assertEq(Token(EL).balanceOf(user), 7e6);
+        assertEq(road.moved(), 0);
+        assertEq(road.tripCount(), 0); // what left by the exit is no trip
+    }
+
+    function test_exit_with_less_than_a_trip() public {
+        Token(EL).mint(address(road), 1);
+        assertEq(_exit(EL, user), 1);
+    }
+
+    function test_exit_on_hyperevm_when_circle_is_gone_or_the_account_never_comes() public {
+        vm.chainId(998);
+        Token(HY).mint(address(road), 7e6);
+        vm.expectRevert(FeeRoad.NoAccountYet.selector);
+        road.push();
+        _known(true);
+        Circle(CIRCLE).pause(true);
+        vm.expectRevert("Pausable: paused");
+        road.push();
+        vm.etch(CIRCLE, "");
+        vm.expectRevert();
+        road.push();
+        assertEq(_exit(HY, user), 7e6);
+        assertEq(road.tripCount(), 0);
+    }
+
+    function test_a_blocked_account_names_somebody_else() public {
+        vm.chainId(998);
+        Token(HY).mint(address(road), 7e6);
+        Token(HY).block_(user, true);
+        vm.prank(user);
+        vm.expectRevert(FeeRoad.NotPaid.selector);
+        road.exit(HY, user);
+        address other = makeAddr("another wallet");
+        _exit(HY, other);
+        assertEq(Token(HY).balanceOf(other), 7e6);
+    }
+
+    /// Whoever calls and wherever it is: only the account gets out, and for everybody else nothing moves.
+    function testFuzz_only_the_account_exits(address who, address to, uint64 n, bool there) public {
+        vm.assume(who != user && n > 0);
+        address usdc = there ? HY : EL;
+        vm.chainId(there ? 998 : 99801);
+        Token(usdc).mint(address(road), n);
+        vm.deal(address(road), 1 ether);
+        vm.startPrank(who);
+        vm.expectRevert(FeeRoad.NotAccount.selector);
+        road.exit(usdc, to);
+        vm.expectRevert(FeeRoad.NotAccount.selector);
+        road.exit(address(0), to);
+        vm.expectRevert(FeeRoad.NotAccount.selector);
+        road.stop(true);
+        vm.stopPrank();
+        assertEq(Token(usdc).balanceOf(address(road)), n);
+        assertEq(address(road).balance, 1 ether);
+    }
+
+    function test_exit_takes_stray_hype_and_other_tokens() public {
+        vm.deal(address(road), 1 ether); // a bridge refund arrives without a call
+        assertEq(_exit(address(0), stranger), 1 ether);
+        assertEq(stranger.balance, 1 ether);
+        Token stray = new Token();
+        stray.mint(address(road), 5);
+        assertEq(_exit(address(stray), user), 5);
+        vm.startPrank(user);
+        vm.expectRevert(FeeRoad.TooLittle.selector);
+        road.exit(address(0), user);
+        stray.mint(address(road), 5);
+        vm.expectRevert(FeeRoad.BadReceiver.selector);
+        road.exit(address(stray), address(0));
+        vm.expectRevert(FeeRoad.BadReceiver.selector);
+        road.exit(address(stray), address(road));
+        vm.stopPrank();
+    }
+
+    function test_exit_does_not_believe_a_token_that_says_no() public {
+        Token(EL).mint(address(road), 7e6);
+        vm.mockCall(EL, abi.encodeWithSignature("transfer(address,uint256)"), abi.encode(false));
+        vm.prank(user);
+        vm.expectRevert(FeeRoad.NotPaid.selector);
+        road.exit(EL, user);
+        vm.mockCall(EL, abi.encodeWithSignature("transfer(address,uint256)"), hex"01"); // garbage
+        vm.prank(user);
+        vm.expectRevert(FeeRoad.NotPaid.selector);
+        road.exit(EL, user);
+    }
+
+    /// A stranger's push gets in first: the money is a step further and can still get out there, or it is on the account.
+    function test_a_push_before_the_exit_loses_nothing_and_stop_ends_the_race() public {
+        Token(EL).mint(address(road), 7e6);
+        vm.prank(stranger);
+        road.push();
+        vm.prank(user);
+        vm.expectRevert(FeeRoad.TooLittle.selector);
+        road.exit(EL, user);
+        vm.chainId(998);
+        Token(HY).mint(address(road), 7e6); // it lands here
+        _known(true);
+        vm.prank(user);
+        road.stop(true);
+        vm.prank(stranger);
+        vm.expectRevert(FeeRoad.IsStopped.selector);
+        road.push();
+        assertEq(_exit(HY, user), 7e6); // works while stopped
+        vm.prank(user);
+        road.stop(false);
+        Token(HY).mint(address(road), 6e6);
+        vm.prank(stranger);
+        road.push();
+        assertEq(Circle(CIRCLE).credited(user), 6e6);
+    }
+
+    /// The receiver of the exit pushes in between: every cent is still in one place.
+    function test_a_receiver_that_calls_back() public {
+        Token(EL).mint(address(road), 7e6);
+        vm.deal(address(road), 1 ether);
+        Pusher p = new Pusher(road);
+        _exit(address(0), address(p));
+        assertEq(address(p).balance, 1 ether);
+        assertEq(road.moved(), 7e6);
+        assertEq(Token(EL).balanceOf(address(road)), 0);
+    }
+
+    function test_every_push_is_written_down() public {
+        vm.chainId(998);
+        _known(true);
+        for (uint256 i = 1; i < 4; i++) {
+            vm.warp(1000 * i);
+            Token(HY).mint(address(road), i * 1e6);
+            road.push();
+            (uint128 amount, uint64 time) = road.trips(i - 1);
+            assertEq(amount, i * 1e6);
+            assertEq(time, 1000 * i);
+        }
+        assertEq(road.tripCount(), 3);
+        assertEq(road.moved(), 6e6);
+    }
+
+    function test_a_contract_account_is_refused_on_elysium_a_wallet_with_borrowed_code_is_not() public {
+        address safe = address(new Token());
+        vm.expectRevert(FeeRoad.BadAccount.selector);
+        new FeeRoad(safe);
+        vm.etch(user, abi.encodePacked(hex"ef0100", address(safe)));
+        new FeeRoad(user);
+        vm.etch(user, abi.encodePacked(hex"ef0200", address(safe)));
+        vm.expectRevert(FeeRoad.BadAccount.selector);
+        new FeeRoad(user);
+        vm.chainId(998);
+        new FeeRoad(safe); // here money may already be waiting for it, and it can call exit itself
+    }
+
     function test_no_native_coin_and_nothing_else() public {
         vm.deal(address(this), 1 ether);
         (bool ok,) = address(road).call{value: 1}("");
@@ -231,6 +421,14 @@ contract FeeRoadForkTest is Test {
         road.push();
         assertEq(USDC.balanceOf(CIRCLE) - before, 7e6);
         assertEq(USDC.balanceOf(address(road)), 0);
+
+        // and the exit, with the real USDC, also to somebody else
+        vm.prank(GATEWAY);
+        (ok,) = address(USDC).call(abi.encodeWithSignature("transfer(address,uint256)", address(road), 6e6));
+        assertTrue(ok);
+        vm.prank(ACCOUNT);
+        road.exit(address(USDC), address(0xBEEF00000000000000001234567));
+        assertEq(USDC.balanceOf(address(0xBEEF00000000000000001234567)), 6e6);
     }
 
     event SendAsset(address indexed coreRecipient, uint64 coreAmount, uint32 destinationDex);
@@ -246,5 +444,97 @@ contract FeeRoadForkTest is Test {
         assertEq(road.push(), 7e6);
         assertEq(IERC20(EL).balanceOf(address(road)), 0);
         assertEq(road.moved(), 7e6);
+
+        vm.prank(ELYSIUM_GATEWAY);
+        (ok,) = EL.call(abi.encodeWithSignature("bridgeMint(address,uint256)", address(road), 3e6));
+        assertTrue(ok);
+        vm.prank(ACCOUNT);
+        road.exit(EL, address(0xBEEF00000000000000001234567));
+        assertEq(IERC20(EL).balanceOf(address(0xBEEF00000000000000001234567)), 3e6);
+    }
+}
+
+/// Random sequences by everybody on both chains. HyperEVM and Elysium are one road here, switched by the chain id.
+contract RoadHandler is Test {
+    address constant EL = 0x7D29d8047B905000459c0E80c34a26CeedcB47b2;
+    address constant HY = 0x2B3370eE501B4a559b57D449569354196457D8Ab;
+    FeeRoad public road;
+    address public user;
+    address public out = makeAddr("out");
+    uint256 public put;
+    uint256 public stolen;
+
+    constructor(FeeRoad r, address u) {
+        (road, user) = (r, u);
+    }
+
+    function _side(bool there) internal returns (address) {
+        vm.chainId(there ? 998 : 99801);
+        return there ? HY : EL;
+    }
+
+    function give(uint64 n, bool there) external {
+        Token(_side(there)).mint(address(road), n);
+        put += n;
+    }
+
+    function push(address who, bool there) external {
+        _side(there);
+        vm.prank(who);
+        try road.push() {} catch {}
+    }
+
+    function exit(address who, address to, bool there, bool asUser) external {
+        address t = _side(there);
+        if (asUser) (who, to) = (user, out);
+        vm.prank(who);
+        try road.exit(t, to) {
+            if (who != user) stolen++;
+        } catch {}
+    }
+
+    function stop(address who, bool yes, bool asUser) external {
+        vm.prank(asUser ? user : who);
+        try road.stop(yes) {
+            if (!asUser && who != user) stolen++;
+        } catch {}
+    }
+}
+
+contract FeeRoadInvariantTest is Test {
+    RoadHandler h;
+    address constant EL = 0x7D29d8047B905000459c0E80c34a26CeedcB47b2;
+    address constant HY = 0x2B3370eE501B4a559b57D449569354196457D8Ab;
+    address constant CIRCLE = 0x0B80659a4076E9E93C7DbE0f10675A16a3e5C206;
+    address constant ROUTER = 0x89659883a9d980925733B0A698F117AAb65ac718;
+
+    function setUp() public {
+        vm.etch(EL, type(Token).runtimeCode);
+        vm.etch(HY, type(Token).runtimeCode);
+        vm.etch(ROUTER, type(Router).runtimeCode);
+        vm.etch(CIRCLE, type(Circle).runtimeCode);
+        vm.mockCall(address(0x810), bytes(""), abi.encode(true));
+        vm.chainId(99801);
+        address user = makeAddr("user");
+        h = new RoadHandler(new FeeRoad(user), user);
+        targetContract(address(h));
+    }
+
+    /// forge-config: default.invariant.runs = 40
+    /// forge-config: default.invariant.depth = 60
+    function invariant_only_the_account_is_paid_and_nothing_is_lost() public view {
+        FeeRoad r = h.road();
+        assertEq(h.stolen(), 0);
+        uint256 here = Token(EL).balanceOf(address(r)) + Token(HY).balanceOf(address(r));
+        uint256 out = Token(EL).balanceOf(h.out()) + Token(HY).balanceOf(h.out());
+        assertEq(here + out + r.moved(), h.put());
+        uint256 sum;
+        for (uint256 i; i < r.tripCount(); i++) {
+            (uint128 a,) = r.trips(i);
+            sum += a;
+        }
+        assertEq(sum, r.moved());
+        assertLe(Circle(CIRCLE).credited(h.user()), r.moved());
+        assertEq(Token(HY).balanceOf(CIRCLE), Circle(CIRCLE).credited(h.user()));
     }
 }
