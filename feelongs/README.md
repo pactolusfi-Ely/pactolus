@@ -1,10 +1,10 @@
 # Fee-funded longs (play money)
 
-The swap fees of a deposit are collected. Once they cover the exchange's $10 minimum they buy a little more of a HYPE long on
-Hyperliquid, always 1x and isolated. **This is play money on Hyperliquid's testnet, and the fees are pretend.** It refuses any
+The swap fees of a deposit are collected. Once they are enough for the exchange's $10 minimum they buy a little more of a HYPE long on
+Hyperliquid. The user picks the leverage, from 1x to 10x. It starts at 1x and is always isolated. **This is play money on Hyperliquid's testnet, and the fees are pretend.** It refuses any
 other address, and its signatures are made for the testnet only.
 
-A long can lose money, up to all the fees put into it. Past prices promise nothing.
+A long can lose money, up to all the fees put into it. The higher the leverage, the smaller the fall that does it. Past prices promise nothing.
 
 ## Show it today, without test money
 
@@ -17,8 +17,27 @@ prices. The first order comes after about a minute and a quarter. Stop with Ctrl
 Why BTC? On the testnet the HYPE price is often far from the real one it should follow (on 2026-12-26: 58.40 against 114). The bot
 buys nothing while that gap is over 2% (`maxOracleGapBps`, at most 1000 = 10%). BTC's gap was 0.04%.
 
-Other commands: `node cli.js help`. `status`, `add-fees 12`, `pause`, `resume`, `close`. All of them mean the dry run unless
+Other commands: `node cli.js help`. `status`, `add-fees 12`, `leverage 3`, `pause`, `resume`, `close`. All of them mean the dry run unless
 `--testnet` is added.
+
+## Leverage
+
+`node cli.js leverage 3` shows what 3x means for the market now; the same with `--yes` uses it. On the page it is Set and then a second click.
+
+- The most is 10x, on BTC too, or less where Hyperliquid allows less for that market and size. Its limits are read live.
+- It can only be changed while no long is open. Another market starts at 1x again.
+- Fees are the margin. A $10 order at 5x takes about $2 of fees, plus the trading fee, which is charged on the whole $10. A little
+  more is set aside in case the price moves, or when the long is already losing.
+- About how far HYPE may fall before a new long is liquidated (Hyperliquid's highest leverage there is 10x):
+
+  | 1x | 2x | 3x | 5x | 10x |
+  |---|---|---|---|---|
+  | 99.9% | 47.3% | 29.7% | 15.7% | 5.2% |
+
+  Funding brings it closer over time, and every new buy moves it. While a long is open the exchange's own liquidation price is shown.
+  The rule: https://hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations and /trading/margin-tiers.
+- After a liquidation the bot books what the exchange's trades say, tells you, and stays paused until you resume it.
+- The dry run checks margin and liquidation only at the mark price of each look, so it is approximate.
 
 ## A first real testnet order (you do this)
 
@@ -34,7 +53,7 @@ Other commands: `node cli.js help`. `status`, `add-fees 12`, `pause`, `resume`, 
    has no permission to transfer or withdraw (source: `examples/basic_agent.py` in hyperliquid-python-sdk). It can trade
    anything there, though, so treat its key with care.
 4. **Go.** `node cli.js add-fees 12 --testnet --market BTC`, then `node cli.js run --testnet --market BTC`. This sends an order with
-   test money, about $11. `node cli.js close --testnet` sells it again.
+   test money, about $11. It is 1x unless you set another leverage with `--testnet` too. `node cli.js close --testnet` sells it again.
 
 ## How it works
 
@@ -44,7 +63,8 @@ Other commands: `node cli.js help`. `status`, `add-fees 12`, `pause`, `resume`, 
 - Never twice: an order is written to disk with its own id before it is sent once. Afterwards the exchange is asked what became of it.
   An order nobody knows is given up only when its expiry has long passed.
 - Each look compares the long with the exchange. Two differences in a row stop the bot until you press Resume.
-- Buying stops at `maxLongUsd` (at most $1,000). There is no setting for leverage.
+- Buying stops when `maxFeesInLongUsd` of fees are in the long (at most $1,000). This limits the fees, which are what can be lost, not
+  the size: $100 of fees at 10x is a long of about $1,000. The old name `maxLongUsd` still works.
 - Close sells everything the bot bought, reduce-only, and pauses the bot. Without buyers within `closeSlippageBps` it keeps trying.
   What a sale brings stays on the account and is not used for new longs.
 - One bot per user; each needs its own agent key.

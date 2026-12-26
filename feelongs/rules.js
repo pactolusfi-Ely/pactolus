@@ -2,13 +2,14 @@
 // All amounts are whole numbers (BigInt): dollars in millionths ("micro"), prices and sizes in hundred-millionths ("e8").
 
 export const USD = 1_000_000n, E8 = 100_000_000n, YEAR_MS = 31_536_000_000n;
-export const LEVERAGE = 1;                    // fixed. There is deliberately no setting for it
+export const DEFAULT_LEVERAGE = 1;
 export const MARKETS = ["HYPE", "BTC"];
 export const LIMITS = {
   minOrder: 10n * USD,                        // Hyperliquid's own minimum
   minAim: 10_200_000n,                        // what we aim for, so that a small price move does not make it too small
   feeBps: 5n,                                 // set aside for the trading fee; Hyperliquid's base rate is 4.5
-  maxLong: 1_000n * USD,                      // no config can go above this
+  maxLong: 1_000n * USD,                      // fees in one long; no config can go above this
+  maxLeverage: 10,                            // ours, on every market; the exchange's own limit counts too when it is lower
   maxSlippageBps: 500n, maxGapBps: 1_000n,
   maxSpeed: 10_000n, maxAccrueMs: 120_000n,   // pretend fees only grow while the bot runs: at most this much per look
   clockMs: 60_000,                            // the exchange's clock against ours
@@ -67,27 +68,79 @@ export function smallest(m) {
   const at = max(low, (m.mark * 9_500n) / 10_000n);
   return ceilDiv(ceilDiv(LIMITS.minAim * 10_000_000_000n, at), step) * step;
 }
-export const costOf = (sz, limit) => withFee(worth(sz, limit, true));
+const NONE = { size: 0n, raw: 0n };
+/** The most fees an order can take. The exchange wants 1/leverage of the size at the MARK price as margin; what we pay above the
+ *  mark comes on top in full, and so does the trading fee, which is charged on the whole size. If the long is already losing, the
+ *  exchange may ask margin for all of it again, so that is set aside too. pos: { size, raw }, raw as in rawUsd below. */
+export function costOf(sz, limit, mark = limit, lev = 1, pos = NONE) {
+  const L = BigInt(lev), top = worth(sz, limit, true), at = worth(sz, mark), extra = max(top - at, 0n);
+  const alone = ceilDiv(min(at, top), L) + extra;
+  const whole = pos.size > 0n ? ceilDiv(worth(pos.size + sz, mark, true), L) - (pos.raw + worth(pos.size, mark)) + extra : 0n;
+  return max(alone, whole) + ceilDiv(top * LIMITS.feeBps, 10_000n);
+}
 
 /** What the next order would need, for the progress bar. */
-export const needed = (m, cfg) => costOf(smallest(m), buyLimit(m.mark, cfg.slippageBps, m.szDecimals));
+export const needed = (m, cfg, lev = 1, pos = NONE) => costOf(smallest(m), buyLimit(m.mark, cfg.slippageBps, m.szDecimals), m.mark, lev, pos);
 
-/** Buy, or why not. m: { mark, oracle, bid, ask, asks: [[px, sz]], szDecimals }. Never costs more than `unspent`, whatever fills. */
-export function planBuy({ m, unspent, cost, cfg }) {
+// ---- Leverage and liquidation ----
+/** The highest leverage for a long worth `notional`: the exchange's tier for that size, and never more than ours. */
+export const maxLeverage = (m, notional) => Math.min(LIMITS.maxLeverage, m.tiers.findLast((t) => notional >= t.from)?.max ?? 1);
+export function checkLeverage(m, lev, notional = LIMITS.minAim) {
+  if (!Number.isInteger(lev) || lev < 1) throw new Error("Leverage must be a whole number, 1 or more.");
+  const most = maxLeverage(m, notional);
+  if (lev > most) throw new Error(`${lev}x is too much: at most ${most}x is possible for ${m.coin}.`);
+  return lev;
+}
+
+/** Price at which a long is liquidated. raw: its margin minus what it bought for, like the exchange's rawUsd (below zero = borrowed).
+ *  Maintenance margin is half of the first margin at the tier's highest leverage, minus the tier's deduction:
+ *  hyperliquid.gitbook.io/hyperliquid-docs/trading/liquidations and /trading/margin-tiers. 0n: nothing borrowed, no such price. */
+export function liquidationPrice(sz, raw, tiers) {
+  if (sz <= 0n || raw >= 0n) return 0n;
+  let cut = 0n, found = 0n;
+  for (const [i, t] of tiers.entries()) {
+    const max2 = BigInt(2 * t.max);
+    if (i) cut += (t.from * (BigInt(2 * tiers[i - 1].max) - max2)) / (max2 * BigInt(2 * tiers[i - 1].max));
+    const owed = -raw - cut; if (owed <= 0n) continue;
+    const p = ceilDiv(owed * 10_000_000_000n * max2, sz * (max2 - 1n)), value = worth(sz, p);
+    if (value >= t.from && (i + 1 === tiers.length || value < tiers[i + 1].from)) found = p;
+  }
+  return found;
+}
+export function maintenance(notional, tiers) {
+  let cut = 0n, out = 0n;
+  for (const [i, t] of tiers.entries()) {
+    const a = BigInt(2 * t.max); if (i) { const b = BigInt(2 * tiers[i - 1].max); cut += (t.from * (b - a)) / (a * b); }
+    if (notional >= t.from) out = notional / a - cut;
+  }
+  return out;
+}
+export const fallBps = (mark, liq) => (liq >= mark ? 0n : ((mark - liq) * 10_000n) / mark);
+/** Before a long is opened: where would it be liquidated, bought now? The trading fee comes out of the margin. */
+export function risk(m, lev) {
+  const sz = smallest(m), n = worth(sz, m.mark, true), price = liquidationPrice(sz, n / BigInt(lev) - n - ceilDiv(n * LIMITS.feeBps, 10_000n), m.tiers), fall = fallBps(m.mark, price);
+  const shown = wire(roundPrice(price, m.szDecimals, true)), by = wire(fall / 10n, 1);
+  return { leverage: lev, price, fall, text: `${m.coin} at ${lev}x: if the price falls about ${by}% (from ${wire(m.mark)} to about ${shown}), the exchange closes the long by force. All fees in the long can be lost.` };
+}
+
+/** Buy, or why not. m: { mark, oracle, bid, ask, asks: [[px, sz]], szDecimals }. Never costs more than `unspent`, whatever fills.
+ *  margin: the fees already in the long. The limit in the config is on these, not on the size: they are what can be lost. */
+export function planBuy({ m, unspent, margin, cfg, leverage = 1, pos = NONE }) {
   const gap = gapBps(m.mark, m.oracle);
   if (gap > cfg.maxOracleGapBps) return { no: "gap", text: `The test market's price (${wire(m.mark)}) is ${pct(gap)} away from the real-world price it follows (${wire(m.oracle)}). The limit is ${pct(cfg.maxOracleGapBps)}, so nothing is bought.` };
-  const limit = buyLimit(m.mark, cfg.slippageBps, m.szDecimals), step = sizeStep(m.szDecimals), least = smallest(m), need = costOf(least, limit);
-  const room = cfg.maxLong - cost;
-  if (room < need) return { no: "cap", need, text: `The long is at its limit of ${dollars(cfg.maxLong)}.` };
+  const limit = buyLimit(m.mark, cfg.slippageBps, m.szDecimals), step = sizeStep(m.szDecimals), least = smallest(m), cost = (sz) => costOf(sz, limit, m.mark, leverage, pos), need = cost(least);
+  const allowed = (sz) => maxLeverage(m, worth(pos.size + sz, limit, true)) >= leverage;
+  if (!allowed(least)) return { no: "leverage", need, text: `${leverage}x is not possible for a ${m.coin} long of this size. The most is ${maxLeverage(m, worth(pos.size + least, limit, true))}x.` };
+  const room = cfg.maxLong - margin;
+  if (room < need) return { no: "cap", need, text: `The long is at its limit of ${dollars(cfg.maxLong)} of fees.` };
   if (unspent < need) return { no: "wait", need, text: `Waiting for fees: ${dollars(unspent)} of about ${dollars(need)}.` };
   const depth = m.asks.reduce((n, [px, sz]) => (px <= limit ? n + sz : n), 0n);
   if (depth < least) return { no: "thin", need, text: `Too few sellers within ${pct(cfg.slippageBps)} of the price.` };
   const budget = min(unspent, room);
-  let sz = min((budget * 10_000_000_000n * 10_000n) / (limit * (10_000n + LIMITS.feeBps)), depth);
-  sz -= sz % step;
-  while (sz > 0n && costOf(sz, limit) > budget) sz -= step;
-  if (sz < least) return { no: "wait", need, text: "Waiting for fees." };
-  return { sz, limit, reserve: costOf(sz, limit), need };
+  let lo = least / step, hi = depth / step;                    // in steps: `least` fits, find the largest that still does
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n, sz = mid * step; if (cost(sz) <= budget && allowed(sz)) lo = mid; else hi = mid - 1n; }
+  const sz = lo * step;
+  return { sz, limit, reserve: cost(sz), need };
 }
 export const pct = (bps) => `${wire(BigInt(bps), 2)}%`;
 
@@ -104,32 +157,36 @@ export function accrue({ carry }, { deposit, aprBps, speed }, ms) {
   return { add: num / den, carry: num % den };
 }
 
-/** Adds the fills of one finished order to the books. */
+/** Adds the fills of one finished order to the books. "backstop": the exchange's liquidator took the long over, and with it all of
+ *  its margin, whatever price the fill shows. s.margin: fees in the long; s.cost: what the long was bought for. */
 export function book(s, kind, fills) {
   const o = { ...s, sold: 0n };
   for (const f of fills) {
     if (kind === "buy") {
       const value = worth(f.sz, f.px, true);
-      o.size += f.sz; o.cost += value; o.buyFees += f.fee; o.spent += value + f.fee;
+      const margin = ceilDiv(value, BigInt(s.leverage));
+      o.size += f.sz; o.cost += value; o.margin += margin; o.buyFees += f.fee; o.spent += margin + f.fee;
     } else {
       if (f.sz > o.size) throw new Error("sold more than the ledger holds");
-      const part = f.sz === o.size ? o.cost : (o.cost * f.sz) / o.size, feePart = f.sz === o.size ? o.buyFees : (o.buyFees * f.sz) / o.size;
-      const value = worth(f.sz, f.px);
-      o.size -= f.sz; o.cost -= part; o.buyFees -= feePart; o.sold += value;
-      o.realised += value - f.fee - part - feePart;
+      const share = (x) => (f.sz === o.size ? x : (x * f.sz) / o.size);
+      const part = share(o.cost), feePart = share(o.buyFees), marginPart = share(o.margin), value = worth(f.sz, f.px);
+      if (kind === "backstop") { o.funding -= share(o.funding); o.realised -= marginPart + feePart; }   // funding was paid out of the margin
+      else { o.sold += value; o.realised += value - f.fee - part - feePart; }
+      o.size -= f.sz; o.cost -= part; o.margin -= marginPart; o.buyFees -= feePart;
     }
   }
   return o;
 }
 
-/** Strict: a word we do not know, "leverage" for one, is an error and not ignored. */
+/** Strict: a word we do not know is an error and not ignored. */
 export function readConfig(raw) {
-  const known = ["exchange", "market", "slippageBps", "closeSlippageBps", "maxOracleGapBps", "maxLongUsd", "tickSeconds", "users"];
-  for (const k of Object.keys(raw)) if (!known.includes(k)) throw new Error(k.toLowerCase().includes("leverage") ? "Leverage is fixed at 1x and cannot be set." : `config: unknown setting ${k}`);
+  const known = ["exchange", "market", "slippageBps", "closeSlippageBps", "maxOracleGapBps", "maxFeesInLongUsd", "maxLongUsd", "tickSeconds", "users"];
+  for (const k of Object.keys(raw)) if (!known.includes(k)) throw new Error(k.toLowerCase().includes("leverage") ? "Leverage is not set in the config. Use: node cli.js leverage 3" : `config: unknown setting ${k}`);
   const whole = (k, lo, hi) => { const v = raw[k]; if (!Number.isInteger(v) || v < lo || v > hi) throw new Error(`config: ${k} must be a whole number from ${lo} to ${hi}`); return v; };
   if (!MARKETS.includes(raw.market)) throw new Error(`config: market must be ${MARKETS.join(" or ")}`);
-  const maxLong = usd(raw.maxLongUsd);
-  if (maxLong > LIMITS.maxLong) throw new Error(`config: maxLongUsd can be at most ${dollars(LIMITS.maxLong)}`);
+  if (raw.maxFeesInLongUsd !== undefined && raw.maxLongUsd !== undefined) throw new Error("config: maxLongUsd is the old name of maxFeesInLongUsd, use one");
+  const maxLong = usd(raw.maxFeesInLongUsd ?? raw.maxLongUsd);
+  if (maxLong > LIMITS.maxLong) throw new Error(`config: maxFeesInLongUsd can be at most ${dollars(LIMITS.maxLong)}`);
   if (!Array.isArray(raw.users) || !raw.users.length) throw new Error("config: no users");
   const users = raw.users.map((u) => {
     for (const k of Object.keys(u)) if (!["id", "address", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);

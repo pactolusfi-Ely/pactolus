@@ -8,19 +8,19 @@ import { generatePrivateKey } from "viem/accounts";
 import { Client } from "../exchange.js";
 import { Engine } from "../engine.js";
 import { PaperAccount } from "../paper.js";
-import { e8, readConfig, wire } from "../rules.js";
+import { e8, readConfig, usd, wire } from "../rules.js";
 import { accountOf, actionHash, typedAgent } from "../sign.js";
 import { Store } from "../store.js";
 
 export const USER = `0x${"ab".repeat(20)}`;
-export const config = (more = {}) => readConfig({ exchange: "https://api.hyperliquid-testnet.xyz", market: "HYPE", slippageBps: 50, closeSlippageBps: 100, maxOracleGapBps: 200, maxLongUsd: "100", tickSeconds: 5, users: [{ id: "t", address: USER, depositUsd: "1500", assumedYearlyPct: "60" }], ...more });
+export const config = (more = {}) => readConfig({ exchange: "https://api.hyperliquid-testnet.xyz", market: "HYPE", slippageBps: 50, closeSlippageBps: 100, maxOracleGapBps: 200, maxFeesInLongUsd: "100", tickSeconds: 5, users: [{ id: "t", address: USER, depositUsd: "1500", assumedYearlyPct: "60" }], ...more });
 
 export class Crash extends Error { crash = true; }
 
 export async function world({ cfg = config(), account = accountOf(generatePrivateKey()) } = {}) {
-  const w = { t: 1_800_000_000_000, orders: 0, acts: [], fault: null, market: { mark: "50", oracle: "50", bids: [["49.99", "100"]], asks: [["50.01", "100"]], szDecimals: 2, funding: "0.0000125" }, statusUnknown: 0, noFills: 0, agent: account.address.toLowerCase() };
+  const w = { t: 1_800_000_000_000, orders: 0, acts: [], fault: null, market: { mark: "50", oracle: "50", bids: [["49.99", "100"]], asks: [["50.01", "100"]], szDecimals: 2, funding: "0.0000125" }, statusUnknown: 0, noFills: 0, agent: account.address.toLowerCase(), table: { id: 10, max: 10, tiers: null } };
   const now = () => w.t, paper = new PaperAccount({ now }); w.paper = paper;
-  const m = () => ({ coin: "HYPE", asset: 1, szDecimals: w.market.szDecimals, mark: e8(w.market.mark), oracle: e8(w.market.oracle), funding: w.market.funding, bids: w.market.bids.map((x) => x.map((y) => e8(y))), asks: w.market.asks.map((x) => x.map((y) => e8(y))) });
+  const m = () => ({ coin: "HYPE", asset: 1, tiers: w.table.tiers?.map((t) => ({ from: usd(t.lowerBound), max: t.maxLeverage })) ?? [{ from: 0n, max: w.table.max }], szDecimals: w.market.szDecimals, mark: e8(w.market.mark), oracle: e8(w.market.oracle), funding: w.market.funding, bids: w.market.bids.map((x) => x.map((y) => e8(y))), asks: w.market.asks.map((x) => x.map((y) => e8(y))) });
   const nonces = new Set();
   async function exchange(b) {
     const signature = serializeSignature({ r: b.signature.r, s: b.signature.s, v: BigInt(b.signature.v) });
@@ -34,7 +34,8 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
   }
   const level = (l) => l.map(([px, sz]) => ({ px, sz, n: 1 }));
   function info(q) {
-    if (q.type === "metaAndAssetCtxs") return [{ universe: [{ name: "X", szDecimals: 0 }, { name: "HYPE", szDecimals: w.market.szDecimals }] }, [{}, { markPx: w.market.mark, oraclePx: w.market.oracle, funding: w.market.funding }]];
+    if (q.type === "metaAndAssetCtxs") return [{ universe: [{ name: "X", szDecimals: 0 }, { name: "HYPE", szDecimals: w.market.szDecimals, maxLeverage: w.table.max, marginTableId: w.table.id }], marginTables: w.table.tiers ? [[w.table.id, { marginTiers: w.table.tiers }]] : [] }, [{}, { markPx: w.market.mark, oraclePx: w.market.oracle, funding: w.market.funding }]];
+    if (q.type === "l2Book") paper.check(m());
     if (q.type === "l2Book") return { coin: q.coin, time: w.t, levels: [level(w.market.bids), level(w.market.asks)] };
     if (q.type === "userRole") return q.user === w.agent ? { role: "agent", data: { user: USER } } : { role: "missing" };
     if (q.user !== USER) return {};

@@ -12,7 +12,7 @@
 <p class="banner">Play money, Hyperliquid testnet<span id="mode"></span></p>
 <main>
   <h1>Fees into a <span data-is="market">HYPE</span> long</h1>
-  <p class="lead">When enough fees are together, they buy a little more of a long at 1x. The fees on this page are pretend. A long can lose money, up to all the fees put into it.</p>
+  <p class="lead">When enough fees are together, they buy a little more of a long. The fees on this page are pretend. A long can lose money, up to all the fees put into it.</p>
   <p id="alert" class="alert" role="alert" hidden></p>
 
   <section aria-labelledby="h-fees">
@@ -26,15 +26,25 @@
 
   <section aria-labelledby="h-long">
     <h2 id="h-long">The long</h2>
-    <div class="line"><span>Size, 1x</span><strong><span data-is="size">-</span> <span data-is="market"></span></strong></div>
+    <div class="line"><span>Size, at <span data-is="leverage">1</span>x</span><strong><span data-is="size">-</span> <span data-is="market"></span></strong></div>
     <div class="line"><span>Average entry</span><strong data-is="entry">-</strong></div>
     <div class="line"><span>Price now</span><strong data-is="mark">-</strong></div>
     <div class="line"><span>Worth now</span><strong data-is="value">-</strong></div>
+    <div class="line"><span>Fees in it (limit <span data-is="limit">-</span>)</span><strong data-is="margin">-</strong></div>
+    <div class="line"><span>Liquidation price, about</span><strong id="liq">-</strong></div>
     <div class="line"><span>Profit or loss</span><strong id="profit" data-is="profit">-</strong></div>
     <div class="line"><span>Funding paid</span><strong data-is="funding">-</strong></div>
     <div class="line"><span>Trading fees</span><strong data-is="tradingFees">-</strong></div>
     <div class="line"><span>Result of closed longs</span><strong data-is="closedResult">-</strong></div>
-    <p class="small">Profit or loss already counts funding and trading fees so far. Closing costs one more trading fee. Funding below zero means you received it.</p>
+    <p class="small">Profit or loss already counts funding and trading fees so far. Closing costs one more trading fee. Funding below zero means you received it. If the price falls to the liquidation price, the exchange closes the long by force, and all fees in it can be lost. Every new buy moves that price.</p>
+    <p id="approx" class="small" hidden>In this dry run margin and liquidation are only approximate.</p>
+  </section>
+
+  <section aria-labelledby="h-lev">
+    <h2 id="h-lev">Leverage</h2>
+    <p class="small first">Higher leverage buys a bigger long with the same fees, and a smaller fall in price is enough to lose them. Always isolated.</p>
+    <div class="row"><label for="lev">Leverage, 1 to <span data-is="maxLeverage">10</span></label><input id="lev" type="number" min="1" step="1" value="1" inputmode="numeric"><button id="set" type="button" disabled>Set</button></div>
+    <p id="risk" class="small" aria-live="polite"></p>
   </section>
 
   <div class="buttons">

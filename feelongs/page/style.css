@@ -20,3 +20,9 @@ button:disabled { opacity: .5; cursor: default; }
 button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 ul { margin: 0; padding: 0; list-style: none; font-size: 14px; }
 main > .small { margin: 12px 0 16px; }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0 0; }
+.row label { flex: 1 1 140px; }
+.row input { width: 80px; min-height: 46px; padding: 0 10px; font: inherit; border: 1px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); }
+.row button { flex: 1 1 120px; }
+.small.first { margin-top: 0; }
+[hidden] { display: none !important; }
