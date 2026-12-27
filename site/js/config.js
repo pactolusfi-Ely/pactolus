@@ -76,6 +76,9 @@ window.PACTOLUS = {
   // base: our relay (adds the API key server-side), router: the only address Kyber transactions may go to,
   // feeBps: our fee on Kyber swaps (Kyber takes it off amountOut, so the comparison with Troy is like for like).
   kyber: { base: "/api/kyber", router: "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5", feeBps: 15 },
+  // Auto long (js/long.js): a preview on Elysium's testnet, test money only. On the live site it is only there with the direct link
+  // /app?long=1#long. Without it there is no menu entry, #long opens the normal page, and none of its other files are loaded.
+  longPreview: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) || (/^\/app(\.html)?$/.test(location.pathname) && new URLSearchParams(location.search).get("long") === "1"),
   poolsUrl: "data/pools.json",
   keeperUrl: "data/keeper.json",
 };
@@ -108,6 +111,7 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("ro")) P.rangeOrders = q.get("ro");
   // ?autobuy=autoBuy,any;autoBuy,any: the addresses of the lines in autoBuys, in their order. An empty one switches its line off
   if (q.has("autobuy")) q.get("autobuy").split(";").forEach((x, i) => { if (P.autoBuys[i]) [P.autoBuys[i].autoBuy, P.autoBuys[i].any] = x.split(","); });
+  if (q.has("long")) P.longPreview = q.get("long") !== "0";          // ?long=0: as on the live site
   if (q.has("follow")) P.ordersFollow = q.get("follow") === "1";
   if (q.get("cf")) P.communityFactory = q.get("cf");
   if (q.get("nf")) P.nestFactory = q.get("nf");

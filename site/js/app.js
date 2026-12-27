@@ -809,6 +809,7 @@
     mine: ["You", "My vaults", "Every vault you hold shares in. Beside each one: take its fees with Pactolus Income, or " + (PAUSED ? "cancel a stop-loss / take-profit. New ones are paused." : "set a stop-loss / take-profit.") + (C.autoSets.length ? ` With Auto-buy, your fees buy a token you pick${C.autoOff.length ? ` (not for vaults on ${C.autoOff.join(" and ")})` : ""}.` : ""), null],
     guide: ["Help", "How it works", "", null],
     orders: ["Trade", "Range Orders", "", null],
+    ...(C.longPreview === true && { long: ["Trade", "Auto long", "", null] }),   // js/long.js draws it
     ranking: ["Leaderboard", "TVL ranking", "Wallets ranked by what they hold in Pactolus vaults right now, at today's prices. Updated every few minutes.", null],
     swap: ["Trade", "Swap", "Best price from KyberSwap and direct pools. Both are quoted live, and your swap takes whichever pays you more.", null],
     stake: ["PCTLS", "Stake PCTLS", "Stake PCTLS and share the Pactolus vault fees, paid in HYPE and USDC.", null],
@@ -904,9 +905,9 @@
     } else if (view === "stake") html = head(view) + `<div id="stakeBox"><p class="muted">Reading…</p></div>`;
     else if (view === "ranking") html = head(view) + `<div id="rankBox"><p class="muted">Reading…</p></div>`;
     else if (view === "swap") html = head(view) + `<div id="swapBox"><p class="muted">Loading…</p></div>`;
-    else if (view === "orders") html = "";
+    else if (view === "orders" || view === "long") html = "";
     else html = head(view);
-    html = (view === "orders" ? "" : oldNote) + html;
+    html = (view === "orders" || view === "long" ? "" : oldNote) + html;
     const changed = put(el, html);
     if (changed) {
       bindCards(el);
@@ -1087,7 +1088,7 @@
     }
     if (!VAULTS.length) {
       // the guide needs no chain data: show it right away, also while the vaults load or the RPC is busy
-      if ($("#appSide")) { if (viewNow() === "guide" || viewNow() === "orders") return renderApp([], true); $(".app").dataset.view = "loading"; }
+      if ($("#appSide")) { if (["guide", "orders", "long"].includes(viewNow())) return renderApp([], true); $(".app").dataset.view = "loading"; }
       if (!NONE) { put(el, `<p class="muted">Loading vaults…</p>`); return; }
     }
     const shown = VAULTS.map((v, i) => [v, i]).filter(([v]) => embedShows(v) && !(E && v.hidden) && !(v.retired && !(v.mine + v.parked > 0n)) && !(hiddenCommunity(v) && !(v.mine + v.parked > 0n)));
