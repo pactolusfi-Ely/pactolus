@@ -222,7 +222,7 @@ It uses the same engine as above: it buys, waits for a lower price, takes profit
 
 `--data FOLDER` puts the ledgers somewhere else, `--public FILE` the status for everybody, `--key FILE` names the key.
 
-**What it may spend.** It knows no vault, no fees, no road and no home account. It may use **whatever is free in your Hyperliquid testnet account**,
+**What it may spend.** It knows no vault, no fees and no road, and home accounts only if they are switched on (below). It may use **whatever is free in your Hyperliquid testnet account**,
 up to the allowance you set in the box, and at most $100 in one long. It cannot tell fees from other money. What the box's own sales earned is not used again.
 
 **Which boxes it serves.** Only those whose code on the chain is our `LongBox` byte by byte (`longbox.json`, checked against the source by a test), whose owner is
@@ -270,13 +270,29 @@ If the account holds a long the bot does not know, close it first.
 `double` its owner has another box for this coin here, `signer` not approved on Hyperliquid's testnet, `full` no place free, `idle` it gave its place away because nothing happened,
 `paused` by its owner, `liquidated`, `stopped` it needs its owner, `gas` its share of today is used up, `trouble` the last look failed.
 
+### Boxes on a home account (off unless you start it with `--home on`)
+
+With `node shared.js run --home on` the bot also serves boxes that trade on their owner's [home account](#profit-comes-home-by-itself-the-home-account), and takes the realised profit home:
+out of Hyperliquid, over the bridge to the same address on Elysium, and into the vault as shares in the owner's fee box. Without it such a box is refused (`account`) and HyperEVM is never asked anything.
+
+- **Which ones.** Only if the code on both chains is our `HomeAccount` byte by byte (`homeaccount.json`), of the same owner as the box, and `setBot` names this bot there too, on both chains. It is looked up again every hour.
+- **What is used for longs** is what is free but the realised profit, as the contract itself counts it. **Money you put in yourself counts as profit until you call `setKept`**, and then it goes home instead of into a long.
+  While the profit is not known (HyperEVM does not answer, or the last trade is too fresh) nothing is bought. The brake, the trend and take profit go on.
+- **Beside the rounds, not in them.** No box waits for HyperEVM. It has a queue of its own there with the same rules: tried out first, written down, sent, looked up, and after a crash the same bytes again.
+  `invest` goes through the one queue on Elysium, behind every sale that waits there, and may use half of its own box's share of the day's gas.
+- **Limits for each account and day** on HyperEVM: 0.0005 test HYPE of gas and 0.0021 to take along for the bridge (three trips; almost all of that comes back to the bot, but on Elysium).
+  The bot needs test HYPE on HyperEVM too. Under 0.006 the health check fails, under 0.002 no profit moves; the boxes go on.
+- **The status** then has `home`: `gas` as above, and `accounts` with `account`, `lastLook` and `why` (null, `setup` it does not fit on both chains, `waits` the next step is refused now, `gas`, `trouble`).
+- Switching it off again leaves open longs in such boxes alone, **also without the safety brake**. The log says so.
+- Whoever steals the bot's key can also choose the moment in which profit goes home, at up to 1.5% worse than the vault's price. Where it goes the contract decides, not the key.
+
 ### Around the clock on a server
 
 `systemd/` holds what a Linux server with systemd 250 or newer and Node 20.18 or newer (tested with 20.18 and 25) needs: the service with a user of its own that can write only to its own two folders and does not see the data of other services,
 limits for memory and restarts, a log of its own with a limit, and a health check every two minutes. As root:
 
 1. `useradd --system --no-create-home --shell /usr/sbin/nologin pactolus-longbot`
-2. Put the program into `/opt/pactolus-longbot`, owned by root: the `.js` files, `longbox.json`, `package.json` and `package-lock.json` of this folder. **Not** `data/`. There: `npm ci --omit=dev --ignore-scripts`.
+2. Put the program into `/opt/pactolus-longbot`, owned by root: the `.js` files, `longbox.json`, `homeaccount.json`, `road.json`, `package.json` and `package-lock.json` of this folder. **Not** `data/`. There: `npm ci --omit=dev --ignore-scripts`.
 3. Stop the bot where it ran until now. **One key, one program:** two with the same key get in each other's way, and each has its own ledger. Then move, do not copy:
    the key to `/etc/pactolus-longbot/bot.key` (folder 700, file 600, both root), and `book.json` and `boxes/` to `/var/lib/pactolus-longbot` (700, all of it owned by `pactolus-longbot`). Without the ledgers the bot stops at every open long, because it does not know it.
 4. Copy the two services and the timer to `/etc/systemd/system/` and `journald@pactolus-longbot.conf` to `/etc/systemd/`. Then `systemctl daemon-reload` and `systemd-analyze verify pactolus-longbot.service pactolus-longbot-health.timer`.
@@ -285,6 +301,7 @@ limits for memory and restarts, a log of its own with a limit, and a health chec
 7. The web server may serve exactly one file, `/run/pactolus-longbot-public/public.json`, never a folder, and with `Cache-Control: no-store`.
 
 The health check only fails; to be told, give it an `OnFailure=` of your own. If the service ended because gas ran out, send test HYPE and start it again: it does not do that alone.
+Home accounts stay off; `--home on` at the end of `ExecStart` switches them on.
 To pause all boxes: `systemctl stop pactolus-longbot`. While it stands still the safety brake does not work.
 
 ## A first real testnet order without a contract (you do this)

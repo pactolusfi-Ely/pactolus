@@ -22,8 +22,8 @@ export const homeCreation = (owner, bot, assets) => concat([JSON.parse(readFileS
 export const homeOf = (owner, bot, assets) => getContractAddress({ opcode: "CREATE2", from: DEPLOYER, salt: SALT, bytecode: homeCreation(owner, bot, assets) });
 
 export class Home {
-  /** road: Road to this account. */
-  constructor({ road, log = () => {}, hook = () => {} }) { Object.assign(this, { road, elysium: road.elysium, hyper: road.hyper, address: road.account, log, hook, note: "" }); }
+  /** road: Road to this account. may: is this a good moment to take profit out of Hyperliquid? */
+  constructor({ road, may = () => true, log = () => {}, hook = () => {} }) { Object.assign(this, { road, may, elysium: road.elysium, hyper: road.hyper, address: road.account, log, hook, note: "" }); }
 
   /** What a call would give now, or why nothing. */
   async #would(chain, call, value = 0n) {
@@ -66,7 +66,7 @@ export class Home {
     await c.send(this.address, call, TICKET.value); this.log(`${dollars(w.amount)} of profit left HyperEVM for Elysium.`); this.hook("sent-home"); return "";
   }
   async #pull() {
-    const c = this.hyper; if (await c.read(this.address, "stopped")) return "";
+    const c = this.hyper; if (!this.may() || await c.read(this.address, "stopped")) return "";
     const w = await this.#would(c, data("pull")); if (w.why) return "";
     await c.send(this.address, data("pull")); this.log(`${dollars(w.amount)} of realised profit leaves Hyperliquid.`); this.hook("pulled"); return "";
   }

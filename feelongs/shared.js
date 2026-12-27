@@ -2,8 +2,8 @@
 //
 // An owner calls setBot(this bot's address) in their own LongBox. The bot finds that on the chain, looks closely at the box, and then follows
 // its rules with the same engine as before (engine.js), some boxes side by side. It has one key and one queue (sender.js).
-// It knows no vault, no fees and no home account: a box may use what is free on its owner's own Hyperliquid testnet account, and the
-// box's allowance is the limit for that.
+// It knows no vault and no fees: a box may use what is free on its owner's own Hyperliquid testnet account, and the box's allowance is the
+// limit for that. Home accounts (homes.js) only if it is started with --home on.
 
 import "./version.js";                                          // first of all
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
@@ -17,11 +17,13 @@ import { Engine } from "./engine.js";
 import { officialAgent } from "./keys.js";
 import { Elysium, Hyper, inTime } from "./lines.js";
 import { MARKETS, readConfig, usd } from "./rules.js";
+import { Homes } from "./homes.js";
+import { roadOf } from "./road.js";
 import { GAS, Sender } from "./sender.js";
 import { accountOf } from "./sign.js";
 import { Store, fromText, toText, writeSafely } from "./store.js";
 
-const HERE = fileURLToPath(new URL(".", import.meta.url)), ART = JSON.parse(readFileSync(join(HERE, "longbox.json"), "utf8"));
+const HERE = fileURLToPath(new URL(".", import.meta.url)), ART = JSON.parse(readFileSync(join(HERE, "longbox.json"), "utf8")); let homeArt;
 const TOPIC = keccak256(toHex("BotSet(address)")), MIN = 60_000, NONCES = 20_000n;
 /** open: between two looks at a box with a long. every: at one without. look: the longest one look may take. bad, most: after failed looks, with and
  *  without a long. side: so many boxes are looked at side by side. gone: after this long without a look nobody should say that the bot runs. */
@@ -31,7 +33,7 @@ const QUEUE = 200, WAITING = 500, ADMIT = 3, REFUSED = 100, LEDGERS = 200;
 export const WHY = {
   code: "it is not our LongBox", account: "it trades for another account than its owner's", coin: "it is for a coin the bot does not trade", numbers: "its numbers are not the exchange's",
   creator: "its owner did not create it", unreadable: "it cannot be looked at",
-  new: "it was not looked at yet", double: "its owner has another box for this coin with this bot", signer: "its signer is not approved on Hyperliquid's testnet yet", full: "all places are taken",
+  new: "it was not looked at yet", double: "its owner has another box for this coin with this bot", home: "its home account is not there on both chains with this bot yet", signer: "its signer is not approved on Hyperliquid's testnet yet", full: "all places are taken",
   idle: "nothing happened in it for a day and others wait",
   paused: "its owner paused it", liquidated: "it was liquidated, the owner has to call setBot again", stopped: "the bot stopped there, the owner has to call setBot again", gas: "its gas for today is used up", trouble: "the last look failed",
 };
@@ -42,15 +44,23 @@ export const settings = (market) => readConfig({ exchange: "https://api.hyperliq
 /** Is this exactly our LongBox? The same comparison as LONGKEYS.inspect on the page. The five values that are built into a box are read from
  *  the code itself, all their places must agree, and everything else must be the same byte by byte. -> the values, or null */
 export function readCode(code, art = ART) {
+  const v = values(code, art); if (!v || v.owner >> 160n || v.account >> 160n || v.asset >> 32n || !v.owner) return null;
+  return { owner: addr(v.owner), account: addr(v.account), asset: Number(v.asset), toE8: v.toE8, maxLeverage: Number(v.maxLeverage) };
+}
+/** The same for a HomeAccount. */
+export function readHome(code) {
+  const v = values(code, homeArt ??= JSON.parse(readFileSync(join(HERE, "homeaccount.json"), "utf8"))); if (!v || v.owner >> 160n || v.road >> 160n || !v.owner) return null;
+  return { owner: addr(v.owner), road: addr(v.road) };
+}
+const addr = (x) => `0x${x.toString(16).padStart(40, "0")}`;
+function values(code, art) {
   const run = bare(art.runtime), v = {}; let c = bare(code);
   if (c.length !== run.length || !/^[0-9a-f]+$/.test(c)) return null;
   for (const [name, places] of Object.entries(art.immutables)) for (const at of places) {
     const x = BigInt(`0x${c.slice(at * 2, at * 2 + 64)}`); if ((v[name] ??= x) !== x) return null;
     c = c.slice(0, at * 2) + "0".repeat(64) + c.slice(at * 2 + 64);
   }
-  if (c !== run || v.owner >> 160n || v.account >> 160n || v.asset >> 32n || !v.owner) return null;
-  const addr = (x) => `0x${x.toString(16).padStart(40, "0")}`;
-  return { owner: addr(v.owner), account: addr(v.account), asset: Number(v.asset), toE8: v.toE8, maxLeverage: Number(v.maxLeverage) };
+  return c === run ? v : null;
 }
 /** An address says who made it: only the owner itself can have made a contract at an address that follows from its own address and a count. */
 export function madeBy(owner, box, nonce) {
@@ -69,14 +79,18 @@ class BoxClient extends ElysiumClient {
 }
 
 export class Shared {
-  constructor({ dir, key, publicFile = join(dir, "public.json"), local = false, rpc, url, perMinute, gas = GAS, times = {}, behind = 10n, now = Date.now, sleep = pauseFor, timeoutMs = 10_000, official = officialAgent, hook = () => {}, log = () => {} }) {
+  constructor({ dir, key, publicFile = join(dir, "public.json"), local = false, rpc, url, perMinute, gas = GAS, times = {}, behind = 10n, home = false, homeRpc, homeGas, homeTimes, now = Date.now, sleep = pauseFor, timeoutMs = 10_000, official = officialAgent, hook = () => {}, log = () => {} }) {
     const o = { local, now, sleep, timeoutMs };
-    Object.assign(this, { dir, local, gas, behind, now, sleep, official, hook, log, times: { ...TIMES, ...times }, over: null, engines: new Map(), span: null, level: null, tidied: 0 });
+    Object.assign(this, { timeoutMs, homes: null, dir, local, gas, behind, now, sleep, official, hook, log, times: { ...TIMES, ...times }, over: null, engines: new Map(), span: null, level: null, tidied: 0 });
     this.line = new Elysium({ ...o, ...(rpc ? { rpc } : {}) }); this.hyper = new Hyper({ ...o, ...(url ? { url } : {}), ...(perMinute ? { perMinute } : {}) });
     this.switch = new Store(dir, "shared"); this.file = join(dir, "book.json"); this.public = publicFile;
     if (!key) return;                                          // only to look at a box
     const me = key.address.toLowerCase(); this.data = this.load(me);
     this.sender = new Sender({ line: this.line, key, book: this, gas, now, sleep, hook, log }); this.sender.stopped = () => this.switch.paused;
+    if (home) {
+      this.homes = new Homes({ bot: this, key, rpc: homeRpc, read: readHome, gas: homeGas, times: homeTimes });
+      for (const { box, why } of this.data.refused) if (why === "account" && !this.data.queue.some((q) => q.box === box)) this.data.queue.push({ box });   // they may be on a home account: look again
+    } else for (const [box, b] of this.of("served")) if (b.home) { this.log(`${box} is on a home account, and that is switched off. Nothing looks after it now, not even the safety brake.`); Object.assign(b, { state: "waiting", why: "account", next: 0 }); }
   }
   load(bot) {
     if (!existsSync(this.file)) return { version: 1, bot, from: 0n, queue: [], boxes: {}, refused: [], looked: 0, gas: { day: 0, total: 0n, boxes: {} }, out: null };
@@ -122,12 +136,15 @@ export class Shared {
   /** May this contract be served at all? -> { box, account, asset, coin } or { no }. Nothing here changes with time but the exchange's list of coins. */
   async inspect(box) {
     const v = readCode(await this.line.ask("eth_getCode", [box, "latest"])); if (!v) return { no: "code" };
-    if (v.owner !== v.account) return { no: "account" };
+    if (v.owner !== v.account) {
+      const h = this.homes && readHome(await this.line.ask("eth_getCode", [v.account, "latest"]));
+      if (!h || h.owner !== v.owner || h.road !== roadOf(v.owner, v.account).toLowerCase()) return { no: "account" };
+    }
     const u = (await this.hyper.info({ type: "metaAndAssetCtxs" }))?.[0]?.universe?.[v.asset];
     if (!u || !MARKETS.includes(u.name)) return { no: "coin" };
     if (v.toE8 !== 10n ** BigInt(2 + u.szDecimals) || v.maxLeverage !== u.maxLeverage) return { no: "numbers" };
     if (!madeBy(v.owner, box, BigInt(await this.line.ask("eth_getTransactionCount", [v.owner, "latest"])))) return { no: "creator" };
-    return { box, account: v.account, asset: v.asset, coin: u.name };
+    return { box, account: v.account, asset: v.asset, coin: u.name, ...(v.owner !== v.account ? { home: v.owner } : {}) };
   }
   async judge() {
     const d = this.data; let told = 0, more = 0;
@@ -143,7 +160,7 @@ export class Shared {
         if (r.no) { refuse(box, r.no); if (told++ < 10) this.log(`${box} is ignored: ${WHY[r.no]}.`); else more++; }
         else {
           d.refused = d.refused.filter((x) => x.box !== box);
-          d.boxes[box] = { state: "waiting", account: r.account, asset: r.asset, coin: r.coin, since: this.now(), asked: 0, next: 0, tries: 0, fails: 0, lastLook: 0, checked: 0, busy: 0, again: true, paused: false, why: "new" };
+          d.boxes[box] = { state: "waiting", account: r.account, asset: r.asset, coin: r.coin, ...(r.home ? { home: r.home } : {}), since: this.now(), asked: 0, next: 0, tries: 0, fails: 0, lastLook: 0, checked: 0, busy: 0, again: true, paused: false, why: "new" };
           const all = this.of("waiting"); if (all.length > WAITING) delete d.boxes[all.sort((a, b) => b[1].tries - a[1].tries || a[1].since - b[1].since)[0][0]];
         }
         d.queue.shift();
@@ -173,13 +190,15 @@ export class Shared {
   async one(box, b, now, wait) {
     if ((await this.client(box, b.account).state()).bot.toLowerCase() !== this.data.bot) { delete this.data.boxes[box]; return; }
     if (this.of("served").some(([, x]) => x.account === b.account && x.asset === b.asset)) { wait("double"); return; }
+    if (b.home && !this.homes) { wait("account"); return; }
+    if (b.home && !this.homes.ready(b.account)) { wait("home"); return; }
     if (!(await this.approved(box, b))) { wait("signer"); return; }
     if (!this.free() && !this.sender.boxesToday.includes(box)) {
       const idle = this.of("served").filter(([a, x]) => now - x.busy > this.times.idle && !this.sender.boxesToday.includes(a)).sort((x, y) => x[1].busy - y[1].busy)[0];
       if (!idle) { wait("full"); return; }
       this.leave(...idle, "idle");
     }
-    Object.assign(b, { state: "served", tries: 0, fails: 0, next: 0, busy: now, why: null }); this.log(`${box} (${b.coin}) is served now.`);
+    Object.assign(b, { state: "served", tries: 0, fails: 0, next: 0, busy: now, why: null }); if (b.home) this.homes.get(b.account).next = 0; this.log(`${box} (${b.coin}) is served now.`);
   }
   leave(box, b, why) { Object.assign(b, { state: "waiting", since: this.now(), next: this.now() + MIN, tries: 1, why }); this.engines.delete(box); this.log(`${box} is not served now: ${WHY[why]}.`); }
 
@@ -188,8 +207,8 @@ export class Shared {
   engine(box, b) {
     if (!this.engines.has(box)) {
       const client = this.client(box, b.account), cfg = settings(b.coin);
-      const free = async () => { const a = await this.hyper.info({ type: "clearinghouseState", user: b.account }); return usd(a?.withdrawable ?? "0", { up: false }); };
-      this.engines.set(box, new Engine({ store: new Store(join(this.dir, "boxes"), box), client, arrivals: { free }, cfg, user: { ...cfg.users[0], id: box, address: b.account }, mode: "elysium", looks: 20, now: this.now, sleep: this.sleep, hook: this.hook, log: (t) => this.log(`${box} (${b.coin}): ${t}`) }));
+      const free = async () => { const a = await this.hyper.info({ type: "clearinghouseState", user: b.account }); const all = usd(a?.withdrawable ?? "0", { up: false }); return b.home ? this.homes.usable(b.account, all) : all; };
+      this.engines.set(box, new Engine({ store: new Store(join(this.dir, "boxes"), box), client, arrivals: { free, clean: !!b.home }, cfg, user: { ...cfg.users[0], id: box, address: b.account }, mode: "elysium", looks: 20, now: this.now, sleep: this.sleep, hook: this.hook, log: (t) => this.log(`${box} (${b.coin}): ${t}`) }));
       this.engines.get(box).approved = true;                   // look() takes that back when the last check is an hour old: a restart need not ask it all again at once
     }
     return this.engines.get(box);
@@ -200,6 +219,7 @@ export class Shared {
     b.paused = st.paused; if (this.now() - b.checked > this.times.recheck) e.approved = false;
     if (b.again) { b.again = false; await this.startAgain(box, b, e); }
     const s = await e.tick(), open = !!(s.size || s.pending);
+    if (b.home) { b.traded = s.trades.at(-1)?.time ?? 0; b.pending = !!s.pending; }
     if (e.approved) { if (this.now() - b.checked > this.times.recheck) b.checked = this.now(); }
     else if (!open && b.fails >= 5) return this.leave(box, b, "signer");
     if (open || s.trades.at(-1)?.time > b.busy) b.busy = this.now();
@@ -239,6 +259,7 @@ export class Shared {
 
   /** One round: the boxes first, some side by side, then the search for new ones. Only their questions overlap: transactions go one by one. */
   async round() {
+    if (this.homes?.broken) throw this.homes.broken;
     if (this.switch.paused) return this.publish();
     let low = false;
     const there = await this.within(this.times.look, async () => {
@@ -251,6 +272,7 @@ export class Shared {
     const all = await Promise.allSettled(Array.from({ length: this.times.side }, side)), bad = all.find((x) => x.status === "rejected"); if (bad) throw bad.reason;
     if (good) this.data.looked = this.now(); this.tidy();
     for (const step of ["search", "judge", "admit"]) if (!this.stopping) await this.within(this.times.look, () => this[step](), step);
+    this.homes?.kick();                                        // beside the next rounds: nobody waits for it
     this.publish();
   }
   /** For everybody. Only what is on the chain anyway, when this program looked last, and words from the list WHY. `soon`: not more often than needed. */
@@ -259,7 +281,7 @@ export class Shared {
     const running = !this.over && !this.stopping, out = !running || this.switch.paused, word = (w) => (WHY[w] ? w : null);
     const waiting = this.of("waiting").map(([box, b]) => ({ box, coin: b.coin, why: word(b.why) ?? "new" })), served = this.of("served").map(([box, b]) => ({ box, coin: b.coin, lastLook: b.lastLook, paused: out || b.paused || !!b.stopped, why: word(b.why) }));
     mkdirSync(dirname(this.public), { recursive: true });
-    writeSafely(this.public, `${JSON.stringify({ network: "Elysium testnet, play money", bot: this.data.bot, time: this.now(), looked: this.data.looked, staleAfter: this.times.gone, running, paused: out, gas: this.level, maxFeesInLongUsd: Number(settings(MARKETS[0]).maxLong) / 1e6, places: this.gas.boxes, free: this.free(), boxes: served, waiting, refused: this.data.refused.map(({ box, why }) => ({ box, why: word(why) })) })}\n`, 0o644);
+    writeSafely(this.public, `${JSON.stringify({ network: "Elysium testnet, play money", bot: this.data.bot, time: this.now(), looked: this.data.looked, staleAfter: this.times.gone, running, paused: out, gas: this.level, maxFeesInLongUsd: Number(settings(MARKETS[0]).maxLong) / 1e6, places: this.gas.boxes, free: this.free(), boxes: served, waiting, refused: this.data.refused.map(({ box, why }) => ({ box, why: word(why) })), ...(this.homes ? { home: this.homes.public() } : {}) })}\n`, 0o644);
   }
   run({ until = Infinity } = {}) {
     return this.switch.locked(async () => {
@@ -270,7 +292,7 @@ export class Shared {
         await this.round(); this.quiet = 0; if (this.over || this.stopping) break;
         await new Promise((ok) => { const t = setTimeout(ok, Math.max(0, Math.min(this.times.round, until - this.now()))); this.wake = () => { clearTimeout(t); ok(); }; });
       }
-      this.stopping = true; this.publish(); return this.over;
+      this.stopping = true; await this.homes?.going; if (this.homes?.broken) throw this.homes.broken; this.publish(); return this.over;
     }, 1_000);
   }
   stop() { this.stopping = true; this.wake?.(); }
@@ -281,6 +303,7 @@ export function health(text, now = Date.now()) {
   let p; try { p = JSON.parse(text); if (!Number.isFinite(p.time) || !Number.isFinite(p.looked) || !Array.isArray(p.boxes)) throw new Error(); } catch { return { ok: false, text: "The status file is missing or damaged." }; }
   const min = (t) => `${Math.round((now - t) / MIN)} minutes ago`, bad = [];
   if (p.gas === "out") bad.push("It has no gas left."); else if (p.gas === "low") bad.push("Gas runs low: send the bot test HYPE.");
+  if (p.home?.gas === "out") bad.push("No gas left on HyperEVM: no profit goes home."); else if (p.home?.gas === "low") bad.push("Gas on HyperEVM runs low: send the bot test HYPE there.");
   if (!p.running) bad.push("The bot was stopped."); else if (now - p.time > TIMES.gone) bad.push(`No sign of life since ${min(p.time)}.`); else if (!p.paused && now - p.looked > TIMES.gone) bad.push(p.looked ? `The last good look was ${min(p.looked)}.` : "It has not managed one look yet.");
   if (now - p.time < -TIMES.gone) bad.push("The time in the file is in the future.");
   return { ok: !bad.length, text: bad.join(" ") || (p.paused ? "It runs, but somebody paused it: nothing is sent, the safety brake stands still too." : `It runs. ${p.boxes.length} of ${p.places} places taken.`) };
@@ -298,7 +321,7 @@ const HELP = `One bot for many boxes. PLAY MONEY, Elysium's testnet only.
 
   node shared.js new-key       makes this bot's own key and prints its address
   node shared.js run           serves every box whose owner called setBot with that address
-                               --seconds 600 (stop after)
+                               --seconds 600 (stop after), --home on (boxes on home accounts too, and their way home)
   node shared.js status        what the public file says
   node shared.js health        ends with an error if the bot stands still or gas runs low
   node shared.js pause         sends nothing more, for any box
@@ -310,9 +333,9 @@ const HELP = `One bot for many boxes. PLAY MONEY, Elysium's testnet only.
   --key FILE       the key (bot.key in the data folder). As a systemd service: its credential bot.key
 `;
 export async function main(argv, { dir: given = join(HERE, "data", "shared"), out = console.log, make = (o) => new Shared(o), env = process.env } = {}) {
-  const o = {}, words = [], takes = { run: ["data", "public", "key", "seconds"], status: ["data", "public"], health: ["data", "public"], "new-key": ["data", "key"], pause: ["data"], resume: ["data"], check: [] };
+  const o = {}, words = [], takes = { run: ["data", "public", "key", "seconds", "home"], status: ["data", "public"], health: ["data", "public"], "new-key": ["data", "key"], pause: ["data"], resume: ["data"], check: [] };
   for (let i = 0; i < argv.length; i++) { if (!argv[i].startsWith("--")) { words.push(argv[i]); continue; } const k = argv[i].slice(2), v = argv[++i]; if (!takes[words[0]]?.includes(k) || !v || v.startsWith("--") || k in o) throw new Error("Unknown or incomplete option. See: node shared.js help"); o[k] = v; }
-  const [cmd = "help", arg] = words; if (words.length > (cmd === "check" ? 2 : 1) || (o.seconds && !/^[1-9]\d{0,6}$/.test(o.seconds))) throw new Error("Unknown option. See: node shared.js help");
+  const [cmd = "help", arg] = words; if (words.length > (cmd === "check" ? 2 : 1) || (o.home && o.home !== "on") || (o.seconds && !/^[1-9]\d{0,6}$/.test(o.seconds))) throw new Error("Unknown option. See: node shared.js help");
   const dir = o.data ?? given, publicFile = o.public ?? join(dir, "public.json"), safe = env.CREDENTIALS_DIRECTORY ? join(env.CREDENTIALS_DIRECTORY, "bot.key") : null;
   const keyFile = o.key ?? (safe && existsSync(safe) ? safe : join(dir, "bot.key")), sw = () => new Store(dir, "shared");
   switch (cmd) {
@@ -335,7 +358,7 @@ export async function main(argv, { dir: given = join(HERE, "data", "shared"), ou
       if (!existsSync(keyFile)) throw new Error("No key yet. Run: node shared.js new-key");
       // systemd lets its service read a credential by an access list, which shows here as the group's right to read
       if (statSync(keyFile).mode & (keyFile === safe ? 0o037 : 0o077)) throw new Error("Other people on this computer can read the key. Run: chmod 600 on it.");
-      const s = make({ dir, key: accountOf(readFileSync(keyFile, "utf8").trim()), publicFile, log: quietly(out) }), stop = () => s.stop();
+      const s = make({ dir, key: accountOf(readFileSync(keyFile, "utf8").trim()), publicFile, home: o.home === "on", log: quietly(out) }), stop = () => s.stop();
       process.once("SIGINT", stop); process.once("SIGTERM", stop);
       // Every wait has an end. Should one still hang, ending is better than standing still: the ledger survives it and the service starts again
       const watch = setInterval(() => { if ((s.quiet = (s.quiet ?? 0) + 1) > 15) { out("No round came to an end for a quarter of an hour. Ending."); process.exit(1); } }, MIN);

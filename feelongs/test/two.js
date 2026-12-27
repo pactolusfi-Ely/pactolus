@@ -11,21 +11,21 @@ export const at = (n) => padHex(toHex(n), { size: 20 }), EL = "0x7D29d8047B90500
 const ERC = parseAbi(["function mint(address,uint256)", "function balanceOf(address) view returns (uint256)", "function credited(address) view returns (uint256)", "function sent() view returns (uint256)", "function tripCount() view returns (uint256)"]);
 const B32 = `0x${"11".repeat(32)}`, root = (n) => keccak256(encodeAbiParameters(parseAbiParameters("uint256"), [n]));
 
-async function chain(id, code, bot, special = async () => undefined) {
-  const node = spawn("anvil", ["--port", "0", "--chain-id", String(id), "--accounts", "1"], { env }); let n = 0;
+export async function chain(id, code, bot, special = async () => undefined, more = []) {
+  const node = spawn("anvil", ["--port", "0", "--chain-id", String(id), "--accounts", "1", ...more], { env }); let n = 0;
   const port = await new Promise((ok, no) => { let t = ""; node.stdout.on("data", (d) => { t += d; const m = /Listening on 127\.0\.0\.1:(\d+)/.exec(t); if (m) ok(m[1]); }); node.once("error", no); node.once("exit", () => no(new Error("anvil stopped"))); });
   const raw = async (method, params) => (await fetch(`http://127.0.0.1:${port}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }) })).json();
   const c = { fault: null, sent: 0, raw, rpc: async (m, p = []) => { const a = await raw(m, p); if (a.error) throw new Error(a.error.message); return a.result; } };
   const server = createServer(async (q, r) => {
     let t = ""; for await (const x of q) t += x; const { id: i, method, params } = JSON.parse(t);
-    const own = await special(method, params, c); let a = own === undefined ? null : { result: own };
+    let own; try { own = await special(method, params, c); } catch { return q.socket.destroy(); } let a = own === undefined ? null : { result: own };
     if (method === "eth_sendRawTransaction") {
       const f = c.fault; c.fault = null; c.sent += 1;
       if (f === "lost") return q.socket.destroy();                                        // never reached the network
       a = await raw(method, params); if (f === "no-answer") return q.socket.destroy();     // reached it, but we do not hear
     }
     if (c.busy > 0) { c.busy -= 1; a = { error: { code: -32005, message: "rate limited" } }; }
-    r.end(JSON.stringify({ jsonrpc: "2.0", id: i, ...(a ?? await raw(method, params)), ...(a ? {} : { id: i }) }));
+    r.end(JSON.stringify({ jsonrpc: "2.0", ...(a ?? await raw(method, params)), id: i }));
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   for (const [where, file, name] of code) await c.rpc("anvil_setCode", [where, made(file, name).deployedBytecode.object]);

@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as pauseFor } from "node:timers/promises";
 import { testnetOnly, TESTNET } from "./exchange.js";
 import { RPC } from "./elysium.js";
+import { HYPER_RPC } from "./road.js";
 
 /** Everything `fn` asks, and all it waits for, has to be over at `until`. Several of these run side by side, each with its own end. */
 const ends = new AsyncLocalStorage();
@@ -66,18 +67,29 @@ class Line {
 
 export class Elysium extends Line {
   #id = 0;
-  constructor({ rpc = RPC, local = false, ...more } = {}) {
-    if (rpc !== RPC && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc))) throw new Error("Refused: this only works with Elysium's testnet.");
-    super({ url: rpc, name: "Elysium", ...more });
+  constructor({ rpc, local = false, only = RPC, name = "Elysium", ...more } = {}) {
+    rpc ??= only; if (rpc !== only && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc))) throw new Error(`Refused: this only works with ${name}'s testnet.`);
+    super({ url: rpc, name, ...more });
   }
   ask(method, params, o = {}) {
     const id = ++this.#id;
     return this.post({ jsonrpc: "2.0", id, method, params }, { ...(method === "eth_sendRawTransaction" ? { again: 0 } : {}), ...o, look: (a) => {
-      if (a?.error?.code === -32005 || a?.error?.code === 429) throw later("Elysium was asked too often.", { busy: true });
-      if (a?.error) throw Object.assign(new Error(String(a.error.message ?? "Elysium refused").slice(0, 300)), { data: a.error.data, answered: true });
-      if (a?.id !== id || a.result === undefined) throw later("Elysium's answer makes no sense.");
+      if (a?.error?.code === -32005 || a?.error?.code === 429) throw later(`${this.name} was asked too often.`, { busy: true });
+      if (a?.error) throw Object.assign(new Error(String(a.error.message ?? `${this.name} refused`).slice(0, 300)), { data: a.error.data, answered: true });
+      if (a?.id !== id || a.result === undefined) throw later(`${this.name}'s answer makes no sense.`);
       return a.result;
     } });
+  }
+}
+
+/** HyperEVM's testnet, only for the way home (homes.js). It allows 100 questions a minute for one address; this stays well under it. */
+export class HyperEvm extends Elysium {
+  #asked = [];
+  constructor({ perMinute = 60, ...more } = {}) { super({ ...more, only: HYPER_RPC, name: "HyperEVM" }); this.perMinute = perMinute; }
+  ask(method, params, o = {}) {
+    const t = this.now(); this.#asked = this.#asked.filter((x) => t - x < 60_000);
+    if (this.#asked.length >= this.perMinute) this.rest = Math.max(this.rest, this.#asked[this.#asked.length - this.perMinute] + 60_000);
+    this.#asked.push(Math.max(t, this.rest)); return super.ask(method, params, { ...(method === "eth_sendRawTransaction" ? {} : { again: 1 }), ...o });
   }
 }
 

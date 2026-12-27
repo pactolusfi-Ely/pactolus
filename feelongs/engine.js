@@ -94,7 +94,7 @@ export class Engine {
   /** Puts every new push of the road on file, and counts it once its credit stands on Hyperliquid. All of it is one save: a crash
    *  before that only means doing it again, and what is on file is never looked at twice. */
   async arrive(s) {
-    if (this.arrivals.free) { if (!s.pending) s.arrived = s.spent + max(await this.arrivals.free() - max(s.realised, 0n), 0n); return; }   // the shared bot (shared.js): what is free on the account now, but the profit of its sales stays there. An order on file was paid from what was free before it
+    if (this.arrivals.free) { if (!s.pending) s.arrived = s.spent + max(await this.arrivals.free() - (this.arrivals.clean ? 0n : max(s.realised, 0n)), 0n); return; }   // the shared bot (shared.js): what is free on the account now, but the profit of its sales stays there. An order on file was paid from what was free before it. clean: that profit is taken off already (homes.js)
     if (s.road !== this.arrivals.address) Object.assign(s, { road: this.arrivals.address, tripsSeen: await this.arrivals.count(), awaiting: [] });   // a new ledger does not know what older trips were spent on
     for (const n = await this.arrivals.count(); s.tripsSeen < n; s.tripsSeen += 1) s.awaiting = [...s.awaiting, await this.arrivals.trip(s.tripsSeen)];
     for (const t of s.awaiting) {
