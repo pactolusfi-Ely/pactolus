@@ -64,6 +64,6 @@ test("books: average entry, part sales, and nothing left after the last one", ()
 });
 test("config: leverage is not set there, no unknown words, no higher ceiling", () => {
   assert.throws(() => config({ leverage: 3 }), /not set in the config/); assert.throws(() => config({ maxleverage: 1 }), /not set in the config/); assert.throws(() => config({ slipage: 1 }), /unknown/);
-  assert.throws(() => config({ maxFeesInLongUsd: "1001" }), /at most/); assert.throws(() => config({ maxOracleGapBps: 5000 })); assert.throws(() => config({ slippageBps: 0.5 })); assert.throws(() => config({ market: "ETH" }));
+  assert.throws(() => config({ maxFeesInLongUsd: "1001" }), /at most/); assert.throws(() => config({ maxOracleGapBps: 5000 })); assert.throws(() => config({ slippageBps: 0.5 })); assert.throws(() => config({ market: "DOGE" }));
   assert.throws(() => config({ users: [{ id: "../x", depositUsd: "1", assumedYearlyPct: "1" }] })); assert.throws(() => parseAmount("1.234", 2));
 });

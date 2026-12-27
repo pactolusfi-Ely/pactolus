@@ -19,10 +19,11 @@ export function writeSafely(path, text, mode = 0o600) {
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
 export class Store {
-  constructor(dir, name) {
+  /** lock: the coins of one basket share it, because one key sends the orders of all of them. */
+  constructor(dir, name, lock = name) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const at = (x) => join(dir, `${name}.${x}`);
-    this.file = at("json"); this.lockFile = at("lock"); this.pauseFile = at("paused"); this.closeFile = at("close");
+    this.file = at("json"); this.lockFile = join(dir, `${lock}.lock`); this.pauseFile = at("paused"); this.closeFile = at("close");
   }
   /** null when there is none yet. A damaged one is an error: starting over would forget what was bought. */
   load() {

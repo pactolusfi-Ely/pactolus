@@ -37,11 +37,11 @@ function draw() {
     if (open) { ask = null; typed = false; $("risk").textContent = "Leverage can only be changed while no long is open. Close it first."; }
     else if ($("risk").textContent.startsWith("Leverage can only")) $("risk").textContent = "";
     if (!p.pretend) { $("kind").textContent = "Only vault fees that arrived on Hyperliquid count here."; $("fees-label").textContent = "Arrived so far"; }
-    $("rules").hidden = !p.rules; if (p.rules) { $("take").textContent = p.rules.take; $("brake").textContent = p.rules.brake; }
+    $("rules").hidden = !p.rules; if (p.rules) { for (const k of ["take", "brake", "dip", "trend"]) $(k).textContent = p.rules[k] ?? "off"; }
     $("pace").textContent = !p.pretend ? (p.notCredited ? `${p.notCredited} more is handed over but not on the account yet.` : "Fees need at least $5 for a trip from Elysium and take a while.") : `Pretend income: ${p.deposit} deposited at an assumed ${p.yearly} a year${p.speed > 1 ? `, sped up ${p.speed.toLocaleString("en")} times` : ""}. This is no promise.`;
     $("trades").replaceChildren(...(p.trades.length ? p.trades : [null]).map((t) => {
       const li = document.createElement("li");
-      li.textContent = t ? `${new Date(t.time).toLocaleString()}: ${({ buy: "bought", close: "sold", take: "target reached, sold", brake: "safety brake, sold", liquidated: "liquidated" })[t.kind]} ${t.size} ${p.market} at ${t.price} (${t.dollars})` : "None yet.";
+      li.textContent = t ? `${new Date(t.time).toLocaleString()}: ${({ buy: "bought", close: "sold", take: "target reached, sold", brake: "safety brake, sold", dip: "bought low", trend: "trend down, sold", liquidated: "liquidated" })[t.kind]} ${t.size} ${p.market} at ${t.price} (${t.dollars})` : "None yet.";
       return li;
     }));
   }

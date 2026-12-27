@@ -8,11 +8,12 @@
 
 import { randomBytes } from "node:crypto";
 import { setTimeout as pauseFor } from "node:timers/promises";
-import { DEFAULT_LEVERAGE, LIMITS, accrue, book, ceilDiv, checkLeverage, dollars, e8, fallBps, liquidationPrice, max, maxLeverage, min, needed, pct, planBuy, planClose, risk, roundPrice, sellLimit, usd, wire, worth } from "./rules.js";
+import { DEFAULT_LEVERAGE, LIMITS, RULES, accrue, book, ceilDiv, checkLeverage, dollars, e8, fallBps, liquidationPrice, max, maxLeverage, min, needed, pct, planBuy, planClose, risk, roundPrice, sellLimit, usd, wire, worth } from "./rules.js";
 import { readMarket } from "./paper.js";
 
 export const TIMES = { expires: 15_000, dead: 30_000, polls: 5, pollMs: 400, funding: 300_000, lateFills: 120_000, takeAgain: 60_000, backoff: 15_000, backoffMax: 600_000 };
-const FAILS = 5, KEEP = 200, RULES = ["take", "brake"];
+const FAILS = 5, KEEP = 200;
+const NOT_YET = /those fees have to wait|the price is not low enough|the trend is not up|resting after a sale|the average is not ready/;
 
 export const fresh = ({ mode, user, address, market }) => ({
   version: 1, mode, user, address, market, earned: 0n, added: 0n, carry: 0n, seen: null, spent: 0n,
@@ -38,13 +39,14 @@ export const unspentOf = (s) => feesOf(s) - s.spent;
 const short = (x) => String(x?.message ?? x).replace(/0x[0-9a-fA-F]{64,}/g, "[hidden]").replace(/\s+/g, " ").slice(0, 200);
 
 export class Engine {
-  /** client: Client (testnet), ElysiumClient (elysium: through the user's contract) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
-  constructor({ store, client, arrivals = null, cfg, user, mode, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
+  /** percent: the part of all fees that this coin of a basket gets.
+   *  client: Client (testnet), ElysiumClient (elysium: through the user's contract) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
+  constructor({ store, client, arrivals = null, cfg, user, mode, percent = 100, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
     if (!["dry", "testnet", "elysium"].includes(mode)) throw new Error("mode must be dry, testnet or elysium");
     if (speed < 1n || speed > LIMITS.maxSpeed) throw new Error(`speed must be from 1 to ${LIMITS.maxSpeed}`);
     if (mode !== "dry" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
     if (mode !== "dry" && !arrivals) throw new Error("Real orders need the road: only money that arrived counts.");
-    Object.assign(this, { store, client, arrivals, cfg, user, mode, speed, now, sleep, hook, log }); this.approved = false;
+    Object.assign(this, { store, client, arrivals, cfg, user, mode, percent, speed, now, sleep, hook, log }); this.approved = false;
   }
 
   load() {
@@ -56,6 +58,7 @@ export class Engine {
     }
     return s;
   }
+  part(amount) { return (amount * BigInt(this.percent)) / 100n; }
   who() { return this.mode === "dry" ? "0x0000000000000000000000000000000000000000" : this.user.address; }
   info(type, more = {}) { return this.client.info({ type, user: this.who(), ...more }); }
 
@@ -63,7 +66,7 @@ export class Engine {
     if (this.mode !== "dry") throw new Error("Pretend fees are for the dry run only. Here only USDC counts that arrived on Hyperliquid over the road.");
     const amount = usd(text);
     if (amount <= 0n || amount > 10_000n * 1_000_000n) throw new Error("Add between $0.01 and $10,000 of pretend fees.");
-    return this.store.locked(() => { const s = this.load(); s.added += amount; s.note = `${dollars(amount)} of pretend fees added.`; this.refresh(s); this.store.save(s); return s; });
+    return this.store.locked(() => { const s = this.load(), part = this.part(amount); s.added += part; s.note = `${dollars(part)} of pretend fees added.`; this.refresh(s); this.store.save(s); return s; });
   }
   resume() {
     return this.store.locked(() => {
@@ -95,8 +98,8 @@ export class Engine {
     for (const n = await this.arrivals.count(); s.tripsSeen < n; s.tripsSeen += 1) s.awaiting = [...s.awaiting, await this.arrivals.trip(s.tripsSeen)];
     for (const t of s.awaiting) {
       const hash = await this.arrivals.credit(t, s.credits); if (!hash) continue;
-      Object.assign(s, { arrived: s.arrived + t.amount, credits: [...s.credits, hash].slice(-1_000), awaiting: s.awaiting.filter((x) => x.n !== t.n) });
-      this.log(`${dollars(t.amount)} of fees arrived on Hyperliquid.`); this.hook("arrived"); this.store.save(s);
+      Object.assign(s, { arrived: s.arrived + this.part(t.amount), credits: [...s.credits, hash].slice(-1_000), awaiting: s.awaiting.filter((x) => x.n !== t.n) });
+      this.log(`${dollars(this.part(t.amount))} of fees arrived on Hyperliquid.`); this.hook("arrived"); this.store.save(s);
     }
   }
   /** Before money is sent on its way: from here on the ledger knows which trips are new. */
@@ -107,7 +110,7 @@ export class Engine {
     const s = this.load(), t = this.now();
     if (this.store.closeAsked) { s.closing = true; s.fails = 0; s.nextTry = 0; this.store.save(s); this.store.closeTaken(); }
     let blind = null;
-    if (this.mode === "dry") { const a = accrue(s, { deposit: this.user.deposit, aprBps: this.user.aprBps, speed: this.speed }, s.seen === null ? 0 : t - s.seen); s.earned += a.add; s.carry = a.carry; }
+    if (this.mode === "dry") { const a = accrue(s, { deposit: this.part(this.user.deposit), aprBps: this.user.aprBps, speed: this.speed }, s.seen === null ? 0 : t - s.seen); s.earned += a.add; s.carry = a.carry; }
     else try { await this.arrive(s); } catch (e) { if (e?.crash) throw e; blind = `Cannot see whether new fees arrived: ${short(e)}`; }
     s.seen = t; this.store.save(s); this.hook("accrued");
     try { await this.act(s); s.problem = blind; }
@@ -120,6 +123,7 @@ export class Engine {
     const m = this.m = await this.market(s.market);
     if (this.mode !== "dry" && !this.approved) await this.checkAgent(m);
     if (s.pending && !(await this.settle(s))) return;
+    if (this.mode === "elysium") await this.observe(s, m);
     if (this.mode === "elysium" && !(await this.followBox(s))) return;
     if (!(await this.reconcile(s))) return;
     if (s.closing) await this.close(s, m); else if (!(await this.byRule(s, m))) await this.buy(s, m);
@@ -136,6 +140,13 @@ export class Engine {
     const r = await this.client.info({ type: "userRole", user: this.client.agent });
     if (r?.role !== "agent" || r.data?.user?.toLowerCase() !== this.user.address) throw new Error("This agent key is not approved for your account. See the README, step 3.");
     this.approved = true;
+  }
+  /** Keeps the box's average going while the owner wants one: 48 looks in a window. If one fails the next look tries again. */
+  async observe(s, m) {
+    const g = this.signals = await this.client.signals();
+    if (!g.hours || m.time - g.at < (g.hours * 3_600_000) / 48) return;
+    try { await this.client.act({ type: "observe", asset: m.asset }); this.signals = await this.client.signals(); }
+    catch (e) { if (e?.crash) throw e; this.log(`The average was not updated: ${short(e)}`); }
   }
   /** The owner sets the leverage and closes in the contract, without asking us. Here the ledger follows: a close there is an order like
    *  any other, with an id that is known, and is booked by what became of it. */
@@ -228,19 +239,19 @@ export class Engine {
 
   stop(s, text) { s.halted ??= text; s.note = text; this.log(`stopped: ${text}`); }
   failed(s, text, kind) {
-    if (RULES.includes(kind)) { s.note = text; this.log(text); return; }   // a sale by rule is tried again at the next price, and never stops the bot
+    if (RULES.includes(kind) || NOT_YET.test(text)) { s.note = text; this.log(text); return; }   // a sale by rule is tried again at the next price, and never stops the bot
     s.fails += 1; s.nextTry = this.now() + Math.min(TIMES.backoff * 2 ** (s.fails - 1), TIMES.backoffMax); s.note = text; this.log(text);
     if (s.fails >= FAILS && !s.closing) this.stop(s, `Stopped after ${FAILS} orders in a row that did not work. Last: ${text}`);
   }
 
-  /** The owner's rules in the contract: the safety brake first, then take profit. True if there is nothing more to do in this look.
+  /** The owner's rules in the contract: the safety brake first, then the trend, then take profit. True if there is nothing more to do in this look.
    *  Only the contract judges whether it is time and how much. They go on while buying is paused here; a pause in the contract stops them. */
   async byRule(s, m) {
     const b = this.boxState; if (this.mode !== "elysium" || !b) return false;
     if (m.time <= b.lastDeadline + 1_000) { s.note = s.size ? s.note : "Waiting until the time of the last order is over."; return true; }   // the box refuses anything before that
     if (!s.size || s.halted || b.paused) return false;
     if (b.brakeBps) {
-      const q = await this.client.sellable(true);
+      const q = await this.client.sellable("brake");
       if (!q.no) { if (await this.sellBy(s, m, "brake", q)) return true; s.note = `Close to liquidation. ${s.note}`; return true; }
       if (!["far enough from liquidation", "no long is open"].includes(q.no)) {
         const { dollars: missing, no } = await this.client.missingMargin();
@@ -252,7 +263,8 @@ export class Engine {
         this.hook("margin"); this.log(s.note); return true;
       }
     }
-    if (b.targetBps && this.now() >= s.nextTake) { const q = await this.client.sellable(false); if (!q.no) { await this.sellBy(s, m, "take", q); return true; } }
+    if (this.signals.trend) { const q = await this.client.sellable("trend"); if (!q.no) { await this.sellBy(s, m, "trend", q); return true; } }
+    if (b.targetBps && this.now() >= s.nextTake) { const q = await this.client.sellable("take"); if (!q.no) { await this.sellBy(s, m, "take", q); return true; } }
     return false;
   }
   async sellBy(s, m, kind, { size, limit }) {
@@ -267,16 +279,26 @@ export class Engine {
     if (this.store.paused) { s.note = s.closed || "Paused. Nothing is bought."; return; }
     if (this.boxState?.paused) { s.note = s.closed || "Paused in the contract. Nothing is bought until you call resume there."; return; }
     s.closed = "";
-    const planned = () => planBuy({ most: this.boxState?.allowance, m, unspent: unspentOf(s), margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
-    let plan = planned();
+    const planned = async () => {
+      const g = this.signals, all = unspentOf(s), plan = (unspent, atMost) => planBuy({ most: this.boxState?.allowance, m, unspent, atMost, margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
+      if (!g?.dip && !g?.trend) return plan(all);
+      if (g.dip && this.percent < 100) return { no: "basket", text: "Nothing is bought: waiting for a lower price does not work in a basket, because one box cannot keep the others from the money that waits. Switch it off with setDip(0, 0)." };
+      if (g.trend) { const q = await this.client.buyable(false); return q.no ? { no: "trend", text: `The fees wait: ${q.no}.` } : plan(all); }
+      const low = await this.client.buyable(true);             // first what waited for this price, then the usual part of what is new
+      if (!low.no) { const p = plan(min(all, low.dollars), (g.average * BigInt(10_000 - g.dip)) / 10_000n); if (!p.no) return { ...p, dip: true }; }
+      const q = await this.client.buyable(false), fresh = max(all - g.waiting, 0n) * BigInt(10_000 - g.hold) / 10_000n;   // the box sees all free money of the account, the ledger knows what of it is fees
+      const p = q.no ? { no: "dip", text: `The fees wait: ${q.no}.` } : plan(min(fresh, q.dollars));
+      return p.no === "wait" ? { ...p, text: `${p.text} The rest waits for a lower price.` } : p;
+    };
+    let plan = await planned();
     if (plan.no) { s.note = plan.text; return; }
     if (this.now() < s.nextTry) return;
     const set = await this.makeLeverage(s, m); if (!set) return;
     if (set === "new") {                                       // that took seconds: the price and the clock of the order must be fresh
-      m = this.m = await this.market(s.market); plan = planned();
+      m = this.m = await this.market(s.market); plan = await planned();
       if (plan.no) { s.note = plan.text; return; }
     }
-    if (await this.order(s, m, { kind: "buy", sz: plan.sz, limit: plan.limit, reserve: plan.reserve })) this.p = await this.position(s);
+    if (await this.order(s, m, { kind: "buy", sz: plan.sz, limit: plan.limit, reserve: plan.reserve, dip: plan.dip })) this.p = await this.position(s);
   }
   /** The long as the exchange has it, or as the ledger would expect it. */
   pos(s) { return { size: s.size, raw: this.p?.held === s.size && this.p.raw !== null ? this.p.raw : s.margin - s.cost - s.buyFees - s.funding }; }
@@ -292,15 +314,15 @@ export class Engine {
     this.failed(s, `Could not set ${s.leverage}x isolated. ${said}`); return false;
   }
 
-  async order(s, m, { kind, sz, limit, reserve = 0n }) {
+  async order(s, m, { kind, sz, limit, reserve = 0n, dip = false }) {
     const t = Math.max(s.nonce + 1, m.time), id = this.mode === "elysium" ? await this.client.next(kind) : { cloid: `0x${randomBytes(16).toString("hex")}` }, { cloid } = id;
-    s.nonce = t; s.pending = { kind, ...id, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
+    s.nonce = t; s.pending = { kind, dip, ...id, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
     this.store.save(s); this.hook("written");
     if (kind === "buy" && this.store.paused) { s.pending = null; s.note = "Paused. Nothing is bought."; this.store.save(s); return false; }   // it was never sent
     const order = { a: m.asset, b: kind === "buy", p: wire(limit), s: wire(sz), r: kind !== "buy", t: { limit: { tif: "Ioc" } }, c: cloid };
     this.log(`${kind} ${order.s} ${s.market}, at worst ${order.p}`);
     try {
-      const r = await this.client.act({ type: "order", orders: [order], grouping: "na", ...(RULES.includes(kind) ? { rule: kind } : {}) }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
+      const r = await this.client.act({ type: "order", orders: [order], grouping: "na", ...(RULES.includes(kind) ? { rule: kind } : {}), ...(dip ? { dip } : {}) }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
       if (r?.status !== "ok") s.pending.said = short(r?.response); else if (one?.error) s.pending.said = short(one.error);
     } catch (e) {
       if (e?.crash) throw e;
@@ -359,8 +381,8 @@ export class Engine {
     Object.assign(s, b, { sold: s.sold + sold, fails: 0, nextTry: 0 });
     if (p.kind === "buy") { s.fundingFrom ??= p.created; s.openedAt ??= p.created; }
     const used = s.spent - before, value = p.kind === "buy" ? fills.reduce((n, f) => n + worth(f.sz, f.px, true), 0n) : sold;
-    s.trades = [...s.trades, { time: p.created, kind: p.kind, size: sum, price: (fills.reduce((n, f) => n + f.sz * f.px, 0n)) / sum, dollars: value, cloid: p.cloid }].slice(-KEEP);
-    s.note = `${{ buy: "Bought", take: "Your target is reached. Sold", brake: "Safety brake. Sold" }[p.kind] ?? "Sold"} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
+    s.trades = [...s.trades, { time: p.created, kind: p.dip ? "dip" : p.kind, size: sum, price: (fills.reduce((n, f) => n + f.sz * f.px, 0n)) / sum, dollars: value, cloid: p.cloid }].slice(-KEEP);
+    s.note = `${{ buy: "Bought", take: "Your target is reached. Sold", brake: "Safety brake. Sold", trend: "The trend is down. Sold", dip: "The price is low enough. Bought" }[p.dip ? "dip" : p.kind] ?? "Sold"} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
     if (p.kind === "buy" && used > p.reserve) this.stop(s, "The order cost more than was set aside for it. Nothing more is bought.");
   }
 
@@ -402,9 +424,12 @@ export class Engine {
   rulesText(s, m, old) {
     const b = this.boxState; if (this.mode !== "elysium") return null; if (!b) return old?.page?.rules ?? null;
     const gain = max(BigInt(b.targetBps) / BigInt(s.leverage), 20n), at = s.size && m ? ceilDiv(s.cost * 10_000_000_000n * (10_000n + gain), s.size * 10_000n) : null;
+    const g = this.signals, mean = g?.hours && `its average of ${g.hours} hours${g.ready ? "" : " (not known yet, it has to be watched that long first)"}`, edge = (bps) => (g.ready && m ? ` (about ${wire(roundPrice((g.average * BigInt(bps)) / 10_000n, m.szDecimals, false))})` : "");
     return {
       take: b.targetBps ? `sells ${pct(b.partBps)} of the long at ${pct(b.targetBps)} gain on the fees in it, ${pct(gain)} on the price${at ? `, so from about ${wire(roundPrice(at, m.szDecimals, true))}` : ""}. After a sale the price has to rise as much again` : "off",
       brake: b.brakeBps ? `${s.leverage === 1 ? "has no effect at 1x" : `sells a part, also at a loss, when the way to liquidation is under ${pct(b.brakeBps)} of a fresh long's`}. May add ${dollars(b.marginAllowance)} of margin` : "off",
+      dip: g?.dip ? `${pct(g.hold)} of new fees waits until the price is ${pct(g.dip)} under ${mean}${edge(10_000 - g.dip)}. Waiting now: ${dollars(g.hold === 10_000 ? unspentOf(s) : min(g.waiting, unspentOf(s)))}` : "off",
+      trend: g?.trend ? `buys only while the price is ${pct(g.trend)} over ${mean}${edge(10_000 + g.trend)}. Sells all of the long, also at a loss, when it is ${pct(g.trend)} under it${edge(10_000 - g.trend)}, and then buys nothing for ${g.rest} hours` : "off",
     };
   }
 
@@ -418,8 +443,8 @@ export class Engine {
     s.view = {
       time: this.now(), needMicro: need, markE8: mark,
       page: {
-        mode: s.mode, user: s.user, market: s.market, speed: Number(this.speed), deposit: dollars(this.user.deposit), yearly: `${wire(this.user.aprBps, 2)}%`,
-        fees: dollars(feesOf(s)), pretend: this.mode === "dry", notCredited: s.awaiting.length ? dollars(s.awaiting.reduce((n, x) => n + x.amount, 0n)) : null, spent: dollars(s.spent), unspent: dollars(unspent),
+        mode: s.mode, user: s.user, market: s.market, speed: Number(this.speed), deposit: dollars(this.part(this.user.deposit)), yearly: `${wire(this.user.aprBps, 2)}%`,
+        fees: dollars(feesOf(s)), pretend: this.mode === "dry", notCredited: s.awaiting.length ? dollars(s.awaiting.reduce((n, x) => n + this.part(x.amount), 0n)) : null, spent: dollars(s.spent), unspent: dollars(unspent),
         need: need === null ? null : dollars(need), progress: need ? Number((min(unspent, need) * 100n) / need) : 0,
         leverage: s.leverage, maxLeverage: m ? maxLeverage(m, LIMITS.minAim) : old?.page?.maxLeverage ?? null, margin: dollars(s.margin), liquidated: s.liquidated,
         liquidation: m ? (liq === null ? null : liq > 0n ? tick(liq) : "none") : s.size ? old?.page?.liquidation ?? null : null, liquidationFall: m && liq ? `${wire(fallBps(mark, liq) / 10n, 1)}%` : m || !s.size ? null : old?.page?.liquidationFall ?? null,

@@ -126,8 +126,8 @@ counts once. Your own deposits never count, nor trips from before the ledger was
 
 | Who | What |
 |---|---|
-| Bot | Sell by a rule you switched on, and add margin while the brake acts. Buy the one market: at once or not at all, $10 or more, at most 1% over the mark price, only while mark and oracle are within 2% and the data is under 5 seconds old, only at your leverage and isolated. One order at a time. |
-| You | Leverage 1 to 5, pause, close, the two rules, another bot, and the allowance: dollars of **orders** the bot may send in all (not of fees: $100 of fees at 5x are $500 of orders). An order that is not filled uses it up too. |
+| Bot | Sell by a rule you switched on, and add margin while the brake acts. Watch the price for the average. Buy the one market: at once or not at all, $10 or more, at most 1% over the mark price, only while mark and oracle are within 2% and the data is under 5 seconds old, only at your leverage and isolated. One order at a time. |
+| You | Leverage 1 to 5, pause, close, all the rules, another bot, and the allowance: dollars of **orders** the bot may send in all (not of fees: $100 of fees at 5x are $500 of orders). An order that is not filled uses it up too. |
 | Nobody | Move money out of the account. There is no function for it. Another chain than 99801 is refused. |
 
 - Each buy has a number and the contract takes it once, so a repeated transaction cannot buy twice. Every order expires within 30 seconds.
@@ -157,6 +157,32 @@ a sale is allowed, how much, and the lowest price. Every sale is reduce-only. Ne
 - (0, 0) switches a rule off. Pausing with your wallet (`pause()`) stops the rules too. Pausing the bot on its page stops only the buying.
 - A sale under $10 is refused by Hyperliquid, unless it is the whole long. So a part of a small long may be too small to sell.
 - The brake needs the bot, Elysium and buyers. In a fast fall the exchange can still be quicker.
+
+### More rules: a lower price, a trend, several coins
+
+All of this is off until you switch it on. You choose every number, there are no recommended ones, and nothing here was tuned.
+**We do not claim that any of it brings more than simply buying when fees arrive.** Each can do worse, for example by waiting for a price that never comes.
+
+**The average.** Two of the rules compare the price with a slow average, and no contract can look into the past. So your box keeps its own: `setAverage(uint32 hours)`, 1 to
+2400 hours, 0 = off. Anybody may call `observe()`, which adds HyperCore's oracle price of that moment, at most 50 times in a window. The bot does it while it runs.
+The average counts only after one whole window, and it starts from nothing again if nobody looked for a tenth of the window (a bot that was off, for example).
+
+- **A lower price:** `setDip(uint16 below, uint16 hold)`. With 1000 and 5000, half of the new fees waits until the price is 10% under the average; the other half buys as always.
+  The contract keeps the count (`waiting`) and refuses a normal buy that would touch that money. Mark price, oracle price and the order's own limit all have to be low enough.
+  An order counts when it is sent, filled or not. A bad bot could use that to end the waiting early, but only while the price is that low. Setting the rule again starts the count anew.
+- **Trend:** `setTrend(uint16 band, uint32 rest)`. With 200 and 24, it buys only while the price is 2% or more over the average. Once it is 2% under, it may sell all of the long,
+  and then buys nothing for 24 hours. **This one sells at a loss when the price turned against you.** It only goes from long to dollars and back, never short.
+  The band is at least 1% and the rest at least one hour, so that a bad bot cannot buy and sell in turns to burn the money. It cannot be used together with the lower price.
+- **Several coins:** instead of `box`, put a `basket` into your user in `config.json`. Each coin needs its own box, with its own allowance, leverage, rules and agent. Give each agent
+  another name when you approve it, or it replaces the one before:
+
+      "basket": [{ "market": "BTC", "box": "0x...", "percent": 50 }, { "market": "ETH", "box": "0x...", "percent": 50 }]
+
+  HYPE, BTC and ETH are possible, whole percent, 100 together. Only the bot does this split, no contract checks it: a box knows its own coin only, and its limit is its allowance.
+  Every order still needs $10 or more, so with several coins it takes longer until something is bought. `maxFeesInLongUsd` is for each coin. Nothing is moved between the coins later.
+  Every coin has its own ledger and its own page (4317, 4318, ...), and starts with the fees that arrive from then on. Commands work for all, or for one with `--market`.
+  A box with the lower-price rule buys nothing in a basket, because it could not keep the other boxes from the money that waits.
+- **Not here:** shorts, and putting waiting dollars into Hyperliquid's vault (HLP) or into staking. Elysium's way of sending actions refuses those actions, so a contract cannot do them.
 
 ### Profit comes home by itself: the home account
 

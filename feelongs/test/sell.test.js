@@ -20,7 +20,7 @@ test("the books: fees stay, profit is what is above them, and a loss is filled u
   t = book(b, "brake", f("1", "10")); assert.equal(t.spent, b.spent, "not more than all of it is lost"); assert.equal(book(b, "close", f("1", "120")).spent, b.spent, "a close by the owner buys nothing again");
 });
 run("both rules are off until the owner sets them", async (w) => {
-  const e = await opened(w, 3); w.price("80"); let s = await lives(e, w, 3); assert.equal(kinds(s), "buy"); w.price("36"); s = await lives(e, w, 3); assert.equal(kinds(s), "buy"); assert.deepEqual(s.view.page.rules, { take: "off", brake: "off" });
+  const e = await opened(w, 3); w.price("80"); let s = await lives(e, w, 3); assert.equal(kinds(s), "buy"); w.price("36"); s = await lives(e, w, 3); assert.equal(kinds(s), "buy"); assert.deepEqual(s.view.page.rules, { take: "off", brake: "off", dip: "off", trend: "off" });
 });
 run("take profit: not before the target, then the part, then not again until the price has risen as much once more", async (w) => {
   const e = await opened(w, 2, "40"); await w.owner("setTakeProfit", [2_000, 5_000]); w.price("54.9"); let s = await lives(e, w, 3); assert.equal(kinds(s), "buy"); assert.match(s.view.page.rules.take, /sells 50% of the long at 20% gain on the fees in it, 10% on the price, so from about 55/);

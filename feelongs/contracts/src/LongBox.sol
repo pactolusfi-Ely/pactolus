@@ -39,10 +39,12 @@ interface ICore {
 /// that moves any. There is one box per user, because a registry link belongs to the contract that calls: a shared contract would
 /// trade everybody's fees on one account, with one liquidation price for all.
 ///
-/// The bot can buy within the limits below. It can sell only what one of two rules allows, both off until the owner sets them, and both
+/// The bot can buy within the limits below. It can sell only what one of three rules allows, all off until the owner sets them, and all
 /// judged here from HyperCore's own numbers:
 ///   - take profit: never below the owner's target, so never at a loss;
-///   - safety brake: only while the long is closer to liquidation than the owner wants. This one may sell at a loss, that is its purpose.
+///   - safety brake: only while the long is closer to liquidation than the owner wants. This one may sell at a loss, that is its purpose;
+///   - trend: only while the price is under this box's own slow average by the owner's band. This one may sell at a loss too.
+/// Two rules can hold buying back, also off at first: part of the fees waits for a lower price, or nothing is bought under the average.
 /// Every sale is reduce-only. The owner alone picks the leverage and the rules, pauses, closes and changes the bot.
 /// A transaction that went through does NOT mean that HyperCore took the order. Look at the order (by its cloid) and the position.
 contract LongBox {
@@ -103,11 +105,35 @@ contract LongBox {
     Step public taking;
     Step public braking;
 
+    enum Rule {
+        Take,
+        Brake,
+        Trend
+    }
+
     struct Close {
         uint64 size;
         uint64 sentAt;
         uint64 deadline;
     }
+
+    /// A slow average of the oracle's price, kept here because no contract can look into the past. Anybody may call `observe`, the price is
+    /// always HyperCore's. It counts once a whole window has been watched, and not if nobody looked for a tenth of the window.
+    uint32 public avgHours; // the window; 0 = off
+    uint256 public average; // 8 decimals
+    uint64 public avgSince;
+    uint64 public avgAt;
+
+    /// Buy the dip: `holdBps` of the fees waits until the price is `dipBps` under the average. 0 = off.
+    uint16 public dipBps;
+    uint16 public holdBps;
+    /// Dollars of margin that wait, 6 decimals.
+    uint256 public waiting;
+    /// Trend: buys only while the price is `trendBps` over the average, and may sell all while it is as far under it. 0 = off.
+    uint16 public trendBps;
+    /// Hours without a buy after such a sale.
+    uint32 public restHours;
+    uint64 public trendSoldAt;
 
     Close[] internal _closes;
     /// The questions sent by `ask`. An answer to anything else is refused.
@@ -118,11 +144,15 @@ contract LongBox {
         uint64 indexed number, uint128 cloid, uint64 size, uint64 limitPrice, uint64 deadline, bytes32 intent
     );
     event Sold(
-        uint64 indexed number, bool brake, uint128 cloid, uint64 size, uint64 limitPrice, uint64 deadline, bytes32 intent
+        uint64 indexed number, Rule rule, uint128 cloid, uint64 size, uint64 limitPrice, uint64 deadline, bytes32 intent
     );
     event MarginAdded(uint256 dollars, bytes32 intent);
     event TakeProfitSet(uint32 targetBps, uint16 partBps);
     event BrakeSet(uint16 brakeBps, uint256 marginAllowance);
+    event AverageSet(uint32 window);
+    event Observed(uint256 price, uint256 average);
+    event DipSet(uint16 dipBps, uint16 holdBps);
+    event TrendSet(uint16 trendBps, uint32 restHours);
     event LeverageSent(uint32 leverage, bytes32 intent);
     event Asked(bytes32 intent);
     /// Anyone can make this event for a question that was asked. Only the signature says something, and only about who signed.
@@ -159,7 +189,17 @@ contract LongBox {
 
     /// Buys `size` at `limitPrice` or better, at once or not at all. Size and price have 8 decimals.
     /// Its reads must be declared in the transaction's access list.
-    function buy(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) external returns (bytes32 intent) {
+    /// With a dip rule or a trend rule it takes less, or nothing: see `buyable`.
+    function buy(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) external returns (bytes32) {
+        return _buy(number, size, limitPrice, deadline, false);
+    }
+
+    /// The same with the fees that waited for a lower price. The limit has to be under the owner's price too.
+    function buyDip(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) external returns (bytes32) {
+        return _buy(number, size, limitPrice, deadline, true);
+    }
+
+    function _buy(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline, bool dip) internal returns (bytes32 intent) {
         if (msg.sender != bot) revert NotBot();
         if (paused) revert IsPaused();
         if (number != buys) revert Refused("not the next buy");
@@ -174,6 +214,13 @@ contract LongBox {
         if (p.held < 0) revert Refused("a short is open");
         if (p.set != leverage || !p.isolated) revert Refused("leverage not set on HyperCore");
         if (_inDanger(p, mark)) revert Refused("too close to liquidation");
+        if (dip || dipBps != 0 || trendBps != 0) {
+            uint256 margin = (dollars + leverage - 1) / leverage;
+            (uint256 most, uint256 free) = _mayBuy(dip, _max(mark, limitPrice));
+            if (margin > most) revert Refused("those fees have to wait");
+            if (dip) waiting = holdBps == 10_000 ? 0 : _min(waiting, free) - margin;
+            else if (dipBps != 0) waiting += (margin * holdBps) / (10_000 - holdBps);
+        }
         // An old step is over: nothing is left of the long, none of it was sold, or the danger is gone.
         if (taking.at != 0) {
             if (p.held == 0 || _size(p) >= taking.from) delete taking;
@@ -191,29 +238,36 @@ contract LongBox {
 
     /// Sells, reduce-only, at once or not at all. `brake` says which rule is meant, and `sellable` how much it allows and at which price
     /// at worst. The limit may also never be more than 1% under the mark. Needs an access list like `buy`.
-    function sell(uint64 number, bool brake, uint64 size, uint64 limitPrice, uint64 deadline)
-        external
-        returns (bytes32 intent)
-    {
+    function sell(uint64 number, bool brake, uint64 size, uint64 limitPrice, uint64 deadline) external returns (bytes32) {
+        return _sell(number, brake ? Rule.Brake : Rule.Take, size, limitPrice, deadline);
+    }
+
+    /// The same by the trend rule: all of the long, or less if there are not enough buyers.
+    function sellTrend(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) external returns (bytes32) {
+        return _sell(number, Rule.Trend, size, limitPrice, deadline);
+    }
+
+    function _sell(uint64 number, Rule rule, uint64 size, uint64 limitPrice, uint64 deadline) internal returns (bytes32 intent) {
         if (msg.sender != bot) revert NotBot();
         if (paused) revert IsPaused();
         if (number != sells) revert Refused("not the next sale");
         _inTime(deadline);
         uint256 mark = _saneMark();
         Position memory p = _position();
-        (uint64 most, uint64 floor, Step memory step) = brake ? _brake(p, mark) : _profit(p, mark);
+        (uint64 most, uint64 floor, Step memory step) = _allowed(rule, p, mark);
         if (limitPrice < floor) revert Refused("price too low");
         if (size == 0 || size > most || size % (1e10 / toE8) != 0) revert Refused("size");
         // the exchange's own minimum, which does not count for the end of a long
         if (uint256(size) * limitPrice < MIN_ORDER * 1e10 && size != _size(p)) revert Refused("under $10");
 
-        if (brake) braking = step;
-        else taking = step;
+        if (rule == Rule.Brake) braking = step;
+        else if (rule == Rule.Take) taking = step;
+        else trendSoldAt = uint64(block.timestamp);
         sells = number + 1;
         lastDeadline = deadline;
         uint128 cloid = sellCloid(number);
         intent = _send(_order(false, size, limitPrice, deadline, cloid));
-        emit Sold(number, brake, cloid, size, limitPrice, deadline, intent);
+        emit Sold(number, rule, cloid, size, limitPrice, deadline, intent);
     }
 
     /// Adds free money of the account to the long's margin. Never takes any out: the exchange frees the margin of what is sold, so without
@@ -232,6 +286,24 @@ contract LongBox {
         if (uint256(dollars) * 100 >= missing * 95) delete braking; // the long is as good as fresh: the next danger is a new one
         intent = _send(abi.encodePacked(hex"01010002", abi.encode(asset, true, true, dollars)));
         emit MarginAdded(dollars, intent);
+    }
+
+    /// Adds HyperCore's oracle price to the average. Anybody may, at most 50 times in a window, so nobody can pick many good moments.
+    /// It needs an access list with the oracle's price.
+    function observe() external {
+        uint64 window = _window();
+        (, uint64 time) = CORE.requireLive(MAX_AGE_MS);
+        uint256 price = _price(ORACLE);
+        if (avgAt == 0 || time > avgAt + window / 10) {
+            (average, avgSince) = (price, time); // the first look, or nobody looked for too long: from the start
+        } else {
+            uint64 past = time - avgAt;
+            if (past < window / 50) revert Refused("looked already");
+            uint256 span = _min(time - avgSince, window);
+            average = (average * (span - past) + price * past) / span;
+        }
+        avgAt = time;
+        emit Observed(price, average);
     }
 
     /// Sends the owner's leverage, isolated, to HyperCore once more. Harmless to repeat.
@@ -283,6 +355,33 @@ contract LongBox {
         (brakeBps, marginAllowance) = (brakeBps_, dollars);
         delete braking;
         emit BrakeSet(brakeBps_, dollars);
+    }
+
+    /// The window of the slow average, 1 to 2400 hours, 0 = off. It starts from nothing, and the rules that need it wait for a whole window.
+    function setAverage(uint32 window) external onlyOwner {
+        if (window > 2_400) revert Refused("at most 2400 hours");
+        if (window == 0 && (dipBps != 0 || trendBps != 0)) revert Refused("a rule needs the average");
+        (avgHours, average, avgSince, avgAt) = (window, 0, 0, 0);
+        emit AverageSet(window);
+    }
+
+    /// `hold` of the fees (10000 = all) waits until the price is `below` under the average. Both 0 switches it off. Every call starts anew:
+    /// what waited so far does not wait any more.
+    function setDip(uint16 below, uint16 hold) external onlyOwner {
+        if ((below == 0) != (hold == 0) || below > 5_000 || hold > 10_000) revert Refused("price and part");
+        if (below != 0 && avgHours == 0) revert Refused("a rule needs the average");
+        if (below != 0 && trendBps != 0) revert Refused("dip and trend want the opposite");
+        (dipBps, holdBps, waiting) = (below, hold, 0);
+        emit DipSet(below, hold);
+    }
+
+    /// `band` is at least 1%, and `rest` at least one hour, so that nobody can make the box buy and sell in turns. Both 0 switches it off.
+    function setTrend(uint16 band, uint32 rest) external onlyOwner {
+        if ((band == 0) != (rest == 0) || (band != 0 && band < 100) || band > 5_000 || rest > 2_400) revert Refused("band and rest");
+        if (band != 0 && avgHours == 0) revert Refused("a rule needs the average");
+        if (band != 0 && dipBps != 0) revert Refused("dip and trend want the opposite");
+        (trendBps, restHours) = (band, rest);
+        emit TrendSet(band, rest);
     }
 
     function pause() external onlyOwner {
@@ -357,6 +456,28 @@ contract LongBox {
         (size, limitPrice,) = brake ? _brake(p, _saneMark()) : _profit(p, _saneMark());
     }
 
+    /// The same for `sellTrend`.
+    function sellableTrend() external view returns (uint64 size, uint64 limitPrice) {
+        CORE.requireLive(MAX_AGE_MS);
+        (size, limitPrice,) = _allowed(Rule.Trend, _position(), _saneMark());
+    }
+
+    /// How many dollars of margin `buy` or `buyDip` would take now. Refuses with the reason when it is not the time.
+    function buyable(bool dip) external view returns (uint256 most) {
+        CORE.requireLive(MAX_AGE_MS);
+        (most,) = _mayBuy(dip, _saneMark());
+    }
+
+    /// The average and the two rules that need it, in one look. `ready`: the average counts now.
+    function signals()
+        external
+        view
+        returns (uint32 hours_, uint256 average_, uint64 at, bool ready, uint16 dip, uint16 hold, uint256 waiting_, uint16 trend, uint32 rest, uint64 soldAt)
+    {
+        (, uint64 time) = CORE.requireLive(MAX_AGE_MS);
+        return (avgHours, average, avgAt, _ready(time), dipBps, holdBps, waiting, trendBps, restHours, trendSoldAt);
+    }
+
     /// The margin that is missing now, as `addMargin` sees it.
     function missingMargin() external view returns (uint256) {
         CORE.requireLive(MAX_AGE_MS);
@@ -426,7 +547,52 @@ contract LongBox {
         }
     }
 
-    // ---- The two rules ----
+    // ---- The rules ----
+
+    function _window() internal view returns (uint64) {
+        if (avgHours == 0) revert Refused("the average is off");
+        return uint64(avgHours) * 3_600_000;
+    }
+
+    function _ready(uint64 time) internal view returns (bool) {
+        uint64 window = uint64(avgHours) * 3_600_000;
+        return avgAt != 0 && time >= avgSince + window && time <= avgAt + window / 10;
+    }
+
+    function _average() internal view returns (uint256) {
+        _window();
+        (, uint64 time) = CORE.requireLive(MAX_AGE_MS);
+        if (!_ready(time)) revert Refused("the average is not ready");
+        return average;
+    }
+
+    /// How much margin a buy may take now, and what is free on the account. `price`: the worst it would pay.
+    function _mayBuy(bool dip, uint256 price) internal view returns (uint256 most, uint256 free) {
+        if (dip && dipBps == 0) revert Refused("the dip rule is off");
+        if (dipBps == 0 && trendBps == 0) return (type(uint256).max, 0);
+        if (trendBps != 0) {
+            if (_min(_price(MARK), _price(ORACLE)) * 10_000 < _average() * (10_000 + trendBps)) revert Refused("the trend is not up");
+            if (block.timestamp < uint256(trendSoldAt) + uint256(restHours) * 1 hours) revert Refused("resting after a sale");
+            return (type(uint256).max, 0);
+        }
+        free = abi.decode(_read(FREE, abi.encode(account), 32), (uint64));
+        uint256 held = holdBps == 10_000 ? free : _min(waiting, free);
+        if (dip) {
+            if (_max(price, _price(ORACLE)) * 10_000 > _average() * (10_000 - dipBps)) revert Refused("the price is not low enough");
+            return (held, free);
+        }
+        // what is bought now has its waiting part beside it: both together come out of the free money that does not wait yet
+        return (((free - held) * (10_000 - holdBps)) / 10_000, free);
+    }
+
+    function _allowed(Rule rule, Position memory p, uint256 mark) internal view returns (uint64 size, uint64 floor, Step memory step) {
+        if (rule == Rule.Brake) return _brake(p, mark);
+        if (rule == Rule.Take) return _profit(p, mark);
+        if (trendBps == 0) revert Refused("the trend rule is off");
+        size = _size(_long(p));
+        if (_max(mark, _price(ORACLE)) * 10_000 > _average() * (10_000 - trendBps)) revert Refused("the trend is not down");
+        floor = _tickUp((mark * (10_000 - MAX_ABOVE_BPS)) / 10_000);
+    }
 
     /// Take profit: the owner's part, at the owner's gain over the average entry or better. What was not filled may be tried again.
     /// After that the price has to rise by the same gain once more, or the same profit would be taken again and again.
@@ -499,6 +665,10 @@ contract LongBox {
     /// With 8 decimals
     function _size(Position memory p) internal view returns (uint64) {
         return p.held <= 0 ? 0 : uint64(uint256(int256(p.held)) * (1e10 / toE8));
+    }
+
+    function _min(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a < b ? a : b;
     }
 
     function _max(uint256 a, uint256 b) internal pure returns (uint256) {

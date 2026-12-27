@@ -17,6 +17,9 @@ export const BOX = parseAbi([
   "function buy(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)", "function sendLeverage() returns (bytes32)",
   "function rules() view returns (uint32 targetBps, uint16 partBps, uint16 brakeBps, uint256 marginAllowance, uint64 sells)", "function sellCloid(uint64) view returns (uint128)",
   "function sellable(bool brake) view returns (uint64 size, uint64 limitPrice)", "function missingMargin() view returns (uint256)",
+  "function signals() view returns (uint32 hours_, uint256 average, uint64 at, bool ready, uint16 dip, uint16 hold, uint256 waiting, uint16 trend, uint32 rest, uint64 soldAt)",
+  "function buyable(bool dip) view returns (uint256)", "function sellableTrend() view returns (uint64 size, uint64 limitPrice)", "function observe()",
+  "function buyDip(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)", "function sellTrend(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)",
   "function sell(uint64 number, bool brake, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)", "function addMargin(uint64 dollars) returns (bytes32)",
   "event Asked(bytes32 intent)", "event Answer(bytes32 indexed intent, uint8 status, uint64 height, uint128 filled, bytes signature)",
   "error WrongChain()", "error NotOwner()", "error NotBot()", "error IsPaused()", "error Refused(string why)", "error NotLive()",
@@ -36,7 +39,7 @@ export function buyReads(account, asset) {
     { address: DECLARE, storageKeys: [key("0000130040", input.slice(0, 54)), key("0001", input.slice(54, 114)), key("0002", input.slice(114))] },
   ];
 }
-/** `addMargin` also looks at what is free on the account. */
+/** `addMargin`, and a buy with a dip rule, also look at what is free on the account. */
 const marginReads = (account, asset) => [...buyReads(account, asset), { address: at(0x803), storageKeys: [encodeAbiParameters(parseAbiParameters("address"), [account])] }];
 
 const ANSWER_TAG = "0x2a1368862e617d382322c79e0f7c94968164f35d2de33208a35cc4480aa17a4e";
@@ -78,7 +81,13 @@ export class ElysiumClient {
     try { return { got: await this.read(functionName, args) }; }
     catch (e) { let d; try { d = decodeErrorResult({ abi: BOX, data: e.data }); } catch { throw e; } return { no: d.errorName === "Refused" ? d.args[0] : d.errorName }; }
   }
-  async sellable(brake) { const { got, no } = await this.#asked("sellable", [brake]); return no ? { no } : { size: got[0], limit: got[1] }; }
+  /** The box's own average and the two rules that need it. */
+  async signals() {
+    const [hours, average, at, ready, dip, hold, waiting, trend, rest, soldAt] = await this.read("signals");
+    return { hours, average, at: Number(at), ready, dip, hold, waiting, trend, rest, soldAt: Number(soldAt) * 1000 };
+  }
+  async buyable(dip) { const { got, no } = await this.#asked("buyable", [dip]); return no ? { no } : { dollars: got }; }
+  async sellable(kind) { const { got, no } = kind === "trend" ? await this.#asked("sellableTrend") : await this.#asked("sellable", [kind === "brake"]); return no ? { no } : { size: got[0], limit: got[1] }; }
   async missingMargin() { const { got, no } = await this.#asked("missingMargin"); return no ? { no } : { dollars: got }; }
   async closeAt(n) { const [cloid, size, sentAt, deadline] = await this.read("closeAt", [BigInt(n)]); return { cloid: padHex(numberToHex(cloid), { size: 16 }), size, sentAt: Number(sentAt) - 5_000, deadline: Number(deadline) }; }
   live() { return this.read("requireLive", [MAX_AGE], CORE, CORE_ABI); }
@@ -88,7 +97,7 @@ export class ElysiumClient {
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
     await this.chain();
     const code = await this.ask("eth_getCode", [this.box, "latest"]); if (code === "0x") throw new Error("There is no contract at the box address in config.json.");
-    if (!code.includes(toFunctionSelector("rules()").slice(2))) throw new Error("This box is an older one. Close its long there and make a new box, see the README.");
+    if (!code.includes(toFunctionSelector("signals()").slice(2))) throw new Error("This box is an older one. Close its long there and make a new box, see the README.");
     if (!same(await this.read("account"), this.user)) throw new Error("This box trades for another account than the one in config.json.");
     if ((await this.read("asset")) !== m.asset || (await this.read("toE8")) !== 10n ** BigInt(2 + m.szDecimals)) throw new Error(`This box is not made for ${m.coin}.`);
     if (!this.#bot || !same((await this.state()).bot, this.#bot.address)) throw new Error("This bot's key is not the one the box allows. Use setBot, see the README.");
@@ -158,12 +167,15 @@ export class ElysiumClient {
   async act(action, _nonce, expiresAfter) {
     if (action.type === "updateLeverage") return this.#send("sendLeverage", [], []);
     if (action.type === "addMargin") return this.#send("addMargin", [action.dollars], marginReads(this.user, action.asset));
-    const o = action.orders?.[0], rule = ["take", "brake"].includes(action.rule);
+    if (action.type === "observe") return this.#send("observe", [], buyReads(this.user, action.asset).slice(1, 2));
+    const o = action.orders?.[0], rule = ["take", "brake", "trend"].includes(action.rule);
     if (action.type !== "order" || action.orders.length !== 1 || (rule ? o.b || !o.r : !o.b || o.r)) throw unsent("The bot can only buy, and sell by the owner's rules.");
     const { number, cloid } = await this.next(rule ? action.rule : "buy").catch((e) => { throw unsent(e.message); });
     if (cloid !== o.c) throw unsent("The box is at another order already.");
-    if (rule) return this.#send("sell", [BigInt(number), action.rule === "brake", e8(o.s), e8(o.p), BigInt(expiresAfter)], buyReads(this.user, o.a));
-    return this.#send("buy", [BigInt(number), e8(o.s), e8(o.p), BigInt(expiresAfter)], buyReads(this.user, o.a));
+    const args = [BigInt(number), e8(o.s), e8(o.p), BigInt(expiresAfter)];
+    if (!rule) return this.#send(action.dip ? "buyDip" : "buy", args, marginReads(this.user, o.a));
+    if (action.rule === "trend") return this.#send("sellTrend", args, buyReads(this.user, o.a));
+    return this.#send("sell", [args[0], action.rule === "brake", ...args.slice(1)], buyReads(this.user, o.a));
   }
   async #send(functionName, args, accessList) {
     let signed;

@@ -34,7 +34,7 @@ test("declared reads: the same as eth_createAccessList of the testnet gave", () 
 
 run("sets 1x isolated, buys through the box, adds, and a restart changes nothing", async (w) => {
   const e = w.start(); await e.addFees("11"); let s = await lives(e, w); sound(w, s); assert.equal(w.orders, 1); assert.equal(w.held(), "0.21");
-  assert.deepEqual(w.acts, ["0x01010001", "0x01010104"]); assert.equal(w.txs.at(-1).accessList.length, 3); assert.equal(w.txs.at(-1).chainId, 99801);
+  assert.deepEqual(w.acts, ["0x01010001", "0x01010104"]); assert.equal(w.txs.at(-1).accessList.length, 4); assert.equal(w.txs.at(-1).chainId, 99801);
   await e.addFees("20"); s = await lives(w.start(), w, 5, 10_000); sound(w, s); assert.equal(w.orders, 2); assert.equal(s.trades.length, 2);
 });
 run("setting the leverage takes long: the order gets a fresh price and a fresh deadline", async (w) => {
