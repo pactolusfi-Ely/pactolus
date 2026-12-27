@@ -1,8 +1,9 @@
 // The ledger on disk. A file is replaced as a whole or not at all, and one program at a time changes it.
 
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { uptime } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const ME = randomBytes(8).toString("hex");
@@ -11,11 +12,12 @@ export const fromText = (t) => JSON.parse(t, (_, v) => (typeof v === "string" &&
 
 export function writeSafely(path, text, mode = 0o600) {
   const tmp = `${path}.new`, fd = openSync(tmp, "w", mode);
-  try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+  try { fchmodSync(fd, mode); writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(tmp, path);
   const d = openSync(dirname(path), "r"); try { fsyncSync(d); } finally { closeSync(d); }
 }
 
+const boot = () => Math.round(Date.now() / 1000 - uptime());      // when this computer was started, in seconds
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
 export class Store {
@@ -40,18 +42,23 @@ export class Store {
   askClose() { this.pause(); writeSafely(this.closeFile, "close\n"); }
   closeTaken() { rmSync(this.closeFile, { force: true }); }
 
-  stale() {
-    let o; try { o = JSON.parse(readFileSync(this.lockFile, "utf8")); } catch { return false; }
+  /** Does the program that made this lock still run? One that says nothing (made by a crash, or by a power cut) counts for ten seconds. */
+  stale(path = this.lockFile) {
+    let o; try { o = JSON.parse(readFileSync(path, "utf8")); } catch { try { return Date.now() - statSync(path).mtimeMs > 10_000; } catch { return false; } }
+    if (o.boot !== undefined && Math.abs(o.boot - boot()) > 120) return true;   // from before a restart of the computer: its number may belong to another program now
     return o.pid === process.pid ? o.me !== ME : !alive(o.pid);
   }
   take(path) {
-    let fd; try { fd = openSync(path, "wx", 0o600); } catch (e) { if (e.code === "EEXIST") return false; throw e; }
-    try { writeSync(fd, JSON.stringify({ pid: process.pid, me: ME })); } finally { closeSync(fd); } return true;
+    if (existsSync(path)) return false;
+    const mine = `${path}.${process.pid}`;                          // written first and then put in place as a whole: a crash in between leaves no lock without an owner
+    writeSafely(mine, JSON.stringify({ pid: process.pid, me: ME, boot: boot() }));
+    try { linkSync(mine, path); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; } finally { rmSync(mine, { force: true }); }
   }
   async locked(fn, waitMs = 90_000) {
     const end = Date.now() + waitMs;
     while (!this.take(this.lockFile)) {
-      if (this.stale() && this.take(`${this.lockFile}.old`)) { try { if (this.stale()) rmSync(this.lockFile); } finally { rmSync(`${this.lockFile}.old`, { force: true }); } continue; }
+      const guard = `${this.lockFile}.old`;                         // only one program at a time takes an old lock away
+      if (this.stale()) { if (this.take(guard)) { try { if (this.stale()) rmSync(this.lockFile); } finally { rmSync(guard, { force: true }); } continue; } if (this.stale(guard)) rmSync(guard, { force: true }); }
       if (Date.now() > end) throw new Error(`Another program is using the ledger. If none is running, delete ${this.lockFile}`);
       await sleep(50);
     }

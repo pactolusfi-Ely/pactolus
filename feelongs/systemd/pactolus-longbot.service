@@ -1,0 +1,82 @@
+# The shared bot for auto long boxes, play money on two testnets. How to install it: README.md, "Around the clock on a server".
+[Unit]
+Description=Pactolus shared long bot (testnet)
+Wants=network-online.target
+After=network-online.target
+# After five ends within half an hour it stays off, and the health check says so
+StartLimitIntervalSec=1800
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=pactolus-longbot
+Group=pactolus-longbot
+WorkingDirectory=/opt/pactolus-longbot
+# Only root can read the key's file. The service gets a copy of its own, in memory
+LoadCredential=bot.key:/etc/pactolus-longbot/bot.key
+ExecStart=/usr/bin/node --max-old-space-size=192 shared.js run --data /var/lib/pactolus-longbot --public /run/pactolus-longbot-public/public.json
+Environment=NODE_ENV=production
+
+Restart=on-failure
+RestartSec=20
+# 3: too little gas. Starting again would not help
+RestartPreventExitStatus=3
+# It ends the look it is at first
+TimeoutStopSec=90
+
+# The ledgers, for nobody else. The status in a folder of its own, for a web server: nothing else is ever in there
+StateDirectory=pactolus-longbot
+StateDirectoryMode=0700
+RuntimeDirectory=pactolus-longbot-public
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0077
+
+# It sees nothing of other services and can write only to the two folders above
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/opt:ro /srv:ro /var/lib:ro /etc/pactolus-longbot:ro
+BindReadOnlyPaths=/opt/pactolus-longbot
+BindPaths=/var/lib/pactolus-longbot
+InaccessiblePaths=-/var/www -/var/log -/var/backups -/mnt -/media
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute is left out on purpose: node compiles while it runs
+
+MemoryHigh=256M
+MemoryMax=320M
+MemorySwapMax=0
+TasksMax=64
+LimitNOFILE=1024
+LimitCORE=0
+CPUQuota=50%
+
+# A log of its own with a limit of its own: journald@pactolus-longbot.conf
+LogNamespace=pactolus-longbot
+LogRateLimitIntervalSec=60
+LogRateLimitBurst=200
+
+[Install]
+WantedBy=multi-user.target

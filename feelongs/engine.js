@@ -132,7 +132,7 @@ export class Engine {
   }
 
   async market(coin) {
-    const ctxs = await this.client.info({ type: "metaAndAssetCtxs" }), m = readMarket(ctxs, await this.client.info({ type: "l2Book", coin }), coin);
+    const [ctxs, l2] = this.mode === "dry" ? [await this.client.info({ type: "metaAndAssetCtxs" }), await this.client.info({ type: "l2Book", coin })] : await Promise.all([this.client.info({ type: "metaAndAssetCtxs" }), this.client.info({ type: "l2Book", coin })]), m = readMarket(ctxs, l2, coin);
     if (Math.abs(m.time - this.now()) > LIMITS.clockMs) throw new Error("The prices are old, or this computer's clock is wrong.");
     return m;
   }
@@ -273,7 +273,8 @@ export class Engine {
   }
   async sellBy(s, m, kind, { size, limit }) {
     if (kind === "take") s.nextTake = this.now() + TIMES.takeAgain;
-    const own = sellLimit(m.mark, this.cfg.closeSlippageBps, m.szDecimals);
+    // The shared bot keeps prices for some seconds. In a fall that is too old to get out: then the box's own limit counts, 1% under the price it sees now
+    const own = this.arrivals?.free && kind !== "take" ? 0n : sellLimit(m.mark, this.cfg.closeSlippageBps, m.szDecimals);
     const done = await this.order(s, m, { kind, sz: min(size, s.size), limit: own > limit ? own : limit });
     if (done) this.p = await this.position(s); return done;
   }

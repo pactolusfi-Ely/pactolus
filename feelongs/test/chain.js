@@ -20,6 +20,12 @@ const SENT = parseAbi(["event Sent(address indexed from, bytes payload)"]), ORDE
 const DISPATCHER = "0xbe24c17bd7737129602484d028338d8ca3d6dc64";
 /** Code that answers everything with the same bytes. */
 const constant = (data) => { const n = (data.length - 2) / 2; return `0x60${n.toString(16).padStart(2, "0")}600a5f3960${n.toString(16).padStart(2, "0")}5ff3${data.slice(2)}`; };
+/** Code that looks at the first word it is asked with: an address -> its answer, all of the same length. */
+function table(rows) {
+  const w2 = (n) => n.toString(16).padStart(4, "0"), size = (rows[0][1].length - 2) / 2, start = rows.length * 28 + 4; let head = "", jumps = "", data = "";
+  rows.forEach(([a, d], i) => { head += `73${a.slice(2)}5f351461${w2(start + i * 14)}57`; jumps += `5b61${w2(size)}61${w2(start + rows.length * 14 + i * size)}5f3961${w2(size)}5ff3`; data += d.slice(2); });
+  return `0x${head}5f5ffd00${jumps}${data}`;
+}
 
 export async function elysium(o) {
   const w = await world(o), bot = privateKeyToAccount(generatePrivateKey()), agent = privateKeyToAccount(generatePrivateKey());
@@ -28,22 +34,20 @@ export async function elysium(o) {
   let id = 0;
   const raw = async (method, params = []) => (await fetch(`http://127.0.0.1:${port}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json();
   const rpc = async (method, params) => { const a = await raw(method, params); if (a.error) throw Object.assign(new Error(a.error.message), a.error); return a.result; };
-  const code = (n, c) => rpc("anvil_setCode", [at(n), c]);
+  const set = new Map(), code = async (n, c) => { if (set.get(n) === c) return; await rpc("anvil_setCode", [at(n), c]); set.set(n, c); };
   await code(0x3333, made("Mocks.sol", "MockLane").deployedBytecode.object); await code(0x3335, made("Mocks.sol", "MockRegistry").deployedBytecode.object);
 
   /** HyperCore as Elysium sees it now. */
   async function sync() {
-    const l = w.paper.leverage("HYPE"), size = BigInt(w.paper.size("HYPE")) / 1_000_000n;
+    const people = [...w.people], positions = people.map(([a, { paper }]) => { const l = paper.leverage("HYPE"), p = paper.s.pos.HYPE ?? {}; return [a, encodeAbiParameters(parseAbiParameters("int64, uint64, int64, uint32, bool"), [BigInt(paper.size("HYPE")) / 1_000_000n, p.cost ?? 0n, p.raw ?? 0n, l.value, l.type === "isolated"])]; });
     await code(0xe15, constant(encodeAbiParameters(parseAbiParameters("uint64, uint64"), [HEIGHT, BigInt(w.t)])));
     await code(0x806, constant(encodeAbiParameters(parseAbiParameters("uint64"), [e8(w.market.mark) / 10_000n])));
     await code(0x807, constant(encodeAbiParameters(parseAbiParameters("uint64"), [e8(w.market.oracle) / 10_000n])));
-    const p = w.paper.s.pos.HYPE ?? {};
-    await code(0x813, constant(encodeAbiParameters(parseAbiParameters("int64, uint64, int64, uint32, bool"), [size, p.cost ?? 0n, p.raw ?? 0n, l.value, l.type === "isolated"])));
-    await code(0x803, constant(encodeAbiParameters(parseAbiParameters("uint64"), [usd(w.withdrawable())])));
+    await code(0x813, table(positions)); await code(0x803, table(people.map(([a]) => [a, encodeAbiParameters(parseAbiParameters("uint64"), [usd(w.withdrawable(a))])])));
   }
   w.core = { hide: 0, since: 0n, behind: 0n };                 // how Elysium's record of orders misbehaves
   function orderByCloid(data) {
-    const [, , cloid] = decodeAbiParameters(parseAbiParameters("address, uint32, uint128"), data), key = padHex(numberToHex(cloid), { size: 16 }), o = w.paper.s.orders[key];
+    const [user, , cloid] = decodeAbiParameters(parseAbiParameters("address, uint32, uint128"), data), key = padHex(numberToHex(cloid), { size: 16 }), o = w.people.get(user.toLowerCase())?.paper.s.orders[key];
     const hidden = w.core.hide > 0 && w.core.hide--, state = !o || hidden ? 0 : o.status === "filled" ? 2 : o.status.endsWith("Rejected") ? 4 : 3;
     return encodeAbiParameters(parseAbiParameters("bool, (uint128, uint64, bool, uint64, uint64, uint8, bytes32, uint64, uint64, uint64), uint64, uint64"), [true, [cloid, 1n, true, 0n, 0n, state, padHex("0x0"), 0n, 0n, 0n], HEIGHT - w.core.behind, w.core.since]);
   }
@@ -55,23 +59,26 @@ export async function elysium(o) {
     await sync(); await rpc("evm_mine");
     const last = await rpc("eth_blockNumber");
     for (const l of await rpc("eth_getLogs", [{ address: LANE, fromBlock: last, toBlock: last }])) {
-      const p = decodeEventLog({ abi: SENT, ...l }).args.payload; w.sent.push(p);
+      const { payload: p, from } = decodeEventLog({ abi: SENT, ...l }).args; if (w.sent.push(p) > 1_000) w.sent.shift();
       if (w.enclave === "lost") continue; if (w.enclave === "late") { w.kept = p; continue; }
-      carry(p);
+      carry(p, w.accountOf.get(from.toLowerCase()));
     }
   }
-  function carry(p) {
+  w.accountOf = new Map();                                       // box -> the account it is linked to
+  function carry(p, user = USER) {
+    const { paper } = w.people.get(user) ?? {}; if (!paper) return;
     const body = `0x${p.slice(10)}`, kind = p.slice(0, 10);
-    if (kind === "0x01010001") { const [asset, isCross, leverage] = decodeAbiParameters(LEV, body); w.acts.push(kind); return w.paper.act({ type: "updateLeverage", asset, isCross, leverage }, w.view()); }
+    if (kind === "0x01010001") { const [asset, isCross, leverage] = decodeAbiParameters(LEV, body); w.acts.push(kind); return paper.act({ type: "updateLeverage", asset, isCross, leverage }, w.view()); }
     if (kind === "0x01010002") {
       const [asset, long, add, amount] = decodeAbiParameters(parseAbiParameters("uint32, bool, bool, uint64"), body); w.acts.push(kind);
-      if (asset === 1 && long && add && amount <= usd(w.withdrawable())) { w.paper.s.pos.HYPE.raw += amount; w.added = (w.added ?? 0n) + amount; } return;
+      if (asset === 1 && long && add && amount <= usd(w.withdrawable(user))) { paper.s.pos.HYPE.raw += amount; w.added = (w.added ?? 0n) + amount; } return;
     }
     if (kind !== "0x01010104") return;
     const [n, deadline, a, b, px, sz, r, tif, c] = decodeAbiParameters(ORDER, body);
     if (n !== 1n || tif !== 3 || deadline < BigInt(w.t)) return;   // expired
     w.orders += 1; w.acts.push(kind);
-    return w.paper.act({ type: "order", orders: [{ a, b, p: wire(px), s: wire(sz), r, t: { limit: { tif: "Ioc" } }, c: padHex(numberToHex(c), { size: 16 }) }], grouping: "na" }, w.view());
+    w.ordered?.(user, padHex(numberToHex(c), { size: 16 }));
+    return paper.act({ type: "order", orders: [{ a, b, p: wire(px), s: wire(sz), r, t: { limit: { tif: "Ioc" } }, c: padHex(numberToHex(c), { size: 16 }) }], grouping: "na" }, w.view());
   }
   w.carry = () => carry(w.kept);
 

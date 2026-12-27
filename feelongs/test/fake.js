@@ -21,6 +21,9 @@ export class Crash extends Error { crash = true; }
 export async function world({ cfg = config(), account = accountOf(generatePrivateKey()) } = {}) {
   const w = { t: 1_800_000_000_000, orders: 0, acts: [], fault: null, market: { mark: "50", oracle: "50", bids: [["49.99", "100"]], asks: [["50.01", "100"]], szDecimals: 2, funding: "0.0000125" }, statusUnknown: 0, noFills: 0, agent: account.address.toLowerCase(), table: { id: 10, max: 10, tiers: null } };
   const now = () => w.t, paper = new PaperAccount({ now }); w.paper = paper;
+  /** More accounts than the one of USER: w.join(address, agent), w.fund(address, dollars). */
+  w.people = new Map([[USER, { paper, get credits() { return w.credits; } }]]); w.agents = new Map();
+  w.join = (address, agent) => { w.people.set(address, { paper: new PaperAccount({ now }), credits: [] }); if (agent) w.agents.set(agent, address); };
   const m = () => ({ coin: "HYPE", asset: 1, tiers: w.table.tiers?.map((t) => ({ from: usd(t.lowerBound), max: t.maxLeverage })) ?? [{ from: 0n, max: w.table.max }], szDecimals: w.market.szDecimals, mark: e8(w.market.mark), oracle: e8(w.market.oracle), funding: w.market.funding, bids: w.market.bids.map((x) => x.map((y) => e8(y))), asks: w.market.asks.map((x) => x.map((y) => e8(y))) });
   w.marketNow = m;
   const nonces = new Set();
@@ -38,24 +41,24 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
   function info(q) {
     const other = w.other?.(q); if (other !== undefined) return other;
     if (q.type === "metaAndAssetCtxs") return [{ universe: [{ name: "X", szDecimals: 0 }, { name: "HYPE", szDecimals: w.market.szDecimals, maxLeverage: w.table.max, marginTableId: w.table.id }], marginTables: w.table.tiers ? [[w.table.id, { marginTiers: w.table.tiers }]] : [] }, [{}, { markPx: w.market.mark, oraclePx: w.market.oracle, funding: w.market.funding }]];
-    if (q.type === "l2Book") paper.check(m());
+    if (q.type === "l2Book") for (const p of w.people.values()) p.paper.check(m());
     if (q.type === "l2Book") return { coin: q.coin, time: w.t, levels: [level(w.market.bids), level(w.market.asks)] };
-    if (q.type === "userRole") return q.user === w.agent ? { role: "agent", data: { user: USER } } : { role: "missing" };
-    if (q.user !== USER) return {};
-    if (q.type === "userNonFundingLedgerUpdates") return w.credits.filter((c) => c.time >= q.startTime);
+    if (q.type === "userRole") return q.user === w.agent ? { role: "agent", data: { user: USER } } : w.agents.has(q.user) ? { role: "agent", data: { user: w.agents.get(q.user) } } : { role: "missing" };
+    const who = w.people.get(q.user); if (!who) return {};
+    if (q.type === "userNonFundingLedgerUpdates") return who.credits.filter((c) => c.time >= q.startTime);
     if (q.type === "orderStatus" && w.statusUnknown > 0) { w.statusUnknown -= 1; return { status: "unknownOid" }; }
     if (q.type === "userFillsByTime" && w.noFills > 0) { w.noFills -= 1; return []; }
-    const a = paper.info(q, m()); return q.type === "clearinghouseState" ? { ...a, withdrawable: w.withdrawable() } : a;
+    const a = who.paper.info(q, m()); return q.type === "clearinghouseState" ? { ...a, withdrawable: w.withdrawable(q.user) } : a;
   }
   /** Free money on the account: what came over the road, and what trading made of it, less what is in the long. */
-  w.withdrawable = () => {
-    const p = paper.s.pos.HYPE ?? {}; let n = w.credits.reduce((x, c) => x + (c.delta.type === "send" ? usd(c.delta.amount) : 0n), 0n) - (p.raw ?? 0n);
+  w.withdrawable = (user = USER) => {
+    const { paper, credits } = w.people.get(user), p = paper.s.pos.HYPE ?? {}; let n = credits.reduce((x, c) => x + (c.delta.type === "send" ? usd(c.delta.amount) : 0n), 0n) - (p.raw ?? 0n);
     for (const f of paper.s.fills) { const v = worth(e8(f.sz), e8(f.px), f.side === "B"); n += (f.side === "B" ? -v : v) - usd(f.fee); }
     for (const f of paper.s.funding) n += usd(f.delta.usdc, { signed: true }); return wire(n > 0n ? n : 0n, 6);
   };
   const server = createServer(async (req, res) => {
     let text = ""; for await (const c of req) text += c;
-    const b = JSON.parse(text);
+    const b = JSON.parse(text); if (w.lag && await w.lag(b, res)) return;
     if (w.down) return res.writeHead(502).end();
     if (req.url === "/info") return res.end(JSON.stringify(info(b)));
     const f = b.action.type === "order" ? w.fault : null; if (f) w.fault = null;
@@ -72,7 +75,8 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
   // The road as HyperEVM shows it, and Hyperliquid's record of what came in. w.trip: a push, w.credit: the deposit that belongs to it.
   w.trips = []; w.credits = []; let hashes = 0;
   w.trip = (amount) => { w.trips.push([usd(amount), BigInt(Math.floor(w.t / 1000))]); };
-  w.credit = (amount, more = {}, time = w.t) => { w.credits.push({ time, hash: `0x${(hashes += 1).toString(16).padStart(64, "0")}`, delta: { type: "send", user: "0x0b80659a4076e9e93c7dbe0f10675a16a3e5c206", destination: USER, sourceDex: "spot", destinationDex: "", token: "USDC", amount, ...more } }); };
+  w.credit = (amount, more = {}, time = w.t, list = w.credits) => { list.push({ time, hash: `0x${(hashes += 1).toString(16).padStart(64, "0")}`, delta: { type: "send", user: "0x0b80659a4076e9e93c7dbe0f10675a16a3e5c206", destination: USER, sourceDex: "spot", destinationDex: "", token: "USDC", amount, ...more } }); };
+  w.fund = (address, amount) => w.credit(amount, { destination: address }, w.t, w.people.get(address).credits);
   const evm = { there: async () => true, read: async (_, name, [i] = []) => { if (w.blind) throw new Error("HyperEVM is down"); return name === "tripCount" ? BigInt(w.trips.length) : w.trips[Number(i)]; } };
   w.arrivals = (more = {}) => new Arrivals({ hyper: evm, api: new Client({ url: w.url, account, local: true, timeoutMs: 300 }), account: USER, now, ...more });
   const dir = mkdtempSync(join(tmpdir(), "feelongs-")), url = `http://127.0.0.1:${server.address().port}`;

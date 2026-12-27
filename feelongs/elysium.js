@@ -142,6 +142,12 @@ export class ElysiumClient {
     return this.coin;
   }
 
+  /** Leverage and kind of margin as Elysium sees them: what the box itself looks at before a buy. */
+  async leverageSet() {
+    const { asset } = await this.#coin(); await this.live(); const p = decodeAbiParameters(POSITION, await this.raw(at(0x813), encodeAbiParameters(parseAbiParameters("address, uint32"), [this.user, asset])));
+    return { type: p[4] ? "isolated" : "cross", value: Number(p[3]) };
+  }
+
   /** What became of an order. p: { cloid, created, expires, number }. "wait" while the two places do not agree or cannot know yet. */
   async status(p) {
     const wait = (text) => ({ status: "wait", text });

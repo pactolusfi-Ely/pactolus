@@ -1,0 +1,10 @@
+[Unit]
+Description=Looks every two minutes whether the Pactolus shared long bot is well (testnet)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

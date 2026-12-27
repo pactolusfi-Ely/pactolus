@@ -1,9 +1,14 @@
 // The shared bot's two lines to the world (shared.js): Elysium's testnet and Hyperliquid's testnet. No answer may be endless or late, and
 // "asked too often" makes everybody wait. A question may be asked again. A transaction never is here: see sender.js.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as pauseFor } from "node:timers/promises";
 import { testnetOnly, TESTNET } from "./exchange.js";
 import { RPC } from "./elysium.js";
+
+/** Everything `fn` asks, and all it waits for, has to be over at `until`. Several of these run side by side, each with its own end. */
+const ends = new AsyncLocalStorage();
+export const inTime = (until, fn) => ends.run(until, fn);
 
 /** later: it is nobody's fault here, try again another time. */
 export const later = (text, more = {}) => Object.assign(new Error(text), { later: true, ...more });
@@ -16,15 +21,16 @@ export async function readBody(r, most) {
 }
 
 class Line {
-  rest = 0; until = Infinity;
+  rest = 0;
+  get until() { return ends.getStore() ?? Infinity; }
   constructor({ url, name, most = 2_000_000, timeoutMs = 10_000, now = Date.now, sleep = pauseFor }) { Object.assign(this, { url, name, most, timeoutMs, now, sleep }); }
   /** Waits until it may ask, but not longer than this look may take. */
   async #turn() {
-    if (this.now() >= this.until) throw later("This look took too long.");
-    if (this.rest > this.now()) {
+    while (this.rest > this.now()) {
       if (this.rest >= this.until) throw later(`${this.name} was asked too often. Waiting.`);
       await this.sleep(this.rest - this.now());
     }
+    if (this.now() >= this.until) throw later("This look took too long.");
   }
   async #once(body) {
     let r; const signal = AbortSignal.timeout(this.timeoutMs);
@@ -70,12 +76,17 @@ export class Elysium extends Line {
 /** Only to read: it holds no key and knows no other path than /info. Counts what Hyperliquid counts (1200 a minute for one address), and stays under it. */
 const WEIGHT = { l2Book: 2, clearinghouseState: 2, orderStatus: 2, userRole: 60 };
 export class Hyper extends Line {
-  #used = []; #meta = null;
-  constructor({ url = TESTNET, local = false, perMinute = 900, ...more } = {}) { super({ url: `${testnetOnly(url, { local })}/info`, name: "Hyperliquid", most: 8_000_000, ...more }); this.perMinute = perMinute; }
+  #used = []; #kept = new Map();
+  constructor({ url = TESTNET, local = false, perMinute = 1_000, ...more } = {}) { super({ url: `${testnetOnly(url, { local })}/info`, name: "Hyperliquid", most: 8_000_000, ...more }); this.perMinute = perMinute; }
+  /** The weight of the last minute. Whoever can wait asks nothing while it is high, so that the boxes with a long always have some left. */
+  get used() { return this.#used.reduce((n, u) => n + (this.now() - u.t < 60_000 ? u.w : 0), 0); }
   async info(q) {
-    const meta = q.type === "metaAndAssetCtxs"; if (meta && this.#meta && this.now() - this.#meta.at < 3_000) return this.#meta.a;   // the same for every box
+    // the prices are the same for every box, and an approval does not change by the minute. The contract looks for itself before anything is sent
+    const keep = { metaAndAssetCtxs: 5_000, userRole: 120_000 }[q.type], name = `${q.type} ${q.user ?? ""}`, had = this.#kept.get(name); if (had && this.now() - had.at < keep) return had.a;
     const w = WEIGHT[q.type] ?? 20, t = this.now(); this.#used = this.#used.filter((u) => t - u.t < 60_000);
     let sum = this.#used.reduce((n, u) => n + u.w, w); for (const u of this.#used) { if (sum <= this.perMinute) break; sum -= u.w; this.rest = Math.max(this.rest, u.t + 60_000); }
-    this.#used.push({ t: Math.max(t, this.rest), w }); const a = await this.post(q); if (meta) this.#meta = { at: this.now(), a }; return a;
+    this.#used.push({ t: Math.max(t, this.rest), w }); const a = this.post(q); if (!keep) return a;
+    if (this.#kept.size >= 100) this.#kept.delete(this.#kept.keys().next().value);
+    const mine = { at: this.now(), a }; this.#kept.set(name, mine); a.catch(() => { if (this.#kept.get(name) === mine) this.#kept.delete(name); }); return a;
   }
 }

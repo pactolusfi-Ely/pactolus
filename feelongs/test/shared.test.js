@@ -1,14 +1,14 @@
 // The shared bot against the real LongBox on a local chain (chain.js), with boxes that lie, break or cost too much, and with crashes.
 import test from "node:test"; import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os"; import { join } from "node:path";
-import { concatHex, encodeAbiParameters, encodeFunctionData, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseTransaction, toHex } from "viem";
+import { toFunctionSelector, concatHex, encodeAbiParameters, encodeErrorResult, encodeFunctionData, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseTransaction, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { boxCode } from "../contracts/box-code.mjs";
 import { elysium, ready } from "./chain.js";
 import { Crash, USER } from "./fake.js";
-import { Shared, madeBy, main, readCode } from "../shared.js";
-import { Elysium, Hyper } from "../lines.js";
+import { Shared, WHY, health, madeBy, main, quietly, readCode } from "../shared.js";
+import { Elysium, Hyper, inTime } from "../lines.js";
 import { GAS, Sender } from "../sender.js";
 import { Store, fromText } from "../store.js";
 import { usd, wire } from "../rules.js";
@@ -53,8 +53,8 @@ test("the owner's address and count give the box's address", () => {
 run("finds a box by itself, serves it, buys once, and the public file says only what it may", async (w) => {
   await w.money("12"); const box = await w.create(), s = w.shared(); await w.rounds(s, 4);
   assert.equal(w.orders, 1); assert.equal(w.held(), wire(w.ledger(box).size)); assert.equal(w.ledger(box).halted, null);
-  const p = w.pub(); assert.deepEqual(Object.keys(p).sort(), ["bot", "boxes", "network", "paused", "places", "time"]); assert.deepEqual(Object.keys(p.boxes[0]).sort(), ["box", "coin", "lastLook", "paused"]);
-  assert.equal(p.boxes[0].box, box); assert.equal(p.boxes[0].paused, false); assert.equal(p.paused, false); assert.ok(p.time - p.boxes[0].lastLook < 60_000);
+  const p = w.pub(); assert.deepEqual(Object.keys(p).sort(), ["bot", "boxes", "free", "gas", "looked", "maxFeesInLongUsd", "network", "paused", "places", "refused", "running", "staleAfter", "time", "waiting"]); assert.deepEqual(Object.keys(p.boxes[0]).sort(), ["box", "coin", "lastLook", "paused", "why"]);
+  assert.equal(p.maxFeesInLongUsd, 100); assert.equal(BigInt(p.maxFeesInLongUsd * 1e6), s.engines.get(box).cfg.maxLong, "the limit the engine really uses"); assert.equal(p.boxes[0].box, box); assert.equal(p.boxes[0].paused, false); assert.equal(p.paused, false); assert.ok(p.time - p.boxes[0].lastLook < 60_000);
   assert.equal(statSync(join(w.sdir, "book.json")).mode & 0o077, 0); assert.ok(!readFileSync(join(w.sdir, "public.json"), "utf8").includes("127.0.0.1"));
   await w.rounds(w.shared(), 4); assert.equal(w.orders, 1, "a restart buys nothing again");
   await w.money("15"); await w.rounds(s, 0); await w.rounds(w.shared(), 3); assert.equal(w.orders, 2); assert.equal(w.held(), wire(w.ledger(box).size));
@@ -119,7 +119,7 @@ run("one box for each coin and wallet, and only with an approved signer", async 
 });
 run("all places taken: the next one waits, and a place counts until the day is over", async (w) => {
   const gas = { ...GAS, boxes: 1 }, a = await w.create(); await w.money("12"); const s = w.shared({ gas }); await w.rounds(s, 3); assert.equal(w.orders, 1);
-  const o = `0x${"cd".repeat(20)}`, b = await w.create({ from: o }); w.other = (q) => (q.type === "userRole" ? { role: "agent", data: { user: q.user === w.agent ? w.whose ?? USER : "" } } : undefined); w.whose = o;
+  const o = `0x${"cd".repeat(20)}`, b = await w.create({ from: o }); w.other = (q) => (q.type === "userRole" ? { role: "agent", data: { user: q.user === w.agent ? w.whose ?? USER : "" } } : undefined); w.whose = o; w.t += 120_000;   // who may sign is remembered for two minutes
   await w.rounds(s, 2); assert.equal(w.book().boxes[b].state, "waiting"); said(w, /all places are taken/);
   await w.set(a, "setBot", [USER]); await w.rounds(s, 3); assert.equal(w.book().boxes[a], undefined); assert.equal(w.book().boxes[b].state, "waiting", "the first one used gas today");
   w.t += 86_400_000; await w.rounds(s, 3); assert.equal(w.book().boxes[b].state, "served");
@@ -220,8 +220,8 @@ test("the lines: no endless answer, Hyperliquid's limit is kept, and nothing goe
   let t = 0; const slept = [], o = { local: true, url: "http://127.0.0.1:9", now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; }, timeoutMs: 200 }, h = new Hyper({ ...o, perMinute: 100 });
   const old = globalThis.fetch; let n = 0; globalThis.fetch = async () => { n += 1; return new Response("{}"); };
   try {
-    for (let i = 0; i < 6; i++) await h.info({ type: "userFunding" }); assert.equal(n, 6); assert.ok(t >= 60_000); h.until = t; await assert.rejects(h.info({ type: "l2Book" }), /too long/);
-    globalThis.fetch = async () => new Response("1".repeat(9_000_000)); h.until = Infinity; await assert.rejects(h.info({ type: "l2Book" }), /too long/);
+    for (let i = 0; i < 6; i++) await h.info({ type: "userFunding" }); assert.equal(n, 6); assert.ok(t >= 60_000); await assert.rejects(inTime(t, () => h.info({ type: "l2Book" })), /too long/);
+    globalThis.fetch = async () => new Response("1".repeat(9_000_000)); await assert.rejects(h.info({ type: "l2Book" }), /too long/);
     const e = new Elysium({ ...o, rpc: "http://127.0.0.1:9" }); let asked = 0, bad = 1; globalThis.fetch = async (_, { body }) => { asked += 1; return bad-- > 0 ? new Response("", { status: 429, headers: { "retry-after": "7" } }) : new Response(JSON.stringify({ id: JSON.parse(body).id, result: "0x1" })); };
     const before = t; assert.equal(await e.ask("eth_blockNumber", []), "0x1"); assert.equal(asked, 2); assert.equal(t - before, 7_000);
     asked = 0; bad = 9; await assert.rejects(e.ask("eth_sendRawTransaction", ["0x"]), /429/); assert.equal(asked, 1, "a transaction is never repeated here");
@@ -233,4 +233,84 @@ test("commands: its own key, kept, never printed; pause; nothing unknown", async
     await assert.rejects(go("run"), /No key yet/); await go("new-key"); const key = readFileSync(join(dir, "bot.key"), "utf8").trim(); assert.ok(!out.join().includes(key)); assert.equal(statSync(join(dir, "bot.key")).mode & 0o777, 0o600);
     await assert.rejects(go("new-key"), /kept/); await go("pause"); assert.ok(existsSync(join(dir, "shared.paused"))); await go("resume"); assert.ok(!existsSync(join(dir, "shared.paused"))); await assert.rejects(go("run", "--rpc", "x"), /Unknown/); await assert.rejects(go("sell"), /Unknown/); await go("status"); assert.match(out.at(-1), /not run yet/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- around the clock
+const SELL = toFunctionSelector("sell(uint64,bool,uint64,uint64,uint64)");
+run("the public file says why a box is refused, waits or stands still, only in fixed words", async (w) => {
+  const a = await w.create(), twin = await w.create(), poor = await w.create({ from: `0x${"cd".repeat(20)}` }), odd = await w.create({ account: `0x${"cd".repeat(20)}` }), no = (await w.from(USER, { data: creation("0x5f5ffd", emits(w.key.address)) })).contractAddress.toLowerCase();
+  const s = w.shared(); await w.rounds(s, 4); let p = w.pub(); const why = (l) => Object.fromEntries(l.map((x) => [x.box, x.why]));
+  assert.deepEqual(why(p.boxes), { [a]: null }); assert.deepEqual(why(p.waiting), { [twin]: "double", [poor]: "signer" }); assert.deepEqual(why(p.refused), { [odd]: "account", [no]: "code" });
+  assert.equal(p.places, 10); assert.equal(p.free, 9); assert.equal(p.gas, "ok"); assert.equal(p.running, true); assert.equal(p.looked, w.book().looked); assert.ok(p.time - p.looked < 5_000);
+  await w.set(a, "pause"); await w.rounds(s, 2); assert.equal(w.pub().boxes[0].why, "paused"); await w.set(a, "resume"); await w.money("12"); await w.rounds(s, 3);
+  w.paper.s.pos.HYPE.sz += 10_000_000n; await w.rounds(s, 4); assert.equal(w.pub().boxes[0].why, "stopped");
+  w.odd = async (b, res) => { if (b.params?.[0]?.to !== a) return; res.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, error: { code: 3, message: "SECRET http://node.example text" } })); return true; };
+  const { looked } = w.pub(); await w.rounds(s, 3, 700_000); assert.equal(w.pub().looked, looked, "a look that failed is not a look"); assert.ok(!readFileSync(join(w.sdir, "public.json"), "utf8").includes("SECRET")); for (const x of [...p.boxes, ...p.waiting, ...p.refused]) assert.ok(x.why === null || WHY[x.why]);
+});
+run("gas runs low: the file and the health check say so before the bot stops, and after", async (w) => {
+  await w.create(); const s = w.shared(); await w.rounds(s, 2); const at = () => health(readFileSync(join(w.sdir, "public.json"), "utf8"), w.t); assert.equal(at().ok, true);
+  await w.rpc("anvil_setBalance", [w.key.address, toHex(GAS.warn - 1n)]); await w.rounds(s, 1); assert.equal(w.pub().gas, "low"); assert.equal(w.pub().running, true); assert.match(at().text, /runs low/); await w.money("12"); await w.rounds(s, 3); assert.equal(w.orders, 1, "it goes on");
+  await w.rpc("anvil_setBalance", [w.key.address, toHex(GAS.low - 1n)]); await w.rounds(s, 1); assert.equal(w.pub().gas, "out"); assert.equal(w.pub().running, false); assert.match(at().text, /no gas left/);
+});
+run("Elysium does not answer: the file is new, but the last good look gets older, and the health check sees it", async (w) => {
+  await w.create(); const s = w.shared(); await w.rounds(s, 2); const looked = w.pub().looked; w.odd = async (_, res) => { res.writeHead(503).end(); return true; }; await w.rounds(s, 3, 150_000);
+  const h = health(readFileSync(join(w.sdir, "public.json"), "utf8"), w.t); assert.equal(w.pub().looked, looked); assert.equal(h.ok, false); assert.match(h.text, /last good look/); w.odd = null; await w.rounds(s, 1); assert.equal(health(readFileSync(join(w.sdir, "public.json"), "utf8"), w.t).ok, true);
+});
+test("health: missing, damaged, old, stopped, paused", () => {
+  const now = 1e12, p = { time: now, looked: now, running: true, paused: false, gas: "ok", places: 10, boxes: [] }, h = (more, t = now) => health(JSON.stringify({ ...p, ...more }), t);
+  assert.equal(h({}).ok, true); for (const t of ["", "{", "{}", "null"]) assert.equal(health(t).ok, false); assert.equal(h({}, now + 6 * 60_000).ok, false); assert.equal(h({ running: false }).ok, false); assert.equal(h({ looked: 0 }).ok, false); assert.equal(h({}, now - 6 * 60_000).ok, false); assert.equal(h({ paused: true, looked: 0 }).ok, true); assert.match(h({ paused: true }).text, /brake/);
+});
+test("the log: no key in it, one line each, and an end to it", () => {
+  const out = []; let t = 0; const say = quietly((x) => out.push(x), { now: () => t, most: 3 }), key = generatePrivateKey(); say(`a ${key} b\nc ${key.slice(2)}`); assert.ok(!out[0].includes(key.slice(2, 20))); assert.ok(!out[0].includes("\n"));
+  for (let i = 0; i < 50; i++) say("x"); assert.equal(out.length, 3); t = 3_600_000; say("y"); assert.equal(out.length, 5); assert.match(out[3], /48 more/); assert.ok(quietly((x) => out.push(x)) && out.every((x) => x.length < 500));
+});
+test("folders: the ledgers here, the status there, the key from the service manager", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shared-")), data = join(dir, "data"), pub = join(dir, "public", "public.json"), safe = join(dir, "cred"), out = [], made = []; mkdirSync(safe); const old = process.umask(0o077);
+  const go = (env, ...a) => main(a, { out: (t) => out.push(t), env, make: (o) => { made.push(o); const s = new Shared({ ...o, key: o.key }); s.run = async () => { s.publish(); return null; }; return s; } });
+  try {
+    const key = generatePrivateKey(), file = join(safe, "bot.key"), env = { CREDENTIALS_DIRECTORY: safe }; writeFileSync(file, `${key}\n`); chmodSync(file, 0o440);
+    // the very command of the unit file, with the two folders of this test
+    const unit = readFileSync(new URL("../systemd/pactolus-longbot.service", import.meta.url), "utf8"), args = /^ExecStart=\S+ \S+ shared\.js (.*)$/m.exec(unit)[1].split(" ").map((x) => ({ "/var/lib/pactolus-longbot": data, "/run/pactolus-longbot-public/public.json": pub })[x] ?? x);
+    await go(env, ...args); assert.equal(made[0].key.address, privateKeyToAccount(key).address); assert.equal(statSync(pub).mode & 0o777, 0o644, "whatever the umask is"); assert.deepEqual(readdirSync(join(dir, "public")), ["public.json"]); assert.ok(!existsSync(join(data, "public.json"))); assert.ok(!out.join().includes(key));
+    chmodSync(file, 0o444); await assert.rejects(go(env, ...args), /can read the key/); chmodSync(file, 0o440); await assert.rejects(go({}, "run", "--key", file, "--data", data), /can read the key/, "only the service manager's own file may look like that");
+    await go({}, "status", "--public", pub); assert.match(out.at(-1), /"running": true/); await go({}, "health", "--public", pub).then(() => assert.fail(), (e) => assert.match(e.message, /not managed one look/)); await assert.rejects(go({}, "health", "--public", join(dir, "none")), /missing/);
+    for (const bad of [["run", "--data"], ["pause", "--key", "x"], ["run", "--data", "a", "--data", "b"], ["run", "x"], ["--data", "x", "run"]]) await assert.rejects(go({}, ...bad), /Unknown/);
+    assert.ok(!/([0-9]{1,3}\.){3}[0-9]{1,3}/.test(unit)); for (const x of ["User=pactolus-longbot", "LoadCredential=bot.key:", "ProtectSystem=strict", "NoNewPrivileges=yes", "MemoryMax=", "StartLimitBurst=", "RestartPreventExitStatus=3"]) assert.ok(unit.includes(x), x);
+  } finally { process.umask(old); rmSync(dir, { recursive: true, force: true }); }
+});
+test("a lock from before the computer was started again is not kept, even if its number is in use", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shared-")), s = new Store(dir, "x"); try {
+    writeFileSync(s.lockFile, JSON.stringify({ pid: process.ppid, me: "other", boot: 1_000 })); assert.equal(await s.locked(() => 7, 500), 7);
+    // killed while it made the lock, or while it took an old one away: neither may stand in the way for ever
+    writeFileSync(s.lockFile, ""); await assert.rejects(s.locked(() => 7, 100), /Another program/, "it may be about to say whose it is"); utimesSync(s.lockFile, 1, 1); assert.equal(await s.locked(() => 7, 500), 7);
+    const dead = JSON.stringify({ pid: 2 ** 22 + 1, me: "other" }); writeFileSync(s.lockFile, dead); writeFileSync(`${s.lockFile}.old`, dead); assert.equal(await s.locked(() => 7, 500), 7); assert.deepEqual(readdirSync(dir), []);
+    writeFileSync(s.lockFile, dead); writeFileSync(`${s.lockFile}.old`, ""); utimesSync(`${s.lockFile}.old`, 1, 1); assert.equal(await s.locked(() => 7, 500), 7);
+    await s.locked(async () => { const mine = JSON.parse(readFileSync(s.lockFile, "utf8")); assert.ok(mine.boot > 1e9); writeFileSync(join(dir, "y.lock"), JSON.stringify({ ...mine, pid: process.ppid, me: "other" })); }); await assert.rejects(new Store(dir, "y").locked(() => 7, 200), /Another program/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+run("old ledgers go, but never one with a long, and never one of a box that is known", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.money("12"); await w.rounds(s, 3); const d = join(w.sdir, "boxes"), text = readFileSync(join(d, `${box}.json`), "utf8"), name = (n) => `0x${n.toString(16).padStart(40, "0")}`;
+  for (let n = 1; n <= 210; n++) { writeFileSync(join(d, `${name(n)}.json`), n === 1 ? text : text.replace(/"size": "\d+n"/, '"size": "0n"')); writeFileSync(join(d, `${name(n)}.json.old`), "x"); utimesSync(join(d, `${name(n)}.json`), n, n); } utimesSync(join(d, `${box}.json`), 1, 1);
+  s.tidied = 0; s.tidy(); const left = readdirSync(d); assert.ok(left.includes(`${box}.json`)); assert.ok(left.includes(`${name(1)}.json`), "it has a long"); assert.ok(!left.includes(`${name(2)}.json`) && !left.includes(`${name(2)}.json.old`)); assert.ok(left.includes(`${name(210)}.json`)); assert.equal(left.filter((f) => f.endsWith(".json")).length, 202);
+});
+run("a box that hangs holds up nobody: the others are looked at beside it", async (w) => {
+  const o = `0x${"cd".repeat(20)}`, bad = await w.create({ from: o }), good = await w.create(); w.join(o); w.other = (q) => (q.type === "userRole" && q.user !== w.agent ? { role: "agent", data: { user: o } } : undefined);
+  const s = w.shared({ official: async (box) => (box === bad ? `0xce${"cd".repeat(19)}` : w.agent), timeoutMs: 700 }); await w.rounds(s, 3); let hung = 0; w.odd = async (b) => { if (b.params?.[0]?.to !== bad) return; hung = performance.now(); return true; };
+  s.data.boxes[bad].next = s.data.boxes[good].next = 0; w.t += 60_000; await w.mine(); const real = s.serve.bind(s), done = {}; s.serve = async (box, b) => { const r = await real(box, b); done[box] = performance.now(); return r; }; await s.round(); assert.ok(hung); assert.ok(done[good] < done[bad]); assert.equal(w.book().boxes[bad].fails, 1); assert.equal(w.pub().boxes.find((x) => x.box === bad).why, "trouble");
+});
+test("the queue: one at a time, and what gets somebody out of danger goes first", async () => {
+  const order = []; let inside = 0; const line = { until: Infinity, ask: async () => { assert.equal(inside, 0); inside += 1; await new Promise((ok) => setTimeout(ok, 5)); inside -= 1; throw new Error("no"); } };
+  const s = new Sender({ line, key: privateKeyToAccount(generatePrivateKey()), book: { data: { out: null, gas: { day: 0, total: 0n, boxes: {} } }, save() {} } }); s.chain = async () => {};
+  await Promise.all(["observe", "buy", "sell", "observe", "sellTrend", "addMargin", "buyDip"].map((what) => s.send({ box: "0x1", what, data: "0x", accessList: [] }).catch((e) => { assert.ok(e.unsent); order.push(what); }))); assert.deepEqual(order, ["observe", "sell", "sellTrend", "addMargin", "buy", "observe", "buyDip"]);
+});
+run("no network at the start is no reason to end: it goes on when there is one. Another chain is", async (w) => {
+  const box = await w.create(), s = w.shared({ timeoutMs: 100, times: { round: 1 } }); let left = 12; w.odd = async (_, res) => { if (left-- > 0) { res.writeHead(503).end(); return true; } };
+  const going = s.run(); for (let i = 0; i < 300 && !s.data.boxes[box]; i++) { await new Promise((ok) => setTimeout(ok, 10)); } s.stop(); assert.equal(await going, null); assert.ok(left < 0); assert.ok(w.book().boxes[box]); assert.equal(w.pub().running, false);
+  w.odd = null; w.wrongChain = true; await assert.rejects(w.shared().run(), /not Elysium's testnet/);
+});
+run("a sale that came too late because others were first is tried again at once", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.set(box, "setLeverage", [5]); await w.set(box, "setBrake", [5_000, 0n]); await w.money("25"); await w.rounds(s, 4); assert.equal(w.orders, 1); w.price("44.3"); let late = 0;
+  w.odd = async (b, res) => { if (b.method !== "eth_call" || late || !b.params[0].accessList || !b.params[0].data.startsWith(SELL)) return; late = 1; res.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, error: { code: 3, message: "execution reverted", data: encodeErrorResult({ abi: parseAbi(["error Refused(string)"]), errorName: "Refused", args: ["deadline"] }) } })); return true; };
+  await w.rounds(s, 1, 60_000); assert.equal(late, 1); assert.equal(w.orders, 1); said(w, /Not sent: deadline/); assert.ok(s.data.boxes[box].next <= w.t); assert.equal(s.sender.missed.size, 0); assert.equal(w.book().out, null);
+  await w.rounds(s, 1, 2_000); assert.equal(w.orders, 2); assert.ok(s.data.boxes[box].next > w.t);
 });

@@ -218,6 +218,9 @@ It uses the same engine as above: it buys, waits for a lower price, takes profit
     node shared.js new-key       # its own key, only for this. Send its address a little test HYPE
     node shared.js run           # Ctrl+C stops it. pause and resume work while it runs
     node shared.js check 0x...   # would it serve this box? Only reads
+    node shared.js health        # ends with an error if it has not looked for five minutes or gas runs low
+
+`--data FOLDER` puts the ledgers somewhere else, `--public FILE` the status for everybody, `--key FILE` names the key.
 
 **What it may spend.** It knows no vault, no fees, no road and no home account. It may use **whatever is free in your Hyperliquid testnet account**,
 up to the allowance you set in the box, and at most $100 in one long. It cannot tell fees from other money. What the box's own sales earned is not used again.
@@ -228,7 +231,8 @@ Everything else is ignored, with a line in the log. The account must not have a 
 
 **What keeps the boxes apart.**
 
-- One box after the other, each look with a time limit. A box where something fails is looked at less often, the others are not.
+- Four boxes are looked at side by side, each look with a time limit; transactions still go one after the other, and a sale or more margin goes before everything else that waits.
+  A box where something fails is looked at less often, the others are not.
 - One queue: a transaction is tried out first, then written to disk, then sent, and nothing else is sent until the chain says what became of it. After a crash
   or a lost answer the same bytes are sent again, which can only go in once. If they do not go in within a minute, an empty transaction takes their place.
 - At most 10 boxes a day, each with its own share of the day's gas. All shares together are the day's limit, so no box can use up another one's. The average may use
@@ -238,7 +242,8 @@ Everything else is ignored, with a line in the log. The account must not have a 
 
 **What it does not protect from.** It believes one node of Elysium's testnet and Hyperliquid's own answers. Somebody with many wallets can take all places, or make the search for new
 boxes slow; boxes that have a place are still served. When the bot stands still, is paused or a box's gas for the day is used up, nothing
-takes profit and **the safety brake does not work either**. A look at every box takes a while, so a fast fall can be faster than the brake.
+takes profit and **the safety brake does not work either**. A look at every box takes a while, and when all need the brake at once
+the last one waits longest, so a fast fall can be faster than the brake.
 
 **If somebody steals the bot's key**, they can do in every box what the bot can: buy up to its allowance at a price at most 1% over the mark, sell when one of the owner's
 rules allows it, add margin within the owner's limit, and use up the bot's test HYPE. They cannot withdraw, send money anywhere, change a rule or choose
@@ -247,7 +252,40 @@ another bot. Then every owner has to call `setBot` or `pause()`; the bot cannot 
 **Going on after a stop.** After a liquidation, five failed orders, or a long that is not the one in the ledger, the bot does nothing more in that box. Call `setBot` with its address once more to go on.
 If the account holds a long the bot does not know, close it first.
 
-`data/shared/public.json` is for everybody: the bot's address, the boxes it serves, when it last looked, and whether it is paused. If `time` is some minutes old the bot does not run.
+**The status for everybody**, `data/shared/public.json` or where `--public` says. It holds nothing secret, and only words from a fixed list, never the text of an error:
+
+| Field | Meaning |
+|---|---|
+| `time`, `staleAfter` | When it was written, and for how long that counts (milliseconds). Older: the bot does not run, whatever else the file says |
+| `running`, `paused` | `running: false`: it was stopped or ran out of gas. `paused: true`: it does not run, or all boxes are paused |
+| `looked` | The last look that worked. Old while `time` is new: it runs but cannot reach the networks |
+| `gas` | `ok`, `low` (send some, it still works), `out` (it stopped) |
+| `maxFeesInLongUsd` | How much money the bot puts into one long at most, in dollars |
+| `places`, `free` | How many boxes it takes, and how many places are left |
+| `boxes` | Served: `box`, `coin`, `lastLook` (0: not yet), `paused`, `why` (null: all is well) |
+| `waiting` | Known but not served: `box`, `coin`, `why` |
+| `refused` | The last ones it does not serve at all: `box`, `why` |
+
+`why`: `code` not our LongBox, `account` it trades on an account that is not its owner's, `coin` or `numbers` not those of the testnet, `creator` its owner did not create it, `unreadable`, `new` not looked at yet,
+`double` its owner has another box for this coin here, `signer` not approved on Hyperliquid's testnet, `full` no place free, `idle` it gave its place away because nothing happened,
+`paused` by its owner, `liquidated`, `stopped` it needs its owner, `gas` its share of today is used up, `trouble` the last look failed.
+
+### Around the clock on a server
+
+`systemd/` holds what a Linux server with systemd 250 or newer and Node 22 or newer needs: the service with a user of its own that can write only to its own two folders and does not see the data of other services,
+limits for memory and restarts, a log of its own with a limit, and a health check every two minutes. As root:
+
+1. `useradd --system --no-create-home --shell /usr/sbin/nologin pactolus-longbot`
+2. Put the program into `/opt/pactolus-longbot`, owned by root: the `.js` files, `longbox.json`, `package.json` and `package-lock.json` of this folder. **Not** `data/`. There: `npm ci --omit=dev --ignore-scripts`.
+3. Stop the bot where it ran until now. **One key, one program:** two with the same key get in each other's way, and each has its own ledger. Then move, do not copy:
+   the key to `/etc/pactolus-longbot/bot.key` (folder 700, file 600, both root), and `book.json` and `boxes/` to `/var/lib/pactolus-longbot` (700, all of it owned by `pactolus-longbot`). Without the ledgers the bot stops at every open long, because it does not know it.
+4. Copy the two services and the timer to `/etc/systemd/system/` and `journald@pactolus-longbot.conf` to `/etc/systemd/`. Then `systemctl daemon-reload` and `systemd-analyze verify pactolus-longbot.service pactolus-longbot-health.timer`.
+5. `systemctl enable --now pactolus-longbot.service pactolus-longbot-health.timer`
+6. Look: `journalctl --namespace=pactolus-longbot -f`, `systemctl start pactolus-longbot-health` (an error means: not well), `systemd-analyze security pactolus-longbot`.
+7. The web server may serve exactly one file, `/run/pactolus-longbot-public/public.json`, never a folder, and with `Cache-Control: no-store`.
+
+The health check only fails; to be told, give it an `OnFailure=` of your own. If the service ended because gas ran out, send test HYPE and start it again: it does not do that alone.
+To pause all boxes: `systemctl stop pactolus-longbot`. While it stands still the safety brake does not work.
 
 ## A first real testnet order without a contract (you do this)
 
