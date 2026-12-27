@@ -27,7 +27,8 @@ function table(rows) {
   return `0x${head}5f5ffd00${jumps}${data}`;
 }
 
-export async function elysium(o) {
+/** short: the box is a ShortBox */
+export async function elysium({ short = false, ...o } = {}) {
   const w = await world(o), bot = privateKeyToAccount(generatePrivateKey()), agent = privateKeyToAccount(generatePrivateKey());
   let port; const node = spawn("anvil", ["--port", "0", "--chain-id", "99801", "--timestamp", String(w.t / 1000 - 200), "--accounts", "1", "--no-mining"], { env });
   port = await new Promise((ok, no) => { let t = ""; node.stdout.on("data", (d) => { t += d; const m = /Listening on 127\.0\.0\.1:(\d+)/.exec(t); if (m) ok(m[1]); }); node.once("error", no); node.once("exit", () => no(new Error("anvil stopped"))); });
@@ -102,7 +103,7 @@ export async function elysium(o) {
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 
-  const [owner] = await rpc("eth_accounts"), { abi, bytecode } = made("LongBox.sol", "LongBox");
+  const [owner] = await rpc("eth_accounts"), name = short ? "ShortBox" : "LongBox", { abi, bytecode } = made(`${name}.sol`, name);
   await rpc("anvil_setBalance", [bot.address, GAS]);
   const tx = async (t) => { const h = await rpc("eth_sendTransaction", [{ from: owner, gas: toHex(5_000_000), ...t }]); await mine(); const r = await rpc("eth_getTransactionReceipt", [h]); if (r.status !== "0x1") throw new Error("the transaction failed"); return r; };
   w.deploy = async (allowance = 1_000_000_000n) => (await tx({ data: encodeDeployData({ abi, bytecode: bytecode.object, args: [owner, USER, bot.address, 1, 2, w.table.max, allowance] }) })).contractAddress;
@@ -112,7 +113,8 @@ export async function elysium(o) {
   w.owner = (functionName, args = [], value = 0n, to = w.box) => tx({ to, value: toHex(value), data: encodeFunctionData({ abi, functionName, args }) });
   /** Any transaction from any address, and what a contract of the tests is made of. */
   w.from = async (who, t) => { await rpc("anvil_impersonateAccount", [who]); await rpc("anvil_setBalance", [who, GAS]); return tx({ from: who, ...t }); };
-  w.boxData = (args) => encodeDeployData({ abi, bytecode: bytecode.object, args }); w.elysiumUrl = `http://127.0.0.1:${server.address().port}`;
+  const of = (side) => made(`${side}Box.sol`, `${side}Box`), both = { long: of("Long"), short: of("Short") };
+  w.boxData = (args, side = short ? "short" : "long") => encodeDeployData({ abi, bytecode: both[side].bytecode.object, args }); w.elysiumUrl = `http://127.0.0.1:${server.address().port}`;
   w.view = () => w.marketNow();
   w.mine = mine; await rpc("anvil_impersonateAccount", [DISPATCHER]); await rpc("anvil_setBalance", [DISPATCHER, GAS]);
   /** Like the real dispatcher: it passes on whatever it is given. */
@@ -123,8 +125,8 @@ export async function elysium(o) {
   };
   w.askAgent = async (signer) => { const r = await w.owner("ask", [], 10n ** 16n); const l = r.logs.find((x) => x.address.toLowerCase() === w.box.toLowerCase()); await w.answer(l.data, signer); };
   for (let i = 0; i < 3; i++) await w.askAgent(); w.t += 100_000; await mine(); w.agent = agent.address.toLowerCase(); w.sent = [];
-  w.client = (more = {}) => new ElysiumClient({ rpc: `http://127.0.0.1:${server.address().port}`, api: new Client({ url: w.url, local: true, timeoutMs: 1_000 }), box: w.box, user: USER, bot, local: true, official: async () => w.agentKey.address.toLowerCase(), timeoutMs: 2_000, sleep: async () => { w.t += 100; }, ...more });
-  const start = w.start; w.start = (more = {}) => start({ mode: "elysium", client: w.client(), ...more });
+  w.client = (more = {}) => new ElysiumClient({ rpc: `http://127.0.0.1:${server.address().port}`, api: new Client({ url: w.url, local: true, timeoutMs: 1_000 }), box: w.box, user: USER, bot, short, local: true, official: async () => w.agentKey.address.toLowerCase(), timeoutMs: 2_000, sleep: async () => { w.t += 100; }, ...more });
+  const start = w.start; w.start = (more = {}) => start({ mode: "elysium", short, client: w.client(), ...more });
   w.deliverTx = async () => { const a = await raw("eth_sendRawTransaction", [w.held_]); await mine(); return a; };
   const end = w.end; w.end = () => { server.closeAllConnections(); server.close(); node.removeAllListeners("exit"); node.kill(); end(); };
   return w;

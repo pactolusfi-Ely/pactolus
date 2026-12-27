@@ -1,4 +1,5 @@
-// What the fee-funded long decides, without network or files. Tests: node --test rules.test.js
+// What the fee-funded position decides, long or short, without network or files. "buy" is the order that opens or adds, in both directions.
+// For a short that is a sale on the exchange, and `raw` is its margin plus what it was sold for. Tests: node --test rules.test.js
 // All amounts are whole numbers (BigInt): dollars in millionths ("micro"), prices and sizes in hundred-millionths ("e8").
 
 export const USD = 1_000_000n, E8 = 100_000_000n, YEAR_MS = 31_536_000_000n;
@@ -64,9 +65,9 @@ export const sellLimit = (mark, slipBps, d) => roundPrice(ceilDiv(mark * (10_000
 
 export const gapBps = (mark, oracle) => (oracle > 0n ? ceilDiv((mark > oracle ? mark - oracle : oracle - mark) * 10_000n, oracle) : 1_000_000n);
 
-/** The smallest order: worth minAim even at the mark price or the best buyer's, whichever is lower. */
-export function smallest(m) {
-  const low = m.bid > 0n ? min(m.mark, m.bid) : m.mark, step = sizeStep(m.szDecimals);
+/** The smallest order: worth minAim even at the mark price or the best buyer's, whichever is lower. sellAt: a short's limit, which the box counts with. */
+export function smallest(m, sellAt) {
+  const low = sellAt !== undefined ? min(m.mark, sellAt) : m.bid > 0n ? min(m.mark, m.bid) : m.mark, step = sizeStep(m.szDecimals);
   // never far below the mark: a book without real buyers would ask for a huge first order
   const at = max(low, (m.mark * 9_500n) / 10_000n);
   return ceilDiv(ceilDiv(LIMITS.minAim * 10_000_000_000n, at), step) * step;
@@ -82,8 +83,20 @@ export function costOf(sz, limit, mark = limit, lev = 1, pos = NONE) {
   return max(alone, whole) + ceilDiv(top * LIMITS.feeBps, 10_000n);
 }
 
+/** The same for a short: what it is sold for under the mark is missing from its margin. A better price than the mark takes a little more
+ *  margin in the ledger, so the best buyer counts when that is higher. A rise has to be made up for, like a fall for a long. */
+export function costOfShort(sz, limit, mark = limit, lev = 1, pos = NONE, bid = 0n) {
+  const L = BigInt(lev), at = worth(sz, mark, true), extra = max(at - worth(sz, limit), 0n), top = max(at, worth(sz, max(limit, bid), true));
+  const alone = ceilDiv(top, L) + extra;
+  const whole = pos.size > 0n ? ceilDiv(worth(pos.size + sz, mark, true), L) - (pos.raw - worth(pos.size, mark, true)) + extra : 0n;
+  return max(alone, whole) + ceilDiv(top * LIMITS.feeBps, 10_000n);
+}
+
 /** What the next order would need, for the progress bar. */
-export const needed = (m, cfg, lev = 1, pos = NONE) => costOf(smallest(m), buyLimit(m.mark, cfg.slippageBps, m.szDecimals), m.mark, lev, pos);
+export function needed(m, cfg, lev = 1, pos = NONE, short = false) {
+  if (!short) return costOf(smallest(m), buyLimit(m.mark, cfg.slippageBps, m.szDecimals), m.mark, lev, pos);
+  const limit = sellLimit(m.mark, cfg.slippageBps, m.szDecimals); return costOfShort(smallest(m, limit), limit, m.mark, lev, pos, m.bid);
+}
 
 // ---- Leverage and liquidation ----
 /** The highest leverage for a long worth `notional`: the exchange's tier for that size, and never more than ours. */
@@ -110,6 +123,18 @@ export function liquidationPrice(sz, raw, tiers) {
   }
   return found;
 }
+/** The same for a short. raw: its margin plus what it was sold for. There is such a price at 1x too, above the mark, at a little less than twice
+ *  the price it was sold at. 0n: no short. */
+export function shortLiquidationPrice(sz, raw, tiers) {
+  if (sz <= 0n) return 0n;
+  let cut = 0n;
+  for (const [i, t] of tiers.entries()) {
+    const max2 = BigInt(2 * t.max);
+    if (i) cut += (t.from * (BigInt(2 * tiers[i - 1].max) - max2)) / (max2 * BigInt(2 * tiers[i - 1].max));
+    const p = max((raw + cut) * 10_000_000_000n * max2, 0n) / (sz * (max2 + 1n)), value = worth(sz, p);
+    if (i + 1 === tiers.length || value < tiers[i + 1].from) return max(p, 1n);   // the lowest one: a rising price meets it first
+  }
+}
 export function maintenance(notional, tiers) {
   let cut = 0n, out = 0n;
   for (const [i, t] of tiers.entries()) {
@@ -119,8 +144,13 @@ export function maintenance(notional, tiers) {
   return out;
 }
 export const fallBps = (mark, liq) => (liq >= mark ? 0n : ((mark - liq) * 10_000n) / mark);
-/** Before a long is opened: where would it be liquidated, bought now? The trading fee comes out of the margin. */
-export function risk(m, lev) {
+export const riseBps = (mark, liq) => (liq <= mark ? 0n : ((liq - mark) * 10_000n) / mark);
+/** Before a position is opened: where would it be liquidated, opened now? The trading fee comes out of the margin. */
+export function risk(m, lev, short = false) {
+  if (short) {
+    const sz = smallest(m, m.mark), n = worth(sz, m.mark), price = shortLiquidationPrice(sz, n / BigInt(lev) + n - ceilDiv(n * LIMITS.feeBps, 10_000n), m.tiers), rise = riseBps(m.mark, price);
+    return { leverage: lev, price, rise, text: `${m.coin} short at ${lev}x: if the price rises about ${wire(rise / 10n, 1)}% (from ${wire(m.mark)} to about ${wire(roundPrice(price, m.szDecimals, false))}), the exchange closes the short by force. A price can rise without a ceiling. All fees in the short can be lost.` };
+  }
   const sz = smallest(m), n = worth(sz, m.mark, true), price = liquidationPrice(sz, n / BigInt(lev) - n - ceilDiv(n * LIMITS.feeBps, 10_000n), m.tiers), fall = fallBps(m.mark, price);
   const shown = wire(roundPrice(price, m.szDecimals, true)), by = wire(fall / 10n, 1);
   return { leverage: lev, price, fall, text: `${m.coin} at ${lev}x: if the price falls about ${by}% (from ${wire(m.mark)} to about ${shown}), the exchange closes the long by force. All fees in the long can be lost.` };
@@ -148,11 +178,31 @@ export function planBuy({ m, unspent, margin, cfg, leverage = 1, pos = NONE, mos
 }
 export const pct = (bps) => `${wire(BigInt(bps), 2)}%`;
 
+/** The same for a short: sells at `limit` or better. atLeast: never for less than this. The box counts an order at the mark price or the limit, the
+ *  higher one, and at the price it sees then: 1% is left for that. */
+export function planShort({ m, unspent, margin, cfg, leverage = 1, pos = NONE, most, atLeast }) {
+  const gap = gapBps(m.mark, m.oracle);
+  if (gap > cfg.maxOracleGapBps) return { no: "gap", text: `The test market's price (${wire(m.mark)}) is ${pct(gap)} away from the real-world price it follows (${wire(m.oracle)}). The limit is ${pct(cfg.maxOracleGapBps)}, so nothing is sold short.` };
+  const usual = sellLimit(m.mark, cfg.slippageBps, m.szDecimals), limit = atLeast === undefined ? usual : max(usual, roundPrice(atLeast, m.szDecimals, true)), top = max(m.mark, limit), step = sizeStep(m.szDecimals), least = smallest(m, limit), cost = (sz) => costOfShort(sz, limit, m.mark, leverage, pos, m.bid), need = cost(least);
+  const counts = (sz) => ceilDiv(worth(sz, top, true) * 101n, 100n), allowed = (sz) => maxLeverage(m, worth(pos.size + sz, max(top, m.bid), true)) >= leverage && (most === undefined || counts(sz) <= most);
+  if (most !== undefined && counts(least) > most) return { no: "allowance", need, text: `The contract allows only ${dollars(most)} more of orders. You can raise it there: setAllowance.` };
+  if (!allowed(least)) return { no: "leverage", need, text: `${leverage}x is not possible for a ${m.coin} short of this size. The most is ${maxLeverage(m, worth(pos.size + least, max(top, m.bid), true))}x.` };
+  const room = cfg.maxLong - margin;
+  if (room < need) return { no: "cap", need, text: `The short is at its limit of ${dollars(cfg.maxLong)} of fees.` };
+  if (unspent < need) return { no: "wait", need, text: `Waiting for fees: ${dollars(unspent)} of about ${dollars(need)}.` };
+  const depth = m.bids.reduce((n, [px, sz]) => (px >= limit ? n + sz : n), 0n);
+  if (depth < least) return { no: "thin", need, text: `Too few buyers within ${pct(cfg.slippageBps)} of the price.` };
+  const budget = min(unspent, room);
+  let lo = least / step, hi = depth / step;
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n, sz = mid * step; if (cost(sz) <= budget && allowed(sz)) lo = mid; else hi = mid - 1n; }
+  return { sz: lo * step, limit, reserve: cost(lo * step), need };
+}
+
 /** Sell what the ledger holds, but never more than the exchange shows: something else on the account is not ours to sell. */
-export function planClose({ m, sz, held, cfg }) {
+export function planClose({ m, sz, held, cfg, short = false }) {
   const n = held > 0n ? min(sz, held) : 0n;
   if (n === 0n) return { no: "gone" };
-  return { sz: n, limit: sellLimit(m.mark, cfg.closeSlippageBps, m.szDecimals) };
+  return { sz: n, limit: (short ? buyLimit : sellLimit)(m.mark, cfg.closeSlippageBps, m.szDecimals) };
 }
 
 /** Pretend income since the last look. The remainder is carried along, so nothing is lost by looking often. */
@@ -165,22 +215,23 @@ export function accrue({ carry }, { deposit, aprBps, speed }, ms) {
  *  was paid with is unspent again and buys the next piece, so the fees stay in the long. Only what is above it counts as profit. Its
  *  share of funding and of both trading fees comes off first, a loss is missing from the unspent fees (s.hole), and a later profit
  *  fills that hole first, like HomeAccount.sol does it. "backstop": the exchange's liquidator took the long over, and with it all of
- *  its margin, whatever price the fill shows. s.margin: fees in the long; s.cost: what the long was bought for. */
+ *  its margin, whatever price the fill shows. s.margin: fees in the long; s.cost: what the long was bought for. A short's ledger
+ *  (side "short") has there what it was sold for, and gains when buying back costs less. `sold`: dollars of the orders that close. */
 export function book(s, kind, fills) {
-  const o = { ...s, sold: 0n };
+  const o = { ...s, sold: 0n }, short = s.side === "short", gained = (value, part) => (short ? part - value : value - part);
   for (const f of fills) {
     if (kind === "buy") {
-      const value = worth(f.sz, f.px, true);
+      const value = worth(f.sz, f.px, !short);
       const margin = ceilDiv(value, BigInt(s.leverage));
       o.size += f.sz; o.cost += value; o.margin += margin; o.buyFees += f.fee; o.spent += margin + f.fee;
     } else {
-      if (f.sz > o.size) throw new Error("sold more than the ledger holds");
+      if (f.sz > o.size) throw new Error(short ? "bought back more than the ledger holds" : "sold more than the ledger holds");
       const share = (x) => (f.sz === o.size ? x : (x * f.sz) / o.size);
-      const part = share(o.cost), feePart = share(o.buyFees), marginPart = share(o.margin), value = worth(f.sz, f.px);
+      const part = share(o.cost), feePart = share(o.buyFees), marginPart = share(o.margin), value = worth(f.sz, f.px, short);
       if (kind === "backstop") { o.funding -= share(o.funding); o.realised -= marginPart + feePart; }   // funding was paid out of the margin
-      else { o.sold += value; o.realised += value - f.fee - part - feePart; }
+      else { o.sold += value; o.realised += gained(value, part) - f.fee - feePart; }
       if (RULES.includes(kind)) {
-        const funding = share(o.funding), net = value - f.fee - part - feePart - funding, hole = o.hole ?? 0n; o.funding -= funding; o.realised -= funding;
+        const funding = share(o.funding), net = gained(value, part) - f.fee - feePart - funding, hole = o.hole ?? 0n; o.funding -= funding; o.realised -= funding;
         const back = net < 0n ? max(net, -(marginPart + feePart)) : min(net, hole);
         o.hole = hole - back; o.spent -= marginPart + feePart + back;
       }

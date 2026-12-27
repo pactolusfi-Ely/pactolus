@@ -1,5 +1,8 @@
-// One user's fee-funded long. Every look at it (`tick`) loads the ledger, settles what is open, compares with the exchange,
-// and then does at most one thing: sell or add margin by the owner's rules, buy with unspent fees, or go on closing.
+// One user's fee-funded long or short. `short` says which, it is fixed, and a short has a ledger of another kind, which a bot for longs only
+// refuses. "buy" is the order that opens or adds: for a short that is a sale. Sizes here are above zero in both directions, so a position in
+// the other direction shows as one below zero, and is never touched.
+// Every look at it (`tick`) loads the ledger, settles what is open, compares with the exchange, and then does at most one thing: close a
+// part or add margin by the owner's rules, open or add with unspent fees, or go on closing.
 //
 // How it never buys twice: the order, with a random id of its own (cloid), is written to disk BEFORE it is sent, and it is sent once.
 // While it stands there nothing else is ordered. What the exchange replies is only used as a text for people. What counts is
@@ -8,12 +11,12 @@
 
 import { randomBytes } from "node:crypto";
 import { setTimeout as pauseFor } from "node:timers/promises";
-import { DEFAULT_LEVERAGE, LIMITS, RULES, accrue, book, ceilDiv, checkLeverage, dollars, e8, fallBps, liquidationPrice, max, maxLeverage, min, needed, pct, planBuy, planClose, risk, roundPrice, sellLimit, usd, wire, worth } from "./rules.js";
+import { DEFAULT_LEVERAGE, LIMITS, RULES, accrue, book, buyLimit, ceilDiv, checkLeverage, dollars, e8, fallBps, liquidationPrice, max, maxLeverage, min, needed, pct, planBuy, planClose, planShort, riseBps, risk, roundPrice, sellLimit, shortLiquidationPrice, usd, wire, worth } from "./rules.js";
 import { readMarket } from "./paper.js";
 
 export const TIMES = { expires: 15_000, dead: 30_000, polls: 5, pollMs: 400, funding: 300_000, lateFills: 120_000, takeAgain: 60_000, backoff: 15_000, backoffMax: 600_000 };
 const FAILS = 5, KEEP = 200;
-const NOT_YET = /those fees have to wait|the price is not low enough|the trend is not up|resting after a sale|the average is not ready/;
+const NOT_YET = /those fees have to wait|the price is not low enough|the trend is not up|resting after a sale|the average is not ready|the price is not high enough|the trend is not down|resting after a purchase/;
 
 export const fresh = ({ mode, user, address, market }) => ({
   version: 1, mode, user, address, market, earned: 0n, added: 0n, carry: 0n, seen: null, spent: 0n,
@@ -22,6 +25,9 @@ export const fresh = ({ mode, user, address, market }) => ({
   size: 0n, cost: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, realised: 0n, sold: 0n,
   pending: null, closing: false, halted: null, mismatch: 0, nonce: 0, fails: 0, nextTry: 0, trades: [], note: "", closed: "", lost: false, box: null, closesSeen: 0, problem: null, view: null,
 });
+/** Its mode is one that no bot for longs knows: such a bot stops at this ledger instead of reading it the wrong way round. */
+export const SHORT_MODE = "elysium-short";
+export const freshShort = (want) => ({ ...fresh({ ...want, mode: SHORT_MODE }), side: "short" });
 /** A ledger from before there was leverage: everything in it was 1x, so the fees in the long are what it cost. */
 export function upgrade(s) {
   if (s.arrived === undefined) {                               // from before real fees: what was bought stays paid for, and pretend fees that are left buy nothing real
@@ -41,19 +47,20 @@ const short = (x) => String(x?.message ?? x).replace(/0x[0-9a-fA-F]{64,}/g, "[hi
 export class Engine {
   /** percent: the part of all fees that this coin of a basket gets.
    *  client: Client (testnet), ElysiumClient (elysium: through the user's contract) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
-  constructor({ store, client, arrivals = null, cfg, user, mode, percent = 100, speed = 1n, looks = 48, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
+  constructor({ store, client, arrivals = null, cfg, user, mode, short = false, percent = 100, speed = 1n, looks = 48, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
     if (!["dry", "testnet", "elysium"].includes(mode)) throw new Error("mode must be dry, testnet or elysium");
+    if (short && (mode !== "elysium" || client.short !== true)) throw new Error("A short needs a ShortBox on Elysium's testnet.");
     if (speed < 1n || speed > LIMITS.maxSpeed) throw new Error(`speed must be from 1 to ${LIMITS.maxSpeed}`);
     if (mode !== "dry" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
     if (mode !== "dry" && !arrivals) throw new Error("Real orders need the road: only money that arrived counts.");
-    Object.assign(this, { store, client, arrivals, cfg, user, mode, percent, speed, looks, now, sleep, hook, log }); this.approved = false;
+    Object.assign(this, { store, client, arrivals, cfg, user, mode, short, percent, speed, looks, now, sleep, hook, log }); this.approved = false; this.word = short ? "short" : "long";
   }
 
   load() {
-    const want = { mode: this.mode, user: this.user.id, address: this.mode === "dry" ? "" : this.user.address, market: this.cfg.market }, had = this.store.load(), s = had ? upgrade(had) : fresh(want);
-    if (s.mode !== want.mode || s.user !== want.user) throw new Error("This ledger belongs to another user or mode.");
+    const want = { mode: this.short ? SHORT_MODE : this.mode, user: this.user.id, address: this.mode === "dry" ? "" : this.user.address, market: this.cfg.market }, had = this.store.load(), s = had ? upgrade(had) : this.short ? freshShort(want) : fresh(want);
+    if (s.mode !== want.mode || s.user !== want.user || (s.side === "short") !== this.short) throw new Error("This ledger belongs to another user or mode.");
     if (s.address !== want.address || s.market !== want.market) {
-      if (s.size || s.pending || s.closing) throw new Error(`This ledger has an open ${s.market} long. Close it before changing the market or the account.`);
+      if (s.size || s.pending || s.closing) throw new Error(`This ledger has an open ${s.market} ${this.word}. Close it before changing the market or the account.`);
       Object.assign(s, { address: want.address, market: want.market, view: null, leverage: DEFAULT_LEVERAGE, ...(s.address !== want.address ? { arrived: s.spent, road: null, awaiting: [] } : {}) });   // money on another account is not here; the risk of a leverage is another one on another market
     }
     return s;
@@ -81,9 +88,9 @@ export class Engine {
   setLeverage(lev, confirmed = false) {
     return this.store.locked(async () => {
       const s = this.load();
-      if (s.size || s.pending || s.closing || this.store.closeAsked) throw new Error("Leverage can only be changed while no long is open. Close it first.");
+      if (s.size || s.pending || s.closing || this.store.closeAsked) throw new Error(`Leverage can only be changed while no ${this.word} is open. Close it first.`);
       const m = this.m = await this.market(s.market); checkLeverage(m, lev);
-      const r = risk(m, lev);
+      const r = risk(m, lev, this.short);
       if (this.mode === "elysium") throw new Error(`${r.text} Only you can set it, in your contract: setLeverage(${lev}), see the README.`);
       const done = lev === 1 || confirmed === true;
       if (done) { s.leverage = lev; s.fails = 0; s.nextTry = 0; s.note = `Leverage is ${lev}x now.`; this.refresh(s); this.store.save(s); }
@@ -154,7 +161,7 @@ export class Engine {
   async followBox(s) {
     const b = this.boxState = await this.client.state();
     if (s.box !== this.client.box) {
-      if (s.size) throw new Error("This ledger has a long from another box. Put the old box back into config.json and close it first.");
+      if (s.size) throw new Error(`This ledger has a ${this.word} from another box. Put the old box back into config.json and close it first.`);
       s.box = this.client.box; s.closesSeen = Number(b.closes);
     }
     while (s.closesSeen < Number(b.closes)) {
@@ -165,7 +172,7 @@ export class Engine {
     }
     if (s.size === 0n && s.fundingFrom !== null) {             // all sold: the last funding bill, then the long is over
       const own = !RULES.includes(s.trades.at(-1)?.kind);
-      await this.readFunding(s, true); this.finish(s); if (own) { s.note = s.closed = "Closed by you, in the contract. It buys nothing until you call resume there."; this.log(s.note); }
+      await this.readFunding(s, true); this.finish(s); if (own) { s.note = s.closed = `Closed by you, in the contract. It ${this.short ? "opens" : "buys"} nothing until you call resume there.`; this.log(s.note); }
     }
     if (s.size === 0n) s.leverage = b.leverage;
     return true;
@@ -175,7 +182,7 @@ export class Engine {
     if (!Number.isSafeInteger(a?.time) || !Array.isArray(a.assetPositions)) throw new Error("the exchange's answer about the account makes no sense");
     const p = a.assetPositions.find((x) => x.position.coin === s.market)?.position;
     const raw = p?.leverage?.rawUsd === undefined ? null : usd(p.leverage.rawUsd, { signed: true, up: true });
-    return { time: a.time, held: p ? e8(p.szi, { signed: true }) : 0n, leverage: p?.leverage ?? null, raw, liq: p?.liquidationPx ? e8(p.liquidationPx, { up: true }) : null };
+    return { time: a.time, held: p ? e8(p.szi, { signed: true }) * (this.short ? -1n : 1n) : 0n, leverage: p?.leverage ?? null, raw, liq: p?.liquidationPx ? e8(p.liquidationPx, { up: true }) : null };
   }
 
   /** Does the exchange show what the ledger holds? A liquidation explains less. Otherwise one odd look only waits, two in a row stop the bot. */
@@ -191,23 +198,29 @@ export class Engine {
     if (p.held !== s.size) {
       s.mismatch += 1; s.note = "The exchange shows another size than the ledger. Checking again.";
       if (s.mismatch < 2) return false;
-      s.halted ??= `The exchange shows ${wire(p.held)} ${s.market}, the ledger ${wire(s.size)}. Somebody traded on this account. Nothing more is bought.`;
+      s.halted ??= `The exchange shows ${wire(this.short ? -p.held : p.held)} ${s.market}, the ledger ${wire(this.short ? -s.size : s.size)}. Somebody traded on this account. ${this.no}`;
       return s.closing;
     }
     s.mismatch = 0;
-    if (s.size > 0n && !s.closing && !this.isSet(s, p.leverage)) { s.halted ??= `The long is no longer isolated at ${s.leverage}x: somebody changed it on the exchange. Nothing more is bought.`; }
+    if (s.size > 0n && !s.closing && !this.isSet(s, p.leverage)) { s.halted ??= `The ${this.word} is no longer isolated at ${s.leverage}x: somebody changed it on the exchange. ${this.no}`; }
     if (s.size > 0n) await this.trueUp(s, p);
     return true;
   }
+  /** What the exchange's rawUsd should be, by the ledger. */
+  raw(s) { return s.margin + (this.short ? s.cost : -s.cost) - s.buyFees - s.funding; }
+  get none() { return this.short ? "Nothing is sold short." : "Nothing is bought."; }
+  get no() { return this.short ? "Nothing more is sold short." : "Nothing more is bought."; }
   isSet(s, l) { return l?.type === "isolated" && l.value === s.leverage; }
 
   /** The exchange may take a little more margin than 1/leverage of what was paid (it counts at the mark price). Then that is what was used. */
   async trueUp(s, p) {
-    const more = () => (p.raw === null ? 0n : p.raw - (s.margin - s.cost - s.buyFees - s.funding));
+    const more = () => (p.raw === null ? 0n : p.raw - this.raw(s));
     if (more() <= 10_000n) return;
-    await this.readFunding(s, true); const extra = more(); if (extra <= 10_000n) return;
+    await this.readFunding(s, true); let extra = more(); if (extra <= 10_000n) return;
     if (this.arrivals?.free) s.arrived += extra;               // it is gone from what is free already
-    if (extra > unspentOf(s)) { s.halted ??= `The long holds ${dollars(extra)} more margin than the fees explain. Nothing more is bought.`; return; }
+    // All unspent fees went in as margin, and up to a cent of rounding was there already: that cent is not a riddle
+    if (this.short && extra > unspentOf(s) && extra <= unspentOf(s) + 10_000n) extra = unspentOf(s);
+    if (extra > unspentOf(s)) { s.halted ??= `The ${this.word} holds ${dollars(extra)} more margin than the fees explain. ${this.no}`; return; }
     s.margin += extra; s.spent += extra; this.log(`The exchange holds ${dollars(extra)} more margin: counted as used fees.`);
   }
 
@@ -218,7 +231,7 @@ export class Engine {
       const list = await this.info("userFillsByTime", { startTime: from });
       for (const f of list) {
         const id = `${f.time}-${f.tid}`;
-        if (f.coin !== s.market || f.side !== "A" || f.liquidation?.liquidatedUser?.toLowerCase() !== this.who() || f.time >= before || s.liqSeen.includes(id)) continue;   // the other side of somebody's liquidation carries this mark too
+        if (f.coin !== s.market || f.side !== (this.short ? "B" : "A") || f.liquidation?.liquidatedUser?.toLowerCase() !== this.who() || f.time >= before || s.liqSeen.includes(id)) continue;   // the other side of somebody's liquidation carries this mark too
         out.set(id, { id, time: f.time, sz: e8(f.sz), px: e8(f.px), fee: usd(f.fee, { signed: true, up: true }), kind: f.liquidation.method === "backstop" ? "backstop" : "close" });
       }
       const last = list.at(-1)?.time; if (list.length < 2_000 || last <= from) break; from = last;
@@ -234,7 +247,7 @@ export class Engine {
     s.liqSeen = [...s.liqSeen, ...list.map((f) => f.id)].slice(-1_000);
     const all = s.size === 0n; if (all) this.finish(s);
     s.trades = [...s.trades, { time: list.at(-1).time, kind: "liquidated", size: sum, price, dollars: worth(sum, price), cloid: null }].slice(-KEEP);
-    s.liquidated = `Liquidated. The price fell too far and the exchange closed ${all ? "the whole long" : "a part of the long"} by force at about ${wire(roundPrice(price, this.m.szDecimals, false))}. Result: ${dollars(s.realised - before)}. The bot is paused and buys nothing until you resume it.`;
+    s.liquidated = `Liquidated. The price ${this.short ? "rose" : "fell"} too far and the exchange closed ${all ? "the whole" : "a part of the"} ${this.word} by force at about ${wire(roundPrice(price, this.m.szDecimals, false))}. Result: ${dollars(s.realised - before)}. The bot is paused and ${this.short ? "opens" : "buys"} nothing until you resume it.`;
     s.note = s.closed = s.liquidated; this.log(s.liquidated); this.hook("liquidated"); this.store.save(s);
   }
   finish(s) { s.realised -= s.funding; Object.assign(s, { closing: false, margin: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, openedAt: null, fails: 0, nextTry: 0 }); }
@@ -257,11 +270,11 @@ export class Engine {
     if (b.brakeBps) {
       const q = await this.client.sellable("brake");
       if (!q.no) { if (await this.sellBy(s, m, "brake", q)) return true; s.note = `Close to liquidation. ${s.note}`; return true; }
-      if (!["far enough from liquidation", "no long is open"].includes(q.no)) {
+      if (!["far enough from liquidation", `no ${this.word} is open`].includes(q.no)) {
         const { dollars: missing, no } = await this.client.missingMargin();
-        if (no) { s.note = `Safety brake: ${no}. Nothing is bought.`; return true; }
+        if (no) { s.note = `Safety brake: ${no}. ${this.none}`; return true; }
         const free = usd((await this.info("clearinghouseState")).withdrawable ?? "0", { up: false }), add = [missing, b.marginAllowance, free, unspentOf(s)].reduce(min);
-        if (add < 100_000n) { s.note = `Close to liquidation: ${dollars(missing)} of margin is missing and no fees are free for it. Nothing is bought.`; return true; }
+        if (add < 100_000n) { s.note = `Close to liquidation: ${dollars(missing)} of margin is missing and no fees are free for it. ${this.none}`; return true; }
         try { await this.client.act({ type: "addMargin", asset: m.asset, dollars: add }); s.note = `${dollars(add)} added as margin.`; }   // the books follow when the exchange shows it: trueUp
         catch (e) { if (e?.crash) throw e; s.note = `Margin not added yet: ${short(e)}`; }
         this.hook("margin"); this.log(s.note); return true;
@@ -273,27 +286,27 @@ export class Engine {
   }
   async sellBy(s, m, kind, { size, limit }) {
     if (kind === "take") s.nextTake = this.now() + TIMES.takeAgain;
-    // The shared bot keeps prices for some seconds. In a fall that is too old to get out: then the box's own limit counts, 1% under the price it sees now
-    const own = this.arrivals?.free && kind !== "take" ? 0n : sellLimit(m.mark, this.cfg.closeSlippageBps, m.szDecimals);
-    const done = await this.order(s, m, { kind, sz: min(size, s.size), limit: own > limit ? own : limit });
+    // The shared bot keeps prices for some seconds. In a fall, or a rise for a short, that is too old to get out: then the box's own limit counts, 1% off the price it sees now
+    const old = this.arrivals?.free && kind !== "take", own = old ? limit : (this.short ? buyLimit : sellLimit)(m.mark, this.cfg.closeSlippageBps, m.szDecimals);
+    const done = await this.order(s, m, { kind, sz: min(size, s.size), limit: this.short ? min(own, limit) : max(own, limit) });
     if (done) this.p = await this.position(s); return done;
   }
 
   async buy(s, m) {
     if (s.halted) { s.note = s.halted; return; }
-    if (this.store.paused) { s.note = s.closed || "Paused. Nothing is bought."; return; }
-    if (this.boxState?.paused) { s.note = s.closed || "Paused in the contract. Nothing is bought until you call resume there."; return; }
+    if (this.store.paused) { s.note = s.closed || `Paused. ${this.none}`; return; }
+    if (this.boxState?.paused) { s.note = s.closed || `Paused in the contract. Nothing is ${this.short ? "sold short" : "bought"} until you call resume there.`; return; }
     s.closed = "";
     const planned = async () => {
-      const g = this.signals, all = unspentOf(s), plan = (unspent, atMost) => planBuy({ most: this.boxState?.allowance, m, unspent, atMost, margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
+      const g = this.signals, all = unspentOf(s), plan = (unspent, edge) => (this.short ? planShort : planBuy)({ most: this.boxState?.allowance, m, unspent, ...(this.short ? { atLeast: edge } : { atMost: edge }), margin: s.margin, cfg: this.cfg, leverage: s.leverage, pos: this.pos(s) });
       if (!g?.dip && !g?.trend) return plan(all);
-      if (g.dip && this.percent < 100) return { no: "basket", text: "Nothing is bought: waiting for a lower price does not work in a basket, because one box cannot keep the others from the money that waits. Switch it off with setDip(0, 0)." };
+      if (g.dip && this.percent < 100) return { no: "basket", text: `${this.none.slice(0, -1)}: waiting for a ${this.short ? "higher" : "lower"} price does not work in a basket, because one box cannot keep the others from the money that waits. Switch it off with setDip(0, 0).` };
       if (g.trend) { const q = await this.client.buyable(false); return q.no ? { no: "trend", text: `The fees wait: ${q.no}.` } : plan(all); }
       const low = await this.client.buyable(true);             // first what waited for this price, then the usual part of what is new
-      if (!low.no) { const p = plan(min(all, low.dollars), (g.average * BigInt(10_000 - g.dip)) / 10_000n); if (!p.no) return { ...p, dip: true }; }
+      if (!low.no) { const p = plan(min(all, low.dollars), this.short ? ceilDiv(g.average * BigInt(10_000 + g.dip), 10_000n) : (g.average * BigInt(10_000 - g.dip)) / 10_000n); if (!p.no) return { ...p, dip: true }; }
       const q = await this.client.buyable(false), fresh = max(all - g.waiting, 0n) * BigInt(10_000 - g.hold) / 10_000n;   // the box sees all free money of the account, the ledger knows what of it is fees
       const p = q.no ? { no: "dip", text: `The fees wait: ${q.no}.` } : plan(min(fresh, q.dollars));
-      return p.no === "wait" ? { ...p, text: `${p.text} The rest waits for a lower price.` } : p;
+      return p.no === "wait" ? { ...p, text: `${p.text} The rest waits for a ${this.short ? "higher" : "lower"} price.` } : p;
     };
     let plan = await planned();
     if (plan.no) { s.note = plan.text; return; }
@@ -305,8 +318,8 @@ export class Engine {
     }
     if (await this.order(s, m, { kind: "buy", sz: plan.sz, limit: plan.limit, reserve: plan.reserve, dip: plan.dip })) this.p = await this.position(s);
   }
-  /** The long as the exchange has it, or as the ledger would expect it. */
-  pos(s) { return { size: s.size, raw: this.p?.held === s.size && this.p.raw !== null ? this.p.raw : s.margin - s.cost - s.buyFees - s.funding }; }
+  /** The position as the exchange has it, or as the ledger would expect it. */
+  pos(s) { return { size: s.size, raw: this.p?.held === s.size && this.p.raw !== null ? this.p.raw : this.raw(s) }; }
 
   /** Sets isolated and the chosen leverage, and only goes on once the exchange shows it. */
   async makeLeverage(s, m) {
@@ -323,9 +336,9 @@ export class Engine {
     const t = Math.max(s.nonce + 1, m.time), id = this.mode === "elysium" ? await this.client.next(kind) : { cloid: `0x${randomBytes(16).toString("hex")}` }, { cloid } = id;
     s.nonce = t; s.pending = { kind, dip, ...id, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
     this.store.save(s); this.hook("written");
-    if (kind === "buy" && this.store.paused) { s.pending = null; s.note = "Paused. Nothing is bought."; this.store.save(s); return false; }   // it was never sent
-    const order = { a: m.asset, b: kind === "buy", p: wire(limit), s: wire(sz), r: kind !== "buy", t: { limit: { tif: "Ioc" } }, c: cloid };
-    this.log(`${kind} ${order.s} ${s.market}, at worst ${order.p}`);
+    if (kind === "buy" && this.store.paused) { s.pending = null; s.note = `Paused. ${this.none}`; this.store.save(s); return false; }   // it was never sent
+    const order = { a: m.asset, b: (kind === "buy") !== this.short, p: wire(limit), s: wire(sz), r: kind !== "buy", t: { limit: { tif: "Ioc" } }, c: cloid };
+    this.log(`${this.short ? "short: " : ""}${kind} ${order.s} ${s.market}, at worst ${order.p}`);
     try {
       const r = await this.client.act({ type: "order", orders: [order], grouping: "na", ...(RULES.includes(kind) ? { rule: kind } : {}), ...(dip ? { dip } : {}) }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
       if (r?.status !== "ok") s.pending.said = short(r?.response); else if (one?.error) s.pending.said = short(one.error);
@@ -377,7 +390,7 @@ export class Engine {
     s.pending = null;
     if (sum === 0n && p.owner) { s.note = `Your close was not filled (${what}). Close again.`; return; }
     if (p.owner && sum > s.size) {                             // more than the bot bought: only our part belongs in the books
-      this.log("Your close sold more than the ledger holds."); let left = s.size;
+      this.log(`Your close ${this.short ? "bought back" : "sold"} more than the ledger holds.`); let left = s.size;
       fills = fills.map((f) => { const sz = min(left, f.sz); left -= sz; return { ...f, sz, fee: (f.fee * sz) / f.sz }; }).filter((f) => f.sz > 0n); sum = s.size;
       if (sum === 0n) return;
     }
@@ -385,20 +398,23 @@ export class Engine {
     const before = s.spent, b = book(s, p.kind, fills), sold = b.sold;
     Object.assign(s, b, { sold: s.sold + sold, fails: 0, nextTry: 0 });
     if (p.kind === "buy") { s.fundingFrom ??= p.created; s.openedAt ??= p.created; }
-    const used = s.spent - before, value = p.kind === "buy" ? fills.reduce((n, f) => n + worth(f.sz, f.px, true), 0n) : sold;
+    const used = s.spent - before, value = p.kind === "buy" ? fills.reduce((n, f) => n + worth(f.sz, f.px, !this.short), 0n) : sold;
     s.trades = [...s.trades, { time: p.created, kind: p.dip ? "dip" : p.kind, size: sum, price: (fills.reduce((n, f) => n + f.sz * f.px, 0n)) / sum, dollars: value, cloid: p.cloid }].slice(-KEEP);
-    s.note = `${{ buy: "Bought", take: "Your target is reached. Sold", brake: "Safety brake. Sold", trend: "The trend is down. Sold", dip: "The price is low enough. Bought" }[p.dip ? "dip" : p.kind] ?? "Sold"} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
-    if (p.kind === "buy" && used > p.reserve) this.stop(s, "The order cost more than was set aside for it. Nothing more is bought.");
+    const words = this.short ? { buy: "Sold short", take: "Your target is reached. Bought back", brake: "Safety brake. Bought back", trend: "The trend is up. Bought back", dip: "The price is high enough. Sold short", close: "Bought back" } : { buy: "Bought", take: "Your target is reached. Sold", brake: "Safety brake. Sold", trend: "The trend is down. Sold", dip: "The price is low enough. Bought", close: "Sold" };
+    s.note = `${words[p.dip ? "dip" : p.kind]} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
+    // A short sold for more than planned is no harm: its margin and fee grow with the price it got, and that is not a cost.
+    const planned = this.short ? max(p.reserve, ceilDiv(value, BigInt(s.leverage)) + ceilDiv(value * LIMITS.feeBps, 10_000n) + 2n * BigInt(fills.length)) : p.reserve;
+    if (p.kind === "buy" && used > planned) this.stop(s, `The order cost more than was set aside for it. ${this.no}`);
   }
 
   async close(s, m) {
     for (let i = 0; i < 3 && s.size > 0n; i++) {
       if (this.now() < s.nextTry) return;
-      const plan = planClose({ m, sz: s.size, held: this.p.held, cfg: this.cfg });
+      const plan = planClose({ m, sz: s.size, held: this.p.held, cfg: this.cfg, short: this.short });
       if (plan.no) {                                           // seen twice: reconcile() lets us here only then
         Object.assign(s, { realised: s.realised - s.margin - s.buyFees, size: 0n, cost: 0n, margin: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, note: "", lost: true }); this.store.save(s); break;
       }
-      if (this.mode === "elysium") { s.closing = false; s.note = s.closed = "The bot cannot sell and is paused. Only you can close, in your contract: see the README, step 8."; return; }
+      if (this.mode === "elysium") { s.closing = false; s.note = s.closed = `The bot cannot ${this.short ? "buy back" : "sell"} and is paused. Only you can close, in your contract: see the README, step 8.`; return; }
       if (!(await this.order(s, m, { kind: "close", ...plan }))) return;
       if (s.fails) { s.note += ` Trying again. Without buyers within the allowed slippage it stays open.`; return; }
       this.p = await this.position(s);
@@ -428,6 +444,7 @@ export class Engine {
   /** The owner's rules in words. A target is a wish, not a forecast. */
   rulesText(s, m, old) {
     const b = this.boxState; if (this.mode !== "elysium") return null; if (!b) return old?.page?.rules ?? null;
+    if (this.short) return this.shortRulesText(s, m, b);
     const gain = max(BigInt(b.targetBps) / BigInt(s.leverage), 20n), at = s.size && m ? ceilDiv(s.cost * 10_000_000_000n * (10_000n + gain), s.size * 10_000n) : null;
     const g = this.signals, mean = g?.hours && `its average of ${g.hours} hours${g.ready ? "" : " (not known yet, it has to be watched that long first)"}`, edge = (bps) => (g.ready && m ? ` (about ${wire(roundPrice((g.average * BigInt(bps)) / 10_000n, m.szDecimals, false))})` : "");
     return {
@@ -438,21 +455,32 @@ export class Engine {
     };
   }
 
+  shortRulesText(s, m, b) {
+    const gain = max(BigInt(b.targetBps) / BigInt(s.leverage), 20n), at = s.size && m ? (s.cost * 10_000_000_000n * (10_000n - gain)) / (s.size * 10_000n) : 0n;
+    const g = this.signals, mean = g?.hours && `its average of ${g.hours} hours${g.ready ? "" : " (not known yet, it has to be watched that long first)"}`, edge = (bps) => (g.ready && m ? ` (about ${wire(roundPrice((g.average * BigInt(bps)) / 10_000n, m.szDecimals, false))})` : "");
+    return {
+      take: b.targetBps ? `buys back ${pct(b.partBps)} of the short at ${pct(b.targetBps)} gain on the fees in it, ${pct(gain)} on the price${at > 0n ? `, so from about ${wire(roundPrice(at, m.szDecimals, false))} down` : ""}. After that the price has to fall as much again` : "off",
+      brake: b.brakeBps ? `buys back a part, also at a loss, when the way up to liquidation is under ${pct(b.brakeBps)} of a fresh short's. May add ${dollars(b.marginAllowance)} of margin` : "off",
+      dip: g?.dip ? `${pct(g.hold)} of new fees waits until the price is ${pct(g.dip)} over ${mean}${edge(10_000 + g.dip)}. Waiting now: ${dollars(g.hold === 10_000 ? unspentOf(s) : min(g.waiting, unspentOf(s)))}` : "off",
+      trend: g?.trend ? `opens only while the price is ${pct(g.trend)} under ${mean}${edge(10_000 - g.trend)}. Buys back all of the short, also at a loss, when it is ${pct(g.trend)} over it${edge(10_000 + g.trend)}, and then opens nothing for ${g.rest} hours` : "off",
+    };
+  }
+
   /** What the page and `status` show. Plain numbers as text; nothing secret is in here. */
   refresh(s) {
     const m = this.m?.coin === s.market ? this.m : null, unspent = unspentOf(s), old = s.view;
-    const need = m ? needed(m, this.cfg, s.leverage, this.pos(s)) : old?.needMicro ?? null, mark = m?.mark ?? old?.markE8 ?? null, value = mark === null ? null : worth(s.size, mark);
-    const profit = value === null ? null : value - s.cost - s.buyFees - s.funding;
-    const pos = this.pos(s), liq = !m || !s.size ? null : (this.p?.held === s.size && this.p.liq) || liquidationPrice(s.size, pos.raw, m.tiers);
-    const tick = (px) => wire(roundPrice(px, m.szDecimals, true));
+    const need = m ? needed(m, this.cfg, s.leverage, this.pos(s), this.short) : old?.needMicro ?? null, mark = m?.mark ?? old?.markE8 ?? null, value = mark === null ? null : worth(s.size, mark, this.short);
+    const profit = value === null ? null : (this.short ? s.cost - value : value - s.cost) - s.buyFees - s.funding;
+    const pos = this.pos(s), liq = !m || !s.size ? null : (this.p?.held === s.size && this.p.liq) || (this.short ? shortLiquidationPrice : liquidationPrice)(s.size, pos.raw, m.tiers);
+    const tick = (px) => wire(roundPrice(px, m.szDecimals, !this.short));   // towards the price now: not further away than it is
     s.view = {
       time: this.now(), needMicro: need, markE8: mark,
       page: {
-        mode: s.mode, user: s.user, market: s.market, speed: Number(this.speed), deposit: dollars(this.part(this.user.deposit)), yearly: `${wire(this.user.aprBps, 2)}%`,
+        mode: this.mode, ...(this.short ? { side: "short", liquidationRise: m && liq ? `${wire(riseBps(mark, liq) / 10n, 1)}%` : m || !s.size ? null : old?.page?.liquidationRise ?? null } : {}), user: s.user, market: s.market, speed: Number(this.speed), deposit: dollars(this.part(this.user.deposit)), yearly: `${wire(this.user.aprBps, 2)}%`,
         fees: dollars(feesOf(s)), pretend: this.mode === "dry", notCredited: s.awaiting.length ? dollars(s.awaiting.reduce((n, x) => n + this.part(x.amount), 0n)) : null, spent: dollars(s.spent), unspent: dollars(unspent),
         need: need === null ? null : dollars(need), progress: need ? Number((min(unspent, need) * 100n) / need) : 0,
         leverage: s.leverage, maxLeverage: m ? maxLeverage(m, LIMITS.minAim) : old?.page?.maxLeverage ?? null, margin: dollars(s.margin), liquidated: s.liquidated,
-        liquidation: m ? (liq === null ? null : liq > 0n ? tick(liq) : "none") : s.size ? old?.page?.liquidation ?? null : null, liquidationFall: m && liq ? `${wire(fallBps(mark, liq) / 10n, 1)}%` : m || !s.size ? null : old?.page?.liquidationFall ?? null,
+        liquidation: m ? (liq === null ? null : liq > 0n ? tick(liq) : "none") : s.size ? old?.page?.liquidation ?? null : null, liquidationFall: this.short ? null : m && liq ? `${wire(fallBps(mark, liq) / 10n, 1)}%` : m || !s.size ? null : old?.page?.liquidationFall ?? null,
         size: wire(s.size), entry: s.size ? wire((s.cost * 10_000_000_000n) / s.size / 1_000_000n * 1_000_000n) : null, mark: mark === null ? null : wire(mark),
         value: value === null ? null : dollars(value), profit: profit === null ? null : dollars(profit), profitSign: profit === null ? 0 : profit > 0n ? 1 : profit < 0n ? -1 : 0,
         tradingFees: dollars(s.buyFees), funding: dollars(s.funding), closedResult: dollars(s.realised), limit: dollars(this.cfg.maxLong),

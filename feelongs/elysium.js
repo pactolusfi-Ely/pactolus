@@ -1,4 +1,5 @@
-// Sends the bot's orders through the user's box, a contract on Elysium TESTNET (contracts/src/LongBox.sol).
+// Sends the bot's orders through the user's box, a contract on Elysium TESTNET (contracts/src/LongBox.sol, or ShortBox.sol
+// for a short: the same functions, where `buy` opens, a sale on the exchange, and `sell` buys back).
 //
 // A transaction that went through does not mean that HyperCore took the order. So its result is only a text for people, like the
 // answer in exchange.js. What counts is read afterwards, from two places that must agree: Elysium's own view of HyperCore
@@ -57,10 +58,10 @@ export function reason(e) {
 export class ElysiumClient {
   #bot; #id = 0;
   /** api: Client of exchange.js, only to read. bot: the account that may call `buy`. `local` is for the tests, like there. */
-  constructor({ rpc = RPC, api, box, user, bot = null, local = false, timeoutMs = 10_000, sleep = pauseFor, official = officialAgent }) {
+  constructor({ rpc = RPC, api, box, user, bot = null, short = false, local = false, timeoutMs = 10_000, sleep = pauseFor, official = officialAgent }) {
     if (official !== officialAgent && !local) throw new Error("Refused: only the published keys count.");
     if (rpc !== RPC && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc))) throw new Error("Refused: this only works with Elysium's testnet.");
-    Object.assign(this, { rpc, api, box: box?.toLowerCase(), user, timeoutMs, sleep, official }); this.#bot = bot;
+    Object.assign(this, { rpc, api, box: box?.toLowerCase(), user, short, timeoutMs, sleep, official }); this.#bot = bot;
   }
   async ask(method, params) {
     const r = await fetch(this.rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params }), redirect: "error", signal: AbortSignal.timeout(this.timeoutMs) });
@@ -98,6 +99,7 @@ export class ElysiumClient {
     await this.chain();
     const code = await this.ask("eth_getCode", [this.box, "latest"]); if (code === "0x") throw new Error("There is no contract at the box address in config.json.");
     if (!code.includes(toFunctionSelector("signals()").slice(2))) throw new Error("This box is an older one. Close its long there and make a new box, see the README.");
+    if (code.includes(toFunctionSelector("isShort()").slice(2)) !== this.short) throw new Error(this.short ? "This box is for a long and not for a short." : "This box is for a short. This bot works for longs only, the shared bot works for both: see the README.");
     if (!same(await this.read("account"), this.user)) throw new Error("This box trades for another account than the one in config.json.");
     if ((await this.read("asset")) !== m.asset || (await this.read("toE8")) !== 10n ** BigInt(2 + m.szDecimals)) throw new Error(`This box is not made for ${m.coin}.`);
     if (!this.#bot || !same((await this.state()).bot, this.#bot.address)) throw new Error("This bot's key is not the one the box allows. Use setBot, see the README.");
@@ -175,7 +177,7 @@ export class ElysiumClient {
     if (action.type === "addMargin") return this.#send("addMargin", [action.dollars], marginReads(this.user, action.asset));
     if (action.type === "observe") return this.#send("observe", [], buyReads(this.user, action.asset).slice(1, 2));
     const o = action.orders?.[0], rule = ["take", "brake", "trend"].includes(action.rule);
-    if (action.type !== "order" || action.orders.length !== 1 || (rule ? o.b || !o.r : !o.b || o.r)) throw unsent("The bot can only buy, and sell by the owner's rules.");
+    if (action.type !== "order" || action.orders.length !== 1 || o.b !== (rule === this.short) || o.r !== rule) throw unsent(this.short ? "The bot can only sell short, and buy back by the owner's rules." : "The bot can only buy, and sell by the owner's rules.");
     const { number, cloid } = await this.next(rule ? action.rule : "buy").catch((e) => { throw unsent(e.message); });
     if (cloid !== o.c) throw unsent("The box is at another order already.");
     const args = [BigInt(number), e8(o.s), e8(o.p), BigInt(expiresAfter)];
