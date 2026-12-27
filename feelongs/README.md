@@ -183,6 +183,8 @@ The average counts only after one whole window, and it starts from nothing again
   Every coin has its own ledger and its own page (4317, 4318, ...), and starts with the fees that arrive from then on. Commands work for all, or for one with `--market`.
   A box with the lower-price rule buys nothing in a basket, because it could not keep the other boxes from the money that waits.
 - **Not here:** shorts, and putting waiting dollars into Hyperliquid's vault (HLP) or into staking. Elysium's way of sending actions refuses those actions, so a contract cannot do them.
+  Lending waiting dollars on Hyperliquid is possible: we tried it by hand on the testnet with $1.25 and got it back. It is not built in: it has a minimum of $1 in both directions,
+  the money first has to leave the trading balance, and getting it back depends on what others have borrowed.
 
 ### Profit comes home by itself: the home account
 
