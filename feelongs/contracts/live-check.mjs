@@ -1,10 +1,11 @@
 // Asks the live Elysium testnet what it would say to this box. Only questions (eth_call): no key, nothing is sent.
-// node contracts/live-check.mjs, after `forge build` in contracts/
+// node contracts/live-check.mjs [short], after `forge build` in contracts/
 import { readFileSync } from "node:fs";
 import { decodeFunctionResult, encodeAbiParameters, encodeDeployData, encodeFunctionData, decodeErrorResult, pad, toHex } from "viem";
 import { RPC } from "../elysium.js";
 
-const { abi, bytecode: { object: bytecode } } = JSON.parse(readFileSync(new URL("./out/LongBox.sol/LongBox.json", import.meta.url), "utf8"));
+const SHORT = process.argv[2] === "short", NAME = SHORT ? "ShortBox" : "LongBox";
+const { abi, bytecode: { object: bytecode } } = JSON.parse(readFileSync(new URL(`./out/${NAME}.sol/${NAME}.json`, import.meta.url), "utf8"));
 const rpc = async (method, params) => (await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json();
 const info = async (body) => (await fetch("https://api.hyperliquid-testnet.xyz/info", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
 const OWNER = `0x${"0a".repeat(20)}`, BOT = `0x${"0b".repeat(20)}`;
@@ -34,7 +35,7 @@ const mark = (await px()) / 10n ** 8n * 10n ** 8n, size = (10_400_000n * 10n ** 
 
 say(`buy at ${lev}x`, await call("buy", [0n, size, mark, soon()], BOT));
 say("buy by a stranger", await call("buy", [0n, size, mark, soon()], OWNER));
-say("buy 3% over the price", await call("buy", [0n, size, (mark * 103n) / 100n, soon()], BOT));
+say(`buy 3% ${SHORT ? "under" : "over"} the price`, await call("buy", [0n, size, (mark * (SHORT ? 97n : 103n)) / 100n / 10n ** 8n * 10n ** 8n, soon()], BOT));
 say("buy under $10", await call("buy", [0n, size / 2n, mark, soon()], BOT));
 say("buy with an old deadline", await call("buy", [0n, size, mark, soon() - 60_000n], BOT));
 say("buy while paused", await call("buy", [0n, size, mark, soon()], BOT, { paused: 1n }));
