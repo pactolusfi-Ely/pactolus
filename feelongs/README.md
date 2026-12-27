@@ -272,7 +272,7 @@ If the account holds a long the bot does not know, close it first.
 
 ### Around the clock on a server
 
-`systemd/` holds what a Linux server with systemd 250 or newer and Node 22 or newer needs: the service with a user of its own that can write only to its own two folders and does not see the data of other services,
+`systemd/` holds what a Linux server with systemd 250 or newer and Node 20.18 or newer (tested with 20.18 and 25) needs: the service with a user of its own that can write only to its own two folders and does not see the data of other services,
 limits for memory and restarts, a log of its own with a limit, and a health check every two minutes. As root:
 
 1. `useradd --system --no-create-home --shell /usr/sbin/nologin pactolus-longbot`

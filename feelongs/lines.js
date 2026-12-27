@@ -14,9 +14,12 @@ export const inTime = (until, fn) => ends.run(until, fn);
 export const later = (text, more = {}) => Object.assign(new Error(text), { later: true, ...more });
 
 /** The body as text, but never more than `most` bytes of it. */
-export async function readBody(r, most) {
-  const parts = []; let n = 0;
-  for await (const c of r.body ?? []) { n += c.length; if (n > most) throw Object.assign(new Error("The answer is too long."), { tooLong: true }); parts.push(c); }   // leaving the loop ends the connection
+export async function readBody(r, most, signal) {
+  const parts = [], from = r.body?.getReader(), end = () => from?.cancel().catch(() => {}); let n = 0;
+  signal?.addEventListener("abort", end, { once: true });
+  try {
+    for (;;) { const { done, value } = await from?.read() ?? { done: true }; if (done) break; n += value.length; if (n > most) throw Object.assign(new Error("The answer is too long."), { tooLong: true }); parts.push(value); }
+  } finally { signal?.removeEventListener("abort", end); end(); }   // ends the connection too, if there is more
   return Buffer.concat(parts).toString("utf8");
 }
 
@@ -32,11 +35,16 @@ class Line {
     }
     if (this.now() >= this.until) throw later("This look took too long.");
   }
+  /** With a clock of our own: Node 20 can lose AbortSignal.timeout when it tidies its memory, and then an answer that stops halfway is waited for without end. */
   async #once(body) {
-    let r; const signal = AbortSignal.timeout(this.timeoutMs);
+    const stop = new AbortController(); let clock; const late = new Promise((_, no) => { clock = setTimeout(() => { no(later(`${this.name} gave no answer.`)); stop.abort(); }, this.timeoutMs); });
+    try { return await Promise.race([this.#ask(body, stop.signal), late]); } finally { clearTimeout(clock); }
+  }
+  async #ask(body, signal) {
+    let r;
     try {
       r = await fetch(this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error", signal });
-      if (r.ok) return JSON.parse(await readBody(r, this.most));
+      if (r.ok) return JSON.parse(await readBody(r, this.most, signal));
     } catch (e) { if (e.tooLong) throw e; throw later(`${this.name} gave no answer.`); }
     await r.body?.cancel().catch(() => {});
     throw later(`${this.name} answered ${r.status}.`, { status: r.status, busy: r.status === 429 || r.status >= 500, wait: Math.min(Number(r.headers.get("retry-after")) || 0, 30) * 1000 });

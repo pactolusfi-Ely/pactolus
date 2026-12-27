@@ -1,10 +1,11 @@
 // One bot for many boxes, Elysium TESTNET only: node shared.js help
 //
 // An owner calls setBot(this bot's address) in their own LongBox. The bot finds that on the chain, looks closely at the box, and then follows
-// its rules with the same engine as before (engine.js), one box after the other. It has one key and one queue (sender.js).
+// its rules with the same engine as before (engine.js), some boxes side by side. It has one key and one queue (sender.js).
 // It knows no vault, no fees and no home account: a box may use what is free on its owner's own Hyperliquid testnet account, and the
 // box's allowance is the limit for that.
 
+import "./version.js";                                          // first of all
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

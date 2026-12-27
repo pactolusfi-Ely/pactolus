@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os"; import { join } from "node:path";
 import { toFunctionSelector, concatHex, encodeAbiParameters, encodeErrorResult, encodeFunctionData, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseTransaction, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { spawnSync } from "node:child_process"; import { createServer } from "node:http"; import { fileURLToPath } from "node:url"; import { setFlagsFromString } from "node:v8"; import { runInNewContext } from "node:vm";
 import { boxCode } from "../contracts/box-code.mjs";
 import { elysium, ready } from "./chain.js";
 import { Crash, USER } from "./fake.js";
@@ -236,6 +237,17 @@ test("commands: its own key, kept, never printed; pause; nothing unknown", async
 });
 
 // ---- around the clock
+test("an old Node ends the bot at once, with one clear sentence", async () => {
+  const { tooOld, sentence } = await import("../version.js"); for (const v of ["18.20.8", "20.17.0", "v16.0.0", "x"]) assert.ok(tooOld(v), v); for (const v of ["20.18.0", "20.20.0", "22.1.0", "v25.9.0"]) assert.ok(!tooOld(v), v);
+  assert.equal(sentence("18.20.8"), "This bot needs Node 20.18 or newer. This is Node 18.20.8. Nothing was started.");
+  const url = new URL("../shared.js", import.meta.url), old = `data:text/javascript,${encodeURIComponent('Object.defineProperty(process.versions, "node", { value: "18.20.8" });')}`, r = spawnSync(process.execPath, ["--import", old, fileURLToPath(url), "help"], { encoding: "utf8" });
+  assert.equal(r.status, 3); assert.equal(r.stdout, ""); assert.equal(r.stderr.trim(), sentence("18.20.8")); assert.match(readFileSync(url, "utf8").match(/^import .*/m)[0], /version/, "before everything else");
+});
+test("answers that stop halfway end in time, also when the memory is tidied all the time", async () => {
+  const srv = createServer((_, r) => { r.writeHead(200); r.write("{"); }); await new Promise((ok) => srv.listen(0, "127.0.0.1", ok)); setFlagsFromString("--expose-gc"); const gc = runInNewContext("gc"), t = setInterval(gc, 10);
+  try { const e = new Elysium({ rpc: `http://127.0.0.1:${srv.address().port}`, local: true, timeoutMs: 300 }), end = Date.now() + 5_000; await Promise.all(Array.from({ length: 40 }, () => assert.rejects(e.ask("x", [], { again: 0 }), /no answer/))); assert.ok(Date.now() < end); }
+  finally { clearInterval(t); srv.closeAllConnections(); srv.close(); }
+});
 const SELL = toFunctionSelector("sell(uint64,bool,uint64,uint64,uint64)");
 run("the public file says why a box is refused, waits or stands still, only in fixed words", async (w) => {
   const a = await w.create(), twin = await w.create(), poor = await w.create({ from: `0x${"cd".repeat(20)}` }), odd = await w.create({ account: `0x${"cd".repeat(20)}` }), no = (await w.from(USER, { data: creation("0x5f5ffd", emits(w.key.address)) })).contractAddress.toLowerCase();

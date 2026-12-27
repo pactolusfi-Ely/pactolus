@@ -19,7 +19,7 @@ Environment=NODE_ENV=production
 
 Restart=on-failure
 RestartSec=20
-# 3: too little gas. Starting again would not help
+# 3: too little gas, or this Node is too old. Starting again would not help
 RestartPreventExitStatus=3
 # It ends the look it is at first
 TimeoutStopSec=90
