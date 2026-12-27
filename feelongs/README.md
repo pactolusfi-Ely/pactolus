@@ -209,6 +209,46 @@ ask for a withdrawal by itself, but only to itself, then send it only to itself 
 - The vault's price must be fresh, the pool near it, the second price key must agree, and the shares must be worth the money within 1.5%. Otherwise the USDC waits in the contract.
 - What we measured on the testnet on 2026-12-27: Hyperliquid to HyperEVM half a second and $0.002, HyperEVM to Elysium 73 seconds, the vault one transaction. Mainnet was not tried.
 
+## One bot for many boxes
+
+**Testnet, play money, not audited.** `shared.js` is one program with one key of its own that looks after the boxes of many people. An owner opts in with
+one transaction in their own box, `setBot(ADDRESS OF THE BOT)`, and out again with `setBot` to any other address (`0x0000000000000000000000000000000000000000` = no bot) or `pause()`.
+It uses the same engine as above: it buys, waits for a lower price, takes profit, follows the trend and brakes, each only as the box's own rules say.
+
+    node shared.js new-key       # its own key, only for this. Send its address a little test HYPE
+    node shared.js run           # Ctrl+C stops it. pause and resume work while it runs
+    node shared.js check 0x...   # would it serve this box? Only reads
+
+**What it may spend.** It knows no vault, no fees, no road and no home account. It may use **whatever is free in your Hyperliquid testnet account**,
+up to the allowance you set in the box, and at most $100 in one long. It cannot tell fees from other money. What the box's own sales earned is not used again.
+
+**Which boxes it serves.** Only those whose code on the chain is our `LongBox` byte by byte (`longbox.json`, checked against the source by a test), whose owner is
+also the account it trades on, which the owner's own wallet created, for BTC, ETH or HYPE, and whose signer the owner approved on Hyperliquid's testnet. One box for each coin and wallet.
+Everything else is ignored, with a line in the log. The account must not have a long in that coin already: what the bot did not buy it does not touch, and it stops there.
+
+**What keeps the boxes apart.**
+
+- One box after the other, each look with a time limit. A box where something fails is looked at less often, the others are not.
+- One queue: a transaction is tried out first, then written to disk, then sent, and nothing else is sent until the chain says what became of it. After a crash
+  or a lost answer the same bytes are sent again, which can only go in once. If they do not go in within a minute, an empty transaction takes their place.
+- At most 10 boxes a day, each with its own share of the day's gas. All shares together are the day's limit, so no box can use up another one's. The average may use
+  three quarters of a share, so that something is left for a sale. Under 0.005 test HYPE the bot stops itself.
+- Answers that are too long are cut off. "Asked too often" makes the whole bot wait. A transaction is only sent again after looking whether it was taken.
+- False answers in a box's log do not matter: the published keys say who the signer has to be.
+
+**What it does not protect from.** It believes one node of Elysium's testnet and Hyperliquid's own answers. Somebody with many wallets can take all places, or make the search for new
+boxes slow; boxes that have a place are still served. When the bot stands still, is paused or a box's gas for the day is used up, nothing
+takes profit and **the safety brake does not work either**. A look at every box takes a while, so a fast fall can be faster than the brake.
+
+**If somebody steals the bot's key**, they can do in every box what the bot can: buy up to its allowance at a price at most 1% over the mark, sell when one of the owner's
+rules allows it, add margin within the owner's limit, and use up the bot's test HYPE. They cannot withdraw, send money anywhere, change a rule or choose
+another bot. Then every owner has to call `setBot` or `pause()`; the bot cannot do that for them.
+
+**Going on after a stop.** After a liquidation, five failed orders, or a long that is not the one in the ledger, the bot does nothing more in that box. Call `setBot` with its address once more to go on.
+If the account holds a long the bot does not know, close it first.
+
+`data/shared/public.json` is for everybody: the bot's address, the boxes it serves, when it last looked, and whether it is paused. If `time` is some minutes old the bot does not run.
+
 ## A first real testnet order without a contract (you do this)
 
 1. **Test money.** Hyperliquid gives 1,000 mock USDC at https://app.hyperliquid-testnet.xyz/drip, but only to an address that has
@@ -238,7 +278,7 @@ ask for a withdrawal by itself, but only to itself, then send it only to itself 
 - Close sells everything the bot bought, reduce-only, and pauses the bot. Without buyers within `closeSlippageBps` it keeps trying.
   What your own close brings stays on the account and is not used for new longs. After a sale by a rule, the fees that were in the sold part may buy again,
   less what was lost; the profit may go home.
-- One bot per user; each needs its own agent key.
+- `cli.js` is one bot per user; each needs its own agent key. `shared.js` is one bot for many boxes; `sender.js` is its queue and `lines.js` how it asks.
 - The page is served to this computer only. Its buttons check Host, Origin and a header of their own, so other websites cannot press them.
 
 ## Not solved

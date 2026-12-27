@@ -79,16 +79,18 @@ export async function elysium(o) {
     let text = ""; for await (const c of req) text += c;
     const b = JSON.parse(text), answer = (result) => res.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, result }));
     try {
+      const odd = await w.odd?.(b, res, answer); if (odd) return;   // a test's own answer
       if (w.wrongChain && b.method === "eth_chainId") return answer("0x1");
       if (b.method === "eth_call" && b.params[0].to === at(0x8fb)) return answer(orderByCloid(b.params[0].data));
       if (["eth_call", "eth_estimateGas"].includes(b.method)) await sync();
-      if (b.method !== "eth_sendRawTransaction") { const a = await raw(b.method, b.params); return res.end(JSON.stringify(a)); }
+      if (b.method !== "eth_sendRawTransaction") { const a = await raw(b.method, b.params); return res.end(JSON.stringify({ ...a, id: b.id })); }
       const f = w.txFault; w.txFault = null; w.txs = [...(w.txs ?? []), parseTransaction(b.params[0])];
       if (f === "lost") return req.socket.destroy();
+      if (f === "429") return res.writeHead(429).end();
       if (f === "held") { w.held_ = b.params[0]; return req.socket.destroy(); }
       const a = await raw(b.method, b.params); if (f === "moved") w.price("60"); await mine();
-      if (f === "no-answer") return req.socket.destroy();
-      res.end(JSON.stringify(a));
+      if (f === "no-answer") return req.socket.destroy(); if (f === "taken-429") return res.writeHead(429).end();
+      res.end(JSON.stringify({ ...a, id: b.id }));
     } catch (e) { res.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, error: { code: -1, message: String(e.message) } })); }
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
@@ -101,6 +103,9 @@ export async function elysium(o) {
   w.box = await w.deploy(); w.abi = abi; w.rpc = rpc; w.agentKey = agent;
   /** The owner's own wallet: it knows nothing of the bot. */
   w.owner = (functionName, args = [], value = 0n, to = w.box) => tx({ to, value: toHex(value), data: encodeFunctionData({ abi, functionName, args }) });
+  /** Any transaction from any address, and what a contract of the tests is made of. */
+  w.from = async (who, t) => { await rpc("anvil_impersonateAccount", [who]); await rpc("anvil_setBalance", [who, GAS]); return tx({ from: who, ...t }); };
+  w.boxData = (args) => encodeDeployData({ abi, bytecode: bytecode.object, args }); w.elysiumUrl = `http://127.0.0.1:${server.address().port}`;
   w.view = () => w.marketNow();
   w.mine = mine; await rpc("anvil_impersonateAccount", [DISPATCHER]); await rpc("anvil_setBalance", [DISPATCHER, GAS]);
   /** Like the real dispatcher: it passes on whatever it is given. */

@@ -36,6 +36,7 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
   }
   const level = (l) => l.map(([px, sz]) => ({ px, sz, n: 1 }));
   function info(q) {
+    const other = w.other?.(q); if (other !== undefined) return other;
     if (q.type === "metaAndAssetCtxs") return [{ universe: [{ name: "X", szDecimals: 0 }, { name: "HYPE", szDecimals: w.market.szDecimals, maxLeverage: w.table.max, marginTableId: w.table.id }], marginTables: w.table.tiers ? [[w.table.id, { marginTiers: w.table.tiers }]] : [] }, [{}, { markPx: w.market.mark, oraclePx: w.market.oracle, funding: w.market.funding }]];
     if (q.type === "l2Book") paper.check(m());
     if (q.type === "l2Book") return { coin: q.coin, time: w.t, levels: [level(w.market.bids), level(w.market.asks)] };

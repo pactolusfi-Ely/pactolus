@@ -1,0 +1,104 @@
+// The shared bot's one key and one queue (shared.js). One transaction at a time for all boxes: signed, written to disk, sent, and looked up
+// until the chain says what became of it. Before that no other one is signed, so there is never a second one with another content by mistake.
+//
+// What is sent again after a lost answer is the very same transaction, byte by byte: it can only go in once. If it does not go in within a
+// minute its place is taken by an empty one to ourselves, so one stuck transaction cannot hold up the others.
+
+import { keccak256, numberToHex } from "viem";
+import { setTimeout as pauseFor } from "node:timers/promises";
+import { CHAIN, reason, unsent } from "./elysium.js";
+import { later } from "./lines.js";
+
+/** HYPE with 18 decimals. Each box has its own share of the day, and together they are never more than `total`: no box can use up another one's. */
+export const GAS = { boxes: 10, box: 4_000_000_000_000_000n, total: 40_000_000_000_000_000n, low: 5_000_000_000_000_000n, most: 700_000n };
+/** Which part of its share a box may use for what: the average must not eat what a sale needs. */
+const PART = { observe: 75n, buy: 90n, buyDip: 90n, sendLeverage: 90n, sell: 100n, sellTrend: 100n, addMargin: 100n };
+const RESEND = 5_000, REPLACE = 60_000;
+const day = (t) => Math.floor(t / 86_400_000);
+const NEVER = /insufficient funds|nonce too low|underpriced|intrinsic gas|fee cap|less than block base fee|exceeds block gas/i;   // it was not taken, and will not be
+
+export class Sender {
+  #key;
+  /** book: { data, save() } of shared.js. `hook` is only for the tests. */
+  constructor({ line, key, book, gas = GAS, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
+    if (BigInt(gas.boxes) * gas.box > gas.total) throw new Error("The day's gas is less than all boxes' shares together.");
+    Object.assign(this, { line, book, gas, now, sleep, hook, log, stopped: () => false }); this.#key = key;
+  }
+  get address() { return this.#key.address.toLowerCase(); }
+  get #g() { const b = this.book.data, d = day(this.now()); if (b.gas.day !== d) b.gas = { day: d, total: 0n, boxes: {} }; return b.gas; }
+  usedToday(box) { return this.#g.boxes[box] ?? 0n; }
+  get boxesToday() { return Object.keys(this.#g.boxes); }
+  #count(box, wei) { const g = this.#g; g.total += wei; g.boxes[box] = (g.boxes[box] ?? 0n) + wei; }
+
+  async #sign(t) { return this.#key.signTransaction({ type: "eip1559", chainId: CHAIN, value: 0n, ...t }); }
+  async chain() { if (Number(await this.line.ask("eth_chainId", [])) !== CHAIN) throw unsent("This is not Elysium's testnet. Nothing is sent."); }
+  async #nonce(tag) { const n = Number(await this.line.ask("eth_getTransactionCount", [this.address, tag])); if (!Number.isSafeInteger(n)) throw later("Elysium's answer makes no sense."); return n; }
+  async balance() { return BigInt(await this.line.ask("eth_getBalance", [this.address, "latest"])); }
+
+  /** Like ElysiumClient's own way of sending: { status } once it is in a block, an error with `unsent` if nothing went out, any other error if nobody knows. */
+  async send({ box, what, data, accessList }) {
+    let o;
+    try {
+      if (!PART[what]) throw new Error("The shared bot does not send this.");
+      if (this.stopped()) throw later("The bot is paused.");
+      if (!(await this.clear())) throw later("An earlier transaction is still on its way.");
+      const from = this.address, call = { from, to: box, data, accessList, gas: numberToHex(this.gas.most) };
+      await Promise.all([this.chain(), this.line.ask("eth_call", [call, "latest"])]);   // says why not, before it costs anything
+      const [need, price, nonce, waiting, balance] = await Promise.all([this.line.ask("eth_estimateGas", [call]).then(BigInt), this.line.ask("eth_gasPrice", []).then(BigInt), this.#nonce("latest"), this.#nonce("pending"), this.balance()]);
+      const gas = (need * 3n) / 2n; if (gas > this.gas.most) throw new Error("it would take too much gas");
+      const tip = price / 10n, fee = price * 2n + tip, cost = gas * fee, share = (this.gas.box * PART[what]) / 100n;
+      if (this.usedToday(box) + cost > share || this.#g.total + cost > this.gas.total) throw later("this box's gas for today is used up");
+      if (waiting !== nonce) throw later("another program uses the bot's key");
+      if (balance < this.gas.low) throw later("the bot has too little test HYPE");
+      if (this.line.until - this.now() < 8_000) throw later("this look took too long");
+      const raw = await this.#sign({ to: box, data, accessList, nonce, gas, maxFeePerGas: fee, maxPriorityFeePerGas: tip });
+      o = { box, what, nonce, hash: keccak256(raw), raw, at: this.now(), sentAt: this.now(), day: day(this.now()), cost, fee, swap: null };
+    } catch (e) { if (e.crash) throw e; throw Object.assign(unsent(`Not sent: ${reason(e).replace(/\.$/, "")}.`), { later: !!(e.later || e.tooLong || reason(e) === "deadline") }); }
+    this.#count(box, o.cost); this.book.data.out = o; this.book.save(); this.hook("filed");
+    for (let i = 0; i < 3; i++) {
+      try { await this.line.ask("eth_sendRawTransaction", [o.raw]); this.hook("sent-raw"); break; }
+      catch (e) {
+        if (e.crash) throw e;
+        if (await this.line.ask("eth_getTransactionByHash", [o.hash])) break;    // it was taken all the same
+        if (e.answered && NEVER.test(e.message)) { this.#over(o, 0n); throw unsent(`Not sent: ${e.message.slice(0, 160)}.`); }
+        if (i === 2) throw new Error("no clear answer to the transaction");      // clear() goes on with it
+        await this.sleep(1_000);                                                 // the same bytes again: they can only go in once
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      const r = await this.#receipt(o.hash);
+      if (r) { this.#over(o, r.paid); return r.ok ? { status: "ok" } : { status: "err", response: "The contract refused it when it went in." }; }
+      await this.sleep(500);
+    }
+    throw new Error("the transaction is not in a block yet");
+  }
+  async #receipt(hash) {
+    const r = await this.line.ask("eth_getTransactionReceipt", [hash]); if (!r) return null;
+    return { ok: r.status === "0x1", paid: BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice) };
+  }
+  /** It is known what became of it: what it really cost counts instead of the most it could. */
+  #over(o, paid) { if (o.day === this.#g.day) this.#count(o.box, paid - o.cost); this.book.data.out = null; this.book.save(); }
+
+  /** Is the queue empty? Looks up what is still on file and helps it along, also after a restart. */
+  async clear() {
+    const o = this.book.data.out; if (!o) return true;
+    const find = async () => (await this.#receipt(o.hash)) ?? (o.swap && await this.#receipt(o.swap.hash));
+    let r = await find(); if (r) { this.#over(o, r.paid); return true; }
+    if ((await this.#nonce("latest")) > o.nonce) {             // its place in the row is taken: by itself, or by something that is not ours
+      r = await find(); this.#over(o, r ? r.paid : o.cost); return true;
+    }
+    if (this.stopped() || this.now() - o.sentAt < RESEND) return false;
+    await this.chain();
+    if (this.now() - (o.swap?.at ?? o.at) >= REPLACE) {
+      const price = BigInt(await this.line.ask("eth_gasPrice", [])), was = o.swap?.fee ?? o.fee, fee = price * 3n > was * 2n ? price * 3n : was * 2n;
+      const call = { from: this.address, to: this.address }, need = BigInt(await this.line.ask("eth_estimateGas", [call])), gas = (need * 3n) / 2n;
+      if (gas > this.gas.most || gas * fee > this.gas.box) { this.log("A stuck transaction cannot be replaced at this gas price. Waiting."); o.sentAt = this.now(); this.book.save(); return false; }
+      const raw = await this.#sign({ to: this.address, nonce: o.nonce, gas, maxFeePerGas: fee, maxPriorityFeePerGas: fee / 2n });
+      o.swap = { raw, hash: keccak256(raw), at: this.now(), fee }; this.log("A transaction did not go in. Its place is taken by an empty one.");
+    }
+    o.sentAt = this.now(); this.book.save(); this.hook("again");
+    try { await this.line.ask("eth_sendRawTransaction", [o.swap?.raw ?? o.raw]); } catch (e) { if (e.crash) throw e; }   // what counts is looked up
+    r = await find(); if (r) { this.#over(o, r.paid); return true; }
+    return false;
+  }
+}

@@ -49,8 +49,8 @@ export const signerOf = (box, a) => recoverAddress({ signature: a.signature, has
 /** Anybody can deliver a false answer. The true one comes too, so: ask this often, wait this many seconds, and see one signer only. */
 const ASKS = 3, ASK_WAIT = 60;
 
-const unsent = (text) => Object.assign(new Error(text), { unsent: true });
-function reason(e) {
+export const unsent = (text) => Object.assign(new Error(text), { unsent: true });
+export function reason(e) {
   try { const d = decodeErrorResult({ abi: BOX, data: e.data }); return d.errorName === "Refused" ? d.args[0] : { IsPaused: "it is paused", NotLive: "HyperCore's data is old" }[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
 }
 
@@ -73,7 +73,7 @@ export class ElysiumClient {
   async raw(to, data) { return this.ask("eth_call", [{ to, data }, "latest"]); }
   async read(functionName, args = [], to = this.box, abi = BOX) { return decodeFunctionResult({ abi, functionName, data: await this.raw(to, encodeFunctionData({ abi, functionName, args })) }); }
   async state() {
-    const [bot, leverage, paused, allowance, buys, closes, lastDeadline] = await this.read("state"), [targetBps, partBps, brakeBps, marginAllowance, sells] = await this.read("rules");
+    const [[bot, leverage, paused, allowance, buys, closes, lastDeadline], [targetBps, partBps, brakeBps, marginAllowance, sells]] = await Promise.all([this.read("state"), this.read("rules")]);
     return { bot, leverage, paused, allowance, buys, closes, lastDeadline: Number(lastDeadline), targetBps, partBps, brakeBps, marginAllowance, sells };
   }
   /** What one of the owner's rules allows now, by the contract's own look at HyperCore, or why nothing. */
@@ -178,6 +178,7 @@ export class ElysiumClient {
     return this.#send("sell", [args[0], action.rule === "brake", ...args.slice(1)], buyReads(this.user, o.a));
   }
   async #send(functionName, args, accessList) {
+    if (this.sender) return this.sender.send({ box: this.box, what: functionName, data: encodeFunctionData({ abi: BOX, functionName, args }), accessList });   // the shared bot: one queue for all boxes
     let signed;
     try {
       if (!this.#bot) throw new Error("No bot key: this can only read.");

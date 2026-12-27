@@ -41,12 +41,12 @@ const short = (x) => String(x?.message ?? x).replace(/0x[0-9a-fA-F]{64,}/g, "[hi
 export class Engine {
   /** percent: the part of all fees that this coin of a basket gets.
    *  client: Client (testnet), ElysiumClient (elysium: through the user's contract) or PaperClient (dry run). `hook` is only for the tests: it can stop the program at a named place. */
-  constructor({ store, client, arrivals = null, cfg, user, mode, percent = 100, speed = 1n, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
+  constructor({ store, client, arrivals = null, cfg, user, mode, percent = 100, speed = 1n, looks = 48, now = Date.now, sleep = pauseFor, hook = () => {}, log = () => {} }) {
     if (!["dry", "testnet", "elysium"].includes(mode)) throw new Error("mode must be dry, testnet or elysium");
     if (speed < 1n || speed > LIMITS.maxSpeed) throw new Error(`speed must be from 1 to ${LIMITS.maxSpeed}`);
     if (mode !== "dry" && !user.address) throw new Error("Put the address of your testnet account into the config first.");
     if (mode !== "dry" && !arrivals) throw new Error("Real orders need the road: only money that arrived counts.");
-    Object.assign(this, { store, client, arrivals, cfg, user, mode, percent, speed, now, sleep, hook, log }); this.approved = false;
+    Object.assign(this, { store, client, arrivals, cfg, user, mode, percent, speed, looks, now, sleep, hook, log }); this.approved = false;
   }
 
   load() {
@@ -94,6 +94,7 @@ export class Engine {
   /** Puts every new push of the road on file, and counts it once its credit stands on Hyperliquid. All of it is one save: a crash
    *  before that only means doing it again, and what is on file is never looked at twice. */
   async arrive(s) {
+    if (this.arrivals.free) { if (!s.pending) s.arrived = s.spent + max(await this.arrivals.free() - max(s.realised, 0n), 0n); return; }   // the shared bot (shared.js): what is free on the account now, but the profit of its sales stays there. An order on file was paid from what was free before it
     if (s.road !== this.arrivals.address) Object.assign(s, { road: this.arrivals.address, tripsSeen: await this.arrivals.count(), awaiting: [] });   // a new ledger does not know what older trips were spent on
     for (const n = await this.arrivals.count(); s.tripsSeen < n; s.tripsSeen += 1) s.awaiting = [...s.awaiting, await this.arrivals.trip(s.tripsSeen)];
     for (const t of s.awaiting) {
@@ -120,10 +121,10 @@ export class Engine {
   }
 
   async act(s) {
-    const m = this.m = await this.market(s.market);
+    let m = this.m = await this.market(s.market);
     if (this.mode !== "dry" && !this.approved) await this.checkAgent(m);
     if (s.pending && !(await this.settle(s))) return;
-    if (this.mode === "elysium") await this.observe(s, m);
+    if (this.mode === "elysium" && await this.observe(s, m)) m = this.m = await this.market(s.market);   // that took seconds: an order needs a fresh price and clock
     if (this.mode === "elysium" && !(await this.followBox(s))) return;
     if (!(await this.reconcile(s))) return;
     if (s.closing) await this.close(s, m); else if (!(await this.byRule(s, m))) await this.buy(s, m);
@@ -141,12 +142,12 @@ export class Engine {
     if (r?.role !== "agent" || r.data?.user?.toLowerCase() !== this.user.address) throw new Error("This agent key is not approved for your account. See the README, step 3.");
     this.approved = true;
   }
-  /** Keeps the box's average going while the owner wants one: 48 looks in a window. If one fails the next look tries again. */
+  /** Keeps the box's average going while the owner wants one: 48 looks in a window (the shared bot: fewer). If one fails the next look tries again. */
   async observe(s, m) {
     const g = this.signals = await this.client.signals();
-    if (!g.hours || m.time - g.at < (g.hours * 3_600_000) / 48) return;
-    try { await this.client.act({ type: "observe", asset: m.asset }); this.signals = await this.client.signals(); }
-    catch (e) { if (e?.crash) throw e; this.log(`The average was not updated: ${short(e)}`); }
+    if (!g.hours || m.time - g.at < (g.hours * 3_600_000) / this.looks) return false;
+    try { await this.client.act({ type: "observe", asset: m.asset }); this.signals = await this.client.signals(); return true; }
+    catch (e) { if (e?.crash) throw e; this.log(`The average was not updated: ${short(e)}`); return true; }
   }
   /** The owner sets the leverage and closes in the contract, without asking us. Here the ledger follows: a close there is an order like
    *  any other, with an id that is known, and is booked by what became of it. */
@@ -205,6 +206,7 @@ export class Engine {
     const more = () => (p.raw === null ? 0n : p.raw - (s.margin - s.cost - s.buyFees - s.funding));
     if (more() <= 10_000n) return;
     await this.readFunding(s, true); const extra = more(); if (extra <= 10_000n) return;
+    if (this.arrivals?.free) s.arrived += extra;               // it is gone from what is free already
     if (extra > unspentOf(s)) { s.halted ??= `The long holds ${dollars(extra)} more margin than the fees explain. Nothing more is bought.`; return; }
     s.margin += extra; s.spent += extra; this.log(`The exchange holds ${dollars(extra)} more margin: counted as used fees.`);
   }
@@ -238,8 +240,10 @@ export class Engine {
   finish(s) { s.realised -= s.funding; Object.assign(s, { closing: false, margin: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, openedAt: null, fails: 0, nextTry: 0 }); }
 
   stop(s, text) { s.halted ??= text; s.note = text; this.log(`stopped: ${text}`); }
-  failed(s, text, kind) {
+  /** later: nothing was sent, and it was not the order's fault: no answer, asked too often, today's gas is used up. That never stops the bot. */
+  failed(s, text, kind, later = false) {
     if (RULES.includes(kind) || NOT_YET.test(text)) { s.note = text; this.log(text); return; }   // a sale by rule is tried again at the next price, and never stops the bot
+    if (later) { s.nextTry = this.now() + TIMES.backoff; s.note = text; this.log(text); return; }
     s.fails += 1; s.nextTry = this.now() + Math.min(TIMES.backoff * 2 ** (s.fails - 1), TIMES.backoffMax); s.note = text; this.log(text);
     if (s.fails >= FAILS && !s.closing) this.stop(s, `Stopped after ${FAILS} orders in a row that did not work. Last: ${text}`);
   }
@@ -308,7 +312,7 @@ export class Engine {
     const read = async () => this.isSet(s, (await this.info("activeAssetData", { coin: s.market })).leverage);
     if (await read()) return true;
     const t = Math.max(s.nonce + 1, m.time); s.nonce = t; this.store.save(s);
-    let said = ""; try { const r = await this.client.act({ type: "updateLeverage", asset: m.asset, isCross: false, leverage: s.leverage }, t, t + TIMES.expires); if (r?.status !== "ok") said = short(r?.response); } catch (e) { if (e?.crash) throw e; said = short(e); }
+    let said = ""; try { const r = await this.client.act({ type: "updateLeverage", asset: m.asset, isCross: false, leverage: s.leverage }, t, t + TIMES.expires); if (r?.status !== "ok") said = short(r?.response); } catch (e) { if (e?.crash) throw e; said = short(e); if (e?.later) { this.failed(s, said, null, true); return false; } }
     this.hook("leverage-set");
     for (let i = 0; i < (this.mode === "elysium" ? 15 : 1); i++) { if (i) await this.sleep(1_000); if (await read()) return "new"; }   // through the contract it takes a few seconds
     this.failed(s, `Could not set ${s.leverage}x isolated. ${said}`); return false;
@@ -326,7 +330,7 @@ export class Engine {
       if (r?.status !== "ok") s.pending.said = short(r?.response); else if (one?.error) s.pending.said = short(one.error);
     } catch (e) {
       if (e?.crash) throw e;
-      if (e?.unsent) { s.pending = null; this.failed(s, short(e), kind); this.store.save(s); return false; }   // nothing was signed and sent
+      if (e?.unsent) { s.pending = null; this.failed(s, short(e), kind, e.later); this.store.save(s); return false; }   // nothing was signed and sent
       s.pending.said = `No clear answer (${short(e)}).`;
     }
     this.hook("sent");

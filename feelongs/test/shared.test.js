@@ -1,0 +1,236 @@
+// The shared bot against the real LongBox on a local chain (chain.js), with boxes that lie, break or cost too much, and with crashes.
+import test from "node:test"; import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os"; import { join } from "node:path";
+import { concatHex, encodeAbiParameters, encodeFunctionData, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseTransaction, toHex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { boxCode } from "../contracts/box-code.mjs";
+import { elysium, ready } from "./chain.js";
+import { Crash, USER } from "./fake.js";
+import { Shared, madeBy, main, readCode } from "../shared.js";
+import { Elysium, Hyper } from "../lines.js";
+import { GAS, Sender } from "../sender.js";
+import { Store, fromText } from "../store.js";
+import { usd, wire } from "../rules.js";
+
+const TOPIC = keccak256(toHex("BotSet(address)")), SET = parseAbi(["function setBot(address)", "function setAverage(uint32)", "function setAllowance(uint256)", "function pause()", "function setLeverage(uint32)", "function resume()", "function setTakeProfit(uint32,uint16)", "function setTrend(uint16,uint32)", "function setBrake(uint16,uint256)", "function setDip(uint16,uint16)"]);
+const push = (h) => { const n = (h.length - 2) / 2; return `0x${(0x5f + n).toString(16)}${h.slice(2)}`; };
+/** Creation code for this runtime code; `first` runs in the constructor. */
+const creation = (runtime, first = "0x") => { const n = (runtime.length - 2) / 2, k = (first.length - 2) / 2 + 12; return concatHex([first, "0x61", numberToHex(n, { size: 2 }), "0x80", "0x60", numberToHex(k, { size: 1 }), "0x5f395ff3", runtime]); };
+/** mstore(0, bot); log1(0, 32, BotSet) */
+const emits = (bot) => concatHex([push(padHex(bot, { size: 20 })), "0x5f52", push(TOPIC), "0x60205fa1"]);
+
+const run = (name, fn, o) => test(name, { skip: ready ? false : "needs Foundry and contracts/lib/forge-std" }, async () => {
+  const w = await elysium(o), dir = mkdtempSync(join(tmpdir(), "shared-")), key = privateKeyToAccount(generatePrivateKey());
+  w.sdir = dir; w.key = key; w.logs = []; w.bot = key.address.toLowerCase();
+  await w.rpc("anvil_setBalance", [key.address, toHex(10n ** 18n)]);
+  w.shared = (more = {}) => new Shared({ dir, key, local: true, rpc: w.elysiumUrl, url: w.url, behind: 0n, perMinute: 1e9, now: () => w.t, sleep: async (ms) => { w.t += ms; }, timeoutMs: 1_500, official: async () => w.agent, log: (t) => w.logs.push(t), ...more });
+  w.create = async (o = {}) => (await w.from(o.from ?? USER, { data: w.boxData([o.owner ?? o.from ?? USER, o.account ?? o.from ?? USER, o.bot ?? key.address, o.asset ?? 1, o.sz ?? 2, o.max ?? w.table.max, o.allowance ?? 1_000_000_000n]) })).contractAddress.toLowerCase();
+  w.set = (box, functionName, args = [], from = USER) => w.from(from, { to: box, data: encodeFunctionData({ abi: SET, functionName, args }) });
+  w.rounds = async (s, n = 1, ms = 31_000) => { for (let i = 0; i < n; i++) { w.t += ms; await w.mine(); await s.round(); } return s; };
+  w.money = (n) => w.credit(n);
+  w.ledger = (box) => new Store(join(dir, "boxes"), box).load();
+  w.book = () => fromText(readFileSync(join(dir, "book.json"), "utf8")); w.pub = () => JSON.parse(readFileSync(join(dir, "public.json"), "utf8"));
+  try { await fn(w); } catch (e) { e.message += `\n--- the bot said ---\n${w.logs.slice(-12).join("\n")}`; throw e; } finally { w.end(); rmSync(dir, { recursive: true, force: true }); }
+});
+const said = (w, re) => assert.ok(w.logs.some((l) => re.test(l)), `${re} not in:\n${w.logs.join("\n")}`);
+
+test("longbox.json is what the source gives", { skip: !ready }, () => assert.deepEqual(JSON.parse(readFileSync(new URL("../longbox.json", import.meta.url), "utf8")), boxCode()));
+test("no other chain's address and no other host", () => {
+  const dir = mkdtempSync(join(tmpdir(), "shared-"));
+  try {
+    for (const rpc of ["https://rpc.elysium.kinetiq.xyz", "http://127.0.0.1:1", "https://testnet-rpc.elysium.kinetiq.xyz/"]) assert.throws(() => new Shared({ dir, rpc }), /only works with/);
+    for (const url of ["https://api.hyperliquid.xyz", "http://127.0.0.1:1", "https://api.hyperliquid-testnet.xyz.evil.com"]) assert.throws(() => new Shared({ dir, url }), /Refused/);
+    assert.throws(() => new Elysium({ rpc: "http://localhost:1", local: true }), /only works with/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test("the shares of all boxes fit into the day", () => assert.throws(() => new Sender({ gas: { ...GAS, boxes: 11 } }), /less than all/));
+test("the owner's address and count give the box's address", () => {
+  assert.equal(madeBy("0x6ac7ea33f8831ea9dcc53393aaa88b25a785dbf0", "0xcd234a471b72ba2f1ccf0a70fcaba648a5eecd8d", 5n), true);
+  assert.equal(madeBy("0x6ac7ea33f8831ea9dcc53393aaa88b25a785dbf1", "0xcd234a471b72ba2f1ccf0a70fcaba648a5eecd8d", 5n), false);
+});
+
+run("finds a box by itself, serves it, buys once, and the public file says only what it may", async (w) => {
+  await w.money("12"); const box = await w.create(), s = w.shared(); await w.rounds(s, 4);
+  assert.equal(w.orders, 1); assert.equal(w.held(), wire(w.ledger(box).size)); assert.equal(w.ledger(box).halted, null);
+  const p = w.pub(); assert.deepEqual(Object.keys(p).sort(), ["bot", "boxes", "network", "paused", "places", "time"]); assert.deepEqual(Object.keys(p.boxes[0]).sort(), ["box", "coin", "lastLook", "paused"]);
+  assert.equal(p.boxes[0].box, box); assert.equal(p.boxes[0].paused, false); assert.equal(p.paused, false); assert.ok(p.time - p.boxes[0].lastLook < 60_000);
+  assert.equal(statSync(join(w.sdir, "book.json")).mode & 0o077, 0); assert.ok(!readFileSync(join(w.sdir, "public.json"), "utf8").includes("127.0.0.1"));
+  await w.rounds(w.shared(), 4); assert.equal(w.orders, 1, "a restart buys nothing again");
+  await w.money("15"); await w.rounds(s, 0); await w.rounds(w.shared(), 3); assert.equal(w.orders, 2); assert.equal(w.held(), wire(w.ledger(box).size));
+  for (const t of w.txs) assert.equal(t.chainId, 99801);
+});
+run("an owner who comes later, and one who goes", async (w) => {
+  const box = await w.create({ bot: "0x0000000000000000000000000000000000000000" }), s = w.shared(); await w.money("12"); await w.rounds(s, 2); assert.equal(w.pub().boxes.length, 0);
+  await w.set(box, "setBot", [w.key.address]); await w.rounds(s, 3); assert.equal(w.orders, 1);
+  await w.set(box, "setBot", [USER]); await w.money("30"); await w.rounds(s, 3); assert.equal(w.pub().boxes.length, 0); assert.equal(w.orders, 1); said(w, /chose another bot/);
+});
+run("paused in the contract: nothing is bought, and the file says so", async (w) => {
+  const box = await w.create(); await w.set(box, "pause"); await w.money("12"); const s = w.shared(); await w.rounds(s, 3); assert.equal(w.orders, 0); assert.equal(w.pub().boxes[0].paused, true);
+  await w.set(box, "resume"); await w.rounds(s, 2); assert.equal(w.orders, 1); assert.equal(w.pub().boxes[0].paused, false);
+});
+run("take profit, by the box's own rule: the sold part may buy again, the profit stays", async (w) => {
+  await w.money("60"); const box = await w.create(); await w.set(box, "setTakeProfit", [1000, 5000]); const s = w.shared(); await w.rounds(s, 3); assert.equal(w.orders, 1);
+  w.price("56"); await w.rounds(s, 6); const l = w.ledger(box), kinds = l.trades.map((t) => t.kind); assert.deepEqual(kinds, ["buy", "take", "buy"]); assert.ok(l.realised > 2_000_000n); assert.ok(usd(w.withdrawable(), { up: false }) >= l.realised);
+  assert.equal(w.held(), wire(l.size)); assert.equal(l.halted, null); await w.rounds(s, 3); assert.equal(w.ledger(box).trades.length, 3);
+});
+run("dip and trend: the same engine, through the queue", async (w) => {
+  const box = await w.create(); await w.set(box, "setAverage", [1]); await w.set(box, "setTrend", [200, 1]); await w.money("40"); const s = w.shared();
+  await w.rounds(s, 30, 180_000); assert.equal(w.orders, 0, "not over the average"); w.price("52"); await w.rounds(s, 2); assert.equal(w.orders, 1); w.price("45"); await w.rounds(s, 3); assert.equal(w.held(), "0"); assert.equal(w.ledger(box).trades.at(-1).kind, "trend");
+  await w.set(box, "setTrend", [0, 0]); await w.set(box, "setDip", [500, 10000]); const n = w.orders; await w.rounds(s, 60, 180_000); w.price("41"); await w.rounds(s, 3); assert.equal(w.orders, n + 1); assert.equal(w.ledger(box).trades.at(-1).kind, "dip");
+});
+run("money that is free but was the box's own sale is not counted twice, and extra margin stops nothing", async (w) => {
+  await w.money("12"); const box = await w.create(), s = w.shared(); await w.rounds(s, 3); w.paper.s.pos.HYPE.raw += 500_000n; await w.rounds(s, 2); assert.equal(w.ledger(box).halted, null); assert.equal(w.orders, 1);
+});
+
+run("safety brake: it sells before a liquidation, or adds the margin the owner allowed", async (w) => {
+  for (const margin of [0n, 20_000_000n]) {
+    const box = await w.create(), s = w.shared(); w.price("50"); await w.set(box, "setLeverage", [5]); await w.set(box, "setBrake", [5000, margin]); await w.set(box, "setAllowance", [60_000_000n]); await w.money("20"); await w.rounds(s, 4); assert.ok(w.ledger(box).size > 0n);
+    w.price("44.3"); await w.rounds(s, 6); const l = w.ledger(box); assert.equal(l.halted, null, l.halted); assert.equal(l.liquidated, null); assert.equal(w.held(), wire(l.size));
+    if (!margin) assert.ok(l.trades.some((t) => t.kind === "brake")); else assert.ok(w.added > 0n || l.trades.some((t) => t.kind === "brake"));
+    await w.set(box, "setBot", [USER]); delete w.paper.s.pos.HYPE; await w.rounds(s, 2);
+  }
+});
+
+// ---- boxes that are not what they say
+run("only our LongBox, made by its owner for the owner's own account", async (w) => {
+  const bot = w.key.address, other = `0x${"cd".repeat(20)}`, good = await w.create(), code = await w.rpc("eth_getCode", [good, "latest"]);
+  assert.ok(readCode(code)); assert.equal(readCode(`${code.slice(0, 3000)}${code[3000] === "0" ? "1" : "0"}${code.slice(3001)}`), null); assert.equal(readCode(`${code}00`), null); assert.equal(readCode("0x"), null); assert.equal(readCode(`0xef0100${good.slice(2)}`), null);
+  const bad = {
+    account: await w.create({ account: other }), owner: await w.create({ from: other, owner: USER, account: USER }), coin: await w.create({ asset: 0, sz: 0 }), decimals: await w.create({ sz: 3 }),
+    reverts: (await w.from(USER, { data: creation("0x5f5ffd", emits(bot)) })).contractAddress, trap: (await w.from(USER, { data: creation("0x5b5f56", emits(bot)) })).contractAddress,
+    huge: (await w.from(USER, { data: creation("0x62ffffff5ff3", emits(bot)) })).contractAddress,
+  };
+  // one immutable place changed: every read still says what it should
+  const at = JSON.parse(readFileSync(new URL("../longbox.json", import.meta.url), "utf8")).immutables.owner[3], twisted = `0x${code.slice(2, 2 + at * 2)}${padHex(other, { size: 32 }).slice(2)}${code.slice(2 + at * 2 + 64)}`; assert.equal(readCode(twisted), null);
+  // made inside another contract's constructor, in the owner's own transaction
+  const inner = w.boxData([USER, USER, bot, 1, 2, w.table.max, 1n]), n = (inner.length - 2) / 2, wrap = concatHex(["0x61", numberToHex(n, { size: 2 }), "0x80", "0x600d", "0x5f39", "0x5f5ff0", "0x00", "0x00", inner]);
+  const r = await w.from(USER, { data: wrap }), made = r.logs.find((l) => l.topics[0] === TOPIC); if (made) bad.factory = made.address;
+  assert.ok(made, "the box inside was made");
+  const s = w.shared(); await w.rounds(s, 3); const book = w.book();
+  for (const [k, a] of Object.entries(bad)) assert.equal(book.boxes[a.toLowerCase()], undefined, k);
+  assert.deepEqual(Object.keys(book.boxes), [good]); assert.equal(book.boxes[good].state, "served"); assert.equal(book.queue.length, 0);
+  for (const re of [/not our LongBox/, /another account/, /did not create it/, /does not trade/, /not the exchange's/]) said(w, re);
+});
+run("one box for each coin and wallet, and only with an approved signer", async (w) => {
+  const a = await w.create(), b = await w.create(), poor = await w.create({ from: `0x${"cd".repeat(20)}` }), s = w.shared(); await w.rounds(s, 4);
+  assert.deepEqual(w.pub().boxes.map((x) => x.box), [a]); assert.equal(w.book().boxes[b].state, "waiting"); assert.equal(w.book().boxes[poor].state, "waiting"); said(w, /has another box/); said(w, /not approved/);
+  await w.set(a, "setBot", [USER]); await w.set(b, "setBot", [w.key.address]); await w.rounds(s, 3); assert.deepEqual(w.pub().boxes.map((x) => x.box), [b]);
+});
+run("all places taken: the next one waits, and a place counts until the day is over", async (w) => {
+  const gas = { ...GAS, boxes: 1 }, a = await w.create(); await w.money("12"); const s = w.shared({ gas }); await w.rounds(s, 3); assert.equal(w.orders, 1);
+  const o = `0x${"cd".repeat(20)}`, b = await w.create({ from: o }); w.other = (q) => (q.type === "userRole" ? { role: "agent", data: { user: q.user === w.agent ? w.whose ?? USER : "" } } : undefined); w.whose = o;
+  await w.rounds(s, 2); assert.equal(w.book().boxes[b].state, "waiting"); said(w, /all places are taken/);
+  await w.set(a, "setBot", [USER]); await w.rounds(s, 3); assert.equal(w.book().boxes[a], undefined); assert.equal(w.book().boxes[b].state, "waiting", "the first one used gas today");
+  w.t += 86_400_000; await w.rounds(s, 3); assert.equal(w.book().boxes[b].state, "served");
+});
+run("a flood of events: too long an answer is cut up, one impossible block is left out, and the good box is found", async (w) => {
+  const good = await w.create(), from = Number(await w.rpc("eth_blockNumber")); let asked = 0;
+  w.odd = async (b, res) => { if (b.method !== "eth_getLogs" || b.params[0].topics?.[0] !== TOPIC) return; asked += 1; const [x, y] = [b.params[0].fromBlock, b.params[0].toBlock].map(Number); if (x > 3 || y < 3) return; res.end("9".repeat(3_000_000)); return true; };
+  const s = w.shared(); await w.rounds(s, 3); assert.ok(asked > 3); assert.equal(w.book().boxes[good]?.state, "served"); said(w, /Block 3 has too many/); assert.ok(from > 3);
+});
+
+// ---- one bad box and the others
+run("a box whose reads fail, or never end, or are endless does not hold up the good one", async (w) => {
+  const o = `0x${"cd".repeat(20)}`, bad = await w.create({ from: o }), good = await w.create(); let how = null, hits = 0;
+  w.official = async (box) => (box === bad ? o.replace(/^0xcd/, "0xce") : w.agent);
+  w.other = (q) => (q.type === "userRole" && q.user !== w.agent ? { role: "agent", data: { user: o } } : undefined);
+  w.odd = async (b, res) => { if (!how || b.params?.[0]?.to !== bad) return; hits += 1; if (how === "huge") { res.write("1".repeat(2_500_000)); res.end(); } else if (how === "revert") res.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, error: { code: 3, message: "execution reverted", data: `0x${"ff".repeat(5000)}` } })); else if (how === "lie") res.end(JSON.stringify({ jsonrpc: "2.0", id: b.id, result: "0x01" })); else if (how === "silent") return true; return true; };
+  const s = w.shared({ official: w.official, timeoutMs: 200 }); await w.rounds(s, 3); assert.equal(w.pub().boxes.length, 2);
+  for (how of ["huge", "revert", "lie", "silent"]) { const before = w.orders; hits = 0; w.t += 600_000; await w.money("12"); await w.rounds(s, 5, 61_000); assert.ok(hits, how); assert.equal(w.orders, before + 1, how); }
+  assert.equal(w.held(), wire(w.ledger(good).size)); assert.equal(w.book().gas.boxes[bad], undefined);
+});
+run("a damaged ledger of one box stops only that box", async (w) => {
+  const o = `0x${"cd".repeat(20)}`, bad = await w.create({ from: o }), good = await w.create(), official = async (box) => (box === bad ? `0xce${"cd".repeat(19)}` : w.agent);
+  w.other = (q) => (q.type === "userRole" && q.user !== w.agent ? { role: "agent", data: { user: o } } : undefined);
+  const s = w.shared({ official }); await w.rounds(s, 3); writeFileSync(join(w.sdir, "boxes", `${bad}.json`), "{"); await w.money("12"); await w.rounds(s, 3); assert.equal(w.orders, 1); assert.ok(w.ledger(good).size > 0n); said(w, /damaged/);
+});
+run("a box cannot use more than its share of the day's gas, and the average leaves something for sales", async (w) => {
+  const box = await w.create(); await w.set(box, "setAverage", [1]); await w.rpc("anvil_setNextBlockBaseFeePerGas", ["0x1"]); w.odd = async (b, res, answer) => (b.method === "eth_gasPrice" ? (answer("0x5f5e100"), true) : undefined);
+  const s = w.shared(); await w.rounds(s, 4, 200_000); const n = w.txs.length; assert.ok(n >= 2); assert.ok(w.book().gas.boxes[box] > 0n); assert.equal(w.book().gas.total, w.book().gas.boxes[box]);
+  s.data.gas.boxes[box] = (GAS.box * 75n) / 100n; await w.rounds(s, 3, 200_000); assert.equal(w.txs.length, n); said(w, /gas for today is used up/); assert.equal(w.ledger(box).halted, null);
+  await w.money("12"); await w.rounds(s, 3); assert.equal(w.orders, 1, "a buy still fits"); s.data.gas.boxes[box] = GAS.box; const m = w.txs.length; await w.money("30"); await w.rounds(s, 7, 200_000); assert.equal(w.txs.length, m); assert.equal(w.ledger(box).halted, null);
+  w.t += 86_400_000; await w.rounds(s, 3, 200_000); assert.ok(w.txs.length > m); assert.equal(w.orders, 2);
+});
+run("no gas left for the day: nothing is counted as a failed order, and tomorrow it buys", async (w) => {
+  const box = await w.create(); await w.money("12"); w.odd = async (b, res, answer) => (b.method === "eth_gasPrice" && w.dear ? (answer(toHex(10n ** 13n)), true) : undefined); w.dear = true;
+  const s = w.shared(); await w.rounds(s, 12); assert.equal(w.orders, 0); assert.equal(w.txs?.length ?? 0, 0); assert.equal(w.ledger(box).halted, null); assert.equal(w.ledger(box).fails, 0); w.dear = false; await w.rounds(s, 3); assert.equal(w.orders, 1);
+});
+run("a transaction that would take too much gas is not sent", async (w) => {
+  await w.create(); await w.money("12"); w.odd = async (b, res, answer) => (b.method === "eth_estimateGas" ? (answer("0x989680"), true) : b.method === "eth_gasPrice" ? (answer("0xf4240"), true) : undefined);
+  await w.rounds(w.shared(), 4); said(w, /too much gas/); assert.equal(w.txs?.length ?? 0, 0); assert.equal(w.orders, 0);
+});
+run("too little test HYPE: it stops itself", async (w) => {
+  await w.create(); await w.money("12"); await w.rpc("anvil_setBalance", [w.key.address, toHex(GAS.low - 1n)]); const s = w.shared(); assert.match(await s.run(), /too little test HYPE/);
+  assert.equal(w.orders, 0); assert.equal(w.pub().paused, true); assert.ok(!existsSync(join(w.sdir, "shared.lock")));
+});
+run("another chain behind the address: nothing is signed", async (w) => {
+  await w.create(); const s = w.shared(); await w.rounds(s, 2); w.wrongChain = true; await w.money("12"); await w.rounds(s, 3); assert.equal(w.txs?.length ?? 0, 0); await assert.rejects(w.shared().run(), /not Elysium's testnet/);
+});
+run("paused by us: nothing is sent for anybody", async (w) => {
+  await w.create(); const s = w.shared(); await w.rounds(s, 2); s.switch.pause(); await w.money("12"); await w.rounds(s, 3); assert.equal(w.orders, 0); assert.equal(w.pub().paused, true); s.switch.resume(); await w.rounds(s, 2); assert.equal(w.orders, 1);
+});
+run("false answers in a box's log change nothing", async (w) => {
+  const box = await w.create(), r = await w.from(USER, { to: box, data: encodeFunctionData({ abi: w.abi, functionName: "ask" }), value: toHex(10n ** 16n) }), old = w.box; w.box = box;
+  await w.answer(r.logs.find((l) => l.address.toLowerCase() === box).data, privateKeyToAccount(generatePrivateKey())); w.box = old; await w.money("12"); await w.rounds(w.shared(), 3); assert.equal(w.orders, 1);
+});
+
+// ---- the queue
+for (const place of ["filed", "sent-raw", "written", "sent", "leverage-set", "entered", "saved"]) run(`crash at "${place}": one order, right books, no second transaction in its place`, async (w) => {
+  const box = await w.create(); let armed = false; const hook = (n) => { if (armed && n === place) { armed = false; throw new Crash(n); } };
+  const s = w.shared({ hook }); if (place !== "leverage-set") { await w.rounds(s, 2); } await w.money("12"); armed = true;
+  await assert.rejects(w.rounds(s, 4), Crash); await w.rounds(w.shared(), 8);
+  assert.equal(w.orders, 1); assert.equal(w.ledger(box).pending, null); assert.equal(w.held(), wire(w.ledger(box).size)); assert.equal(w.ledger(box).halted, null); assert.equal(w.book().out, null);
+  const seen = new Map(); for (const t of w.txs) { const k = `${t.nonce}`, d = `${t.to}${t.data}`; if (seen.has(k) && t.to !== w.bot) assert.equal(seen.get(k), d); seen.set(k, seen.get(k) ?? d); }
+});
+for (const fault of ["429", "taken-429", "lost", "no-answer"]) run(`the answer to a transaction is "${fault}": the order goes in once`, async (w) => {
+  const box = await w.create(), s = w.shared(); await w.rounds(s, 2); await w.money("12"); let armed = true; w.shared0 = s;
+  s.sender.hook = (n) => { if (n === "filed" && armed && w.book().out.what === "buy") { armed = false; w.txFault = fault; } };
+  await w.rounds(s, 5); assert.equal(armed, false); assert.equal(w.orders, 1); assert.equal(w.held(), wire(w.ledger(box).size)); assert.equal(w.ledger(box).trades.length, 1);
+});
+run("a stuck transaction gives up its place after a minute, and the next one goes in", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.rounds(s, 2); await w.money("12"); let stuck = true;
+  w.odd = async (b, res) => { if (b.method !== "eth_sendRawTransaction" || !stuck) return; const t = parseTransaction(b.params[0]); if (t.to.toLowerCase() === w.bot) { stuck = false; return; } res.writeHead(503).end(); return true; };
+  await w.rounds(s, 8); assert.equal(stuck, false); said(w, /place is taken by an empty one/); await w.rounds(s, 6); assert.equal(w.orders, 1); assert.equal(w.held(), wire(w.ledger(box).size)); assert.equal(w.book().out, null);
+});
+run("an old transaction is refused by the box when it goes in late: no order from yesterday's price", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.rounds(s, 2); await w.money("12"); s.sender.hook = (n) => { if (n === "filed" && w.book().out.what === "buy" && !w.did) { w.did = true; throw new Crash("x"); } };
+  await assert.rejects(w.rounds(s, 3), Crash); const n = w.orders; w.t += 40_000; const s2 = w.shared(); await s2.within(45_000, () => s2.sender.clear(), "x"); assert.equal(w.orders, n); assert.equal(w.book().out, null); await w.rounds(s2, 5); assert.equal(w.orders, 1); assert.equal(w.ledger(box).trades.length, 1);
+});
+run("nothing is signed while an earlier transaction is open", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.rounds(s, 2); await w.money("12"); s.sender.hook = () => { throw new Crash("x"); }; await assert.rejects(w.rounds(s, 2), Crash);
+  const s2 = w.shared(), out = w.book().out, n = w.txs?.length ?? 0; assert.ok(out.raw); await assert.rejects(s2.sender.send({ box, what: "sendLeverage", data: encodeFunctionData({ abi: w.abi, functionName: "sendLeverage" }), accessList: [] }), (e) => e.unsent && e.later && /earlier transaction/.test(e.message));
+  assert.deepEqual(w.book().out, out); assert.equal(w.txs?.length ?? 0, n);
+});
+run("questions answered with 429 are asked again, later", async (w) => {
+  await w.create(); await w.money("12"); let n = 0; w.odd = async (b, res) => { if (b.method === "eth_sendRawTransaction" || (n += 1) % 4) return; res.writeHead(429, { "retry-after": "1" }).end(); return true; };
+  const s = w.shared(); await w.rounds(s, 8); assert.equal(w.orders, 1);
+});
+run("another program with the same key: it waits instead of mixing", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.rounds(s, 2); await w.money("12"); w.odd = async (b, res, answer) => (b.method === "eth_getTransactionCount" && b.params[1] === "pending" ? (answer("0x99"), true) : undefined);
+  await w.rounds(s, 7); assert.equal(w.txs?.length ?? 0, 0); assert.equal(w.ledger(box).halted, null);
+});
+run("after a stop the owner calls setBot once more", async (w) => {
+  const box = await w.create(), s = w.shared(); await w.money("12"); await w.rounds(s, 3); assert.equal(w.orders, 1); w.paper.s.pos.HYPE.sz += 10_000_000n; await w.rounds(s, 3); assert.ok(w.ledger(box).halted); assert.equal(w.pub().boxes[0].paused, true);
+  await w.set(box, "setBot", [w.key.address]); await w.rounds(s, 3); assert.ok(w.ledger(box).halted, "still another long"); delete w.paper.s.pos.HYPE; await w.rounds(s, 1);
+  await w.set(box, "setBot", [w.key.address]); await w.rounds(s, 4); assert.equal(w.ledger(box).halted, null); assert.equal(w.pub().boxes[0].paused, false); assert.ok(readdirSync(join(w.sdir, "boxes")).some((f) => f.endsWith(".old")));
+});
+
+test("the lines: no endless answer, Hyperliquid's limit is kept, and nothing goes on after its time", async () => {
+  let t = 0; const slept = [], o = { local: true, url: "http://127.0.0.1:9", now: () => t, sleep: async (ms) => { slept.push(ms); t += ms; }, timeoutMs: 200 }, h = new Hyper({ ...o, perMinute: 100 });
+  const old = globalThis.fetch; let n = 0; globalThis.fetch = async () => { n += 1; return new Response("{}"); };
+  try {
+    for (let i = 0; i < 6; i++) await h.info({ type: "userFunding" }); assert.equal(n, 6); assert.ok(t >= 60_000); h.until = t; await assert.rejects(h.info({ type: "l2Book" }), /too long/);
+    globalThis.fetch = async () => new Response("1".repeat(9_000_000)); h.until = Infinity; await assert.rejects(h.info({ type: "l2Book" }), /too long/);
+    const e = new Elysium({ ...o, rpc: "http://127.0.0.1:9" }); let asked = 0, bad = 1; globalThis.fetch = async (_, { body }) => { asked += 1; return bad-- > 0 ? new Response("", { status: 429, headers: { "retry-after": "7" } }) : new Response(JSON.stringify({ id: JSON.parse(body).id, result: "0x1" })); };
+    const before = t; assert.equal(await e.ask("eth_blockNumber", []), "0x1"); assert.equal(asked, 2); assert.equal(t - before, 7_000);
+    asked = 0; bad = 9; await assert.rejects(e.ask("eth_sendRawTransaction", ["0x"]), /429/); assert.equal(asked, 1, "a transaction is never repeated here");
+  } finally { globalThis.fetch = old; }
+});
+test("commands: its own key, kept, never printed; pause; nothing unknown", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shared-")), out = []; const go = (...a) => main(a, { dir, out: (t) => out.push(t) });
+  try {
+    await assert.rejects(go("run"), /No key yet/); await go("new-key"); const key = readFileSync(join(dir, "bot.key"), "utf8").trim(); assert.ok(!out.join().includes(key)); assert.equal(statSync(join(dir, "bot.key")).mode & 0o777, 0o600);
+    await assert.rejects(go("new-key"), /kept/); await go("pause"); assert.ok(existsSync(join(dir, "shared.paused"))); await go("resume"); assert.ok(!existsSync(join(dir, "shared.paused"))); await assert.rejects(go("run", "--rpc", "x"), /Unknown/); await assert.rejects(go("sell"), /Unknown/); await go("status"); assert.match(out.at(-1), /not run yet/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
