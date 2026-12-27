@@ -15,13 +15,13 @@ export async function setup() {
   w.vault = (functionName, args) => w.from(own(9), { to: vault, data: encodeFunctionData({ abi: V, functionName, args }) }); w.fresh = () => w.vault("set", [792281625142643375935439n, 792281625142643375935439n, BigInt(Math.floor(w.t / 1000)) + 100_000n]);
   const read = async (rpc, to, f, args = []) => BigInt(await rpc("eth_call", [{ to, data: encodeFunctionData({ abi: parseAbi([`function ${f}(${args.map(() => "address")}) view returns (uint256)`]), args: args }) }, "latest"]));
   /** An owner with a home account, a fee box and a LongBox on it. */
-  w.home = async (n, { bot = key.address, hyper = true, kept = "0", dollars = "0", rules = [], approve = true } = {}) => {
-    const owner = own(n), account = homeOf(owner, bot, [1]).toLowerCase(), o = { owner, account }, code = concat([ZERO, homeCreation(owner, bot, [1])]), road = concat([ZERO, creationOf(owner, account)]);
+  w.home = async (n, { bot = key.address, hyper = true, kept = "0", dollars = "0", rules = [], approve = true, version = 1, side = "long" } = {}) => {
+    const owner = own(n), account = homeOf(owner, bot, [1], version).toLowerCase(), o = { owner, account }, code = concat([ZERO, homeCreation(owner, bot, [1], version)]), road = concat([ZERO, creationOf(owner, account)]);
     for (const c of [code, road]) await w.from(owner, { to: DEPLOYER, data: c }); if (hyper) for (const c of [code, road]) await hy.as(owner, DEPLOYER, c);
     o.set = (f, args, chain = hy) => (chain === hy ? hy.as(owner, account, encodeFunctionData({ abi: E, functionName: f, args })) : w.from(owner, { to: account, data: encodeFunctionData({ abi: E, functionName: f, args }) })); if (hyper) await o.set("setKept", [usd(+kept)]);
     o.fees = await deploy("FeeBox.sol", "FeeBox", [owner, vault, bot, account]); await o.set("setFeeBox", [o.fees], w); await w.vault("mint", [owner, 10n ** 21n]);
     w.join(account); if (dollars !== "0") w.fund(account, dollars);
-    o.box = (await w.from(owner, { data: w.boxData([owner, account, key.address, 1, 2, w.table.max, 10n ** 12n]) })).contractAddress.toLowerCase(); w.accountOf.set(o.box, account); if (approve) w.agents.set(agentOf(o.box), account);
+    o.box = (await w.from(owner, { data: w.boxData([owner, account, key.address, 1, 2, w.table.max, 10n ** 12n], side) })).contractAddress.toLowerCase(); w.accountOf.set(o.box, account); if (approve) w.agents.set(agentOf(o.box), account);
     o.rule = (f, args) => w.from(owner, { to: o.box, data: encodeFunctionData({ abi: SET, functionName: f, args }) }); for (const r of rules) await o.rule(...r);
     o.shares = () => read(w.rpc, vault, "balanceOf", [o.fees]); o.on998 = () => hy.call(HY, "balanceOf", [account]); o.sync = () => sync(account); return o;
   };
@@ -33,8 +33,8 @@ export async function setup() {
     await set(0x80f, a("uint32, address", [0, account]), a("int64, uint64, uint64, int64", [cash + size * mark, 0n, 0n, cash])); await set(0x813, a("address, uint32", [account, 1]), a("int64, uint64, int64, uint32, bool", [size, p.cost ?? 0n, 0n, 2, true])); await set(0x806, a("uint32", [1]), a("uint64", [mark])); await set(0x803, a("address", [account]), a("uint64", [free]));
   };
   /** A box on its owner's own wallet, as everywhere else. */
-  w.plain = async (n, { dollars = "0", rules = [] } = {}) => {
-    const owner = own(n), o = { owner, account: owner }; w.join(owner); if (dollars !== "0") w.fund(owner, dollars); o.box = (await w.from(owner, { data: w.boxData([owner, owner, key.address, 1, 2, w.table.max, 10n ** 12n]) })).contractAddress.toLowerCase();
+  w.plain = async (n, { dollars = "0", rules = [], side = "long" } = {}) => {
+    const owner = own(n), o = { owner, account: owner }; if (!w.people.has(owner)) w.join(owner); if (dollars !== "0") w.fund(owner, dollars); o.box = (await w.from(owner, { data: w.boxData([owner, owner, key.address, 1, 2, w.table.max, 10n ** 12n], side) })).contractAddress.toLowerCase(); o.rule = (f, args) => w.from(owner, { to: o.box, data: encodeFunctionData({ abi: SET, functionName: f, args }) });
     w.accountOf.set(o.box, owner); w.agents.set(agentOf(o.box), owner); for (const [f, a] of rules) await w.from(owner, { to: o.box, data: encodeFunctionData({ abi: SET, functionName: f, args: a }) }); return o;
   };
   /** USDC for this account on Elysium, before the vault. */

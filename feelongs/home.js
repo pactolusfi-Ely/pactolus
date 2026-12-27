@@ -1,4 +1,4 @@
-// Carries the realised profit of a HomeAccount (contracts/src/HomeAccount.sol) home into its owner's vault shares. TESTNETS only.
+// Carries the realised profit of a HomeAccount (contracts/src/HomeAccount.sol, or HomeAccount2.sol, which may have shorts too) home into its owner's vault shares. TESTNETS only.
 //
 //   Hyperliquid -- pull --> HyperEVM -- send --> the same address on Elysium -- invest --> shares in the owner's fee box
 //
@@ -17,9 +17,9 @@ const MIN_MOVE = 500_000n, LEAST = 998n;                       // $0.50: less is
 const NONE = `0x${"0".repeat(40)}`, same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const data = (functionName, args = []) => encodeFunctionData({ abi: ABI, functionName, args });
 
-export const homeCreation = (owner, bot, assets) => concat([JSON.parse(readFileSync(new URL("./home.json", import.meta.url), "utf8")).creation, encodeAbiParameters(parseAbiParameters("address, address, uint32[]"), [owner.toLowerCase(), bot.toLowerCase(), assets])]);
-/** The same address on both chains, known before it is there. */
-export const homeOf = (owner, bot, assets) => getContractAddress({ opcode: "CREATE2", from: DEPLOYER, salt: SALT, bytecode: homeCreation(owner, bot, assets) });
+export const homeCreation = (owner, bot, assets, version = 1) => concat([JSON.parse(readFileSync(new URL(version === 2 ? "./home2.json" : "./home.json", import.meta.url), "utf8")).creation, encodeAbiParameters(parseAbiParameters("address, address, uint32[]"), [owner.toLowerCase(), bot.toLowerCase(), assets])]);
+/** The same address on both chains, known before it is there. Version 2 has another one. */
+export const homeOf = (owner, bot, assets, version = 1) => getContractAddress({ opcode: "CREATE2", from: DEPLOYER, salt: SALT, bytecode: homeCreation(owner, bot, assets, version) });
 
 export class Home {
   /** road: Road to this account. may: is this a good moment to take profit out of Hyperliquid? */

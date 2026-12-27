@@ -16,7 +16,7 @@ export async function chain(id, code, bot, special = async () => undefined, more
   const port = await new Promise((ok, no) => { let t = ""; node.stdout.on("data", (d) => { t += d; const m = /Listening on 127\.0\.0\.1:(\d+)/.exec(t); if (m) ok(m[1]); }); node.once("error", no); node.once("exit", () => no(new Error("anvil stopped"))); });
   const raw = async (method, params) => (await fetch(`http://127.0.0.1:${port}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }) })).json();
   const c = { fault: null, sent: 0, raw, rpc: async (m, p = []) => { const a = await raw(m, p); if (a.error) throw new Error(a.error.message); return a.result; } };
-  const server = createServer(async (q, r) => {
+  const handle = async (q, r) => {
     let t = ""; for await (const x of q) t += x; const { id: i, method, params } = JSON.parse(t);
     let own; try { own = await special(method, params, c); } catch { return q.socket.destroy(); } let a = own === undefined ? null : { result: own };
     if (method === "eth_sendRawTransaction") {
@@ -26,7 +26,9 @@ export async function chain(id, code, bot, special = async () => undefined, more
     }
     if (c.busy > 0) { c.busy -= 1; a = { error: { code: -32005, message: "rate limited" } }; }
     r.end(JSON.stringify({ jsonrpc: "2.0", ...(a ?? await raw(method, params)), id: i }));
-  });
+  };
+  // a question that was held back until after the end finds no chain any more: that is no error of the test
+  const server = createServer((q, r) => handle(q, r).catch((e) => { if (!c.ended) throw e; q.socket.destroy(); }));
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   for (const [where, file, name] of code) await c.rpc("anvil_setCode", [where, made(file, name).deployedBytecode.object]);
   await c.rpc("anvil_setBalance", [bot.address, toHex(10n ** 18n)]); const [rich] = await c.rpc("eth_accounts");
@@ -42,7 +44,7 @@ export async function chain(id, code, bot, special = async () => undefined, more
   };
   c.deploy = async (file, name, args = [], value = 0n) => { const { abi, bytecode } = made(file, name); return (await c.as(rich, undefined, encodeDeployData({ abi, bytecode: bytecode.object, args }), value)).contractAddress; };
   c.client = (key = bot) => new Chain({ rpc: `http://127.0.0.1:${server.address().port}`, id, bot: key, local: true, sleep: async () => {}, timeoutMs: 3_000 });
-  c.end = () => { server.closeAllConnections(); server.close(); node.removeAllListeners("exit"); node.kill(); };
+  c.end = () => { c.ended = true; server.closeAllConnections(); server.close(); node.removeAllListeners("exit"); node.kill(); };
   return c;
 }
 export async function world() {

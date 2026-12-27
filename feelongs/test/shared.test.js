@@ -54,7 +54,7 @@ test("the owner's address and count give the box's address", () => {
 run("finds a box by itself, serves it, buys once, and the public file says only what it may", async (w) => {
   await w.money("12"); const box = await w.create(), s = w.shared(); await w.rounds(s, 4);
   assert.equal(w.orders, 1); assert.equal(w.held(), wire(w.ledger(box).size)); assert.equal(w.ledger(box).halted, null);
-  const p = w.pub(); assert.deepEqual(Object.keys(p).sort(), ["bot", "boxes", "free", "gas", "looked", "maxFeesInLongUsd", "network", "paused", "places", "refused", "running", "staleAfter", "time", "waiting"]); assert.deepEqual(Object.keys(p.boxes[0]).sort(), ["box", "coin", "lastLook", "paused", "why"]);
+  const p = w.pub(); assert.deepEqual(Object.keys(p).sort(), ["bot", "boxes", "free", "gas", "looked", "maxFeesInLongUsd", "network", "paused", "places", "refused", "running", "staleAfter", "time", "waiting"]); assert.deepEqual(Object.keys(p.boxes[0]).sort(), ["box", "coin", "lastLook", "paused", "side", "why"]); assert.equal(p.boxes[0].side, "long");
   assert.equal(p.maxFeesInLongUsd, 100); assert.equal(BigInt(p.maxFeesInLongUsd * 1e6), s.engines.get(box).cfg.maxLong, "the limit the engine really uses"); assert.equal(p.boxes[0].box, box); assert.equal(p.boxes[0].paused, false); assert.equal(p.paused, false); assert.ok(p.time - p.boxes[0].lastLook < 60_000);
   assert.equal(statSync(join(w.sdir, "book.json")).mode & 0o077, 0); assert.ok(!readFileSync(join(w.sdir, "public.json"), "utf8").includes("127.0.0.1"));
   await w.rounds(w.shared(), 4); assert.equal(w.orders, 1, "a restart buys nothing again");

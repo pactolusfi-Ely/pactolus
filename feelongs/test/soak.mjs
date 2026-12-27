@@ -1,4 +1,4 @@
-// Days in minutes: the shared bot as a program of its own (soak-bot.mjs) against ten good boxes and as many bad ones, killed again and again.
+// Days in minutes: the shared bot as a program of its own (soak-bot.mjs) against ten good boxes, half of them short, and as many bad ones, killed again and again.
 //   node test/soak.mjs 3 1        days, and a number that decides about everything that happens by chance
 import { spawn } from "node:child_process"; import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path"; import { fileURLToPath } from "node:url";
 import { concatHex, keccak256, numberToHex, padHex, toHex } from "viem"; import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -9,7 +9,8 @@ const w = await crowd(), dir = mkdtempSync(join(tmpdir(), "soak-")), wrong = [],
 const me = privateKeyToAccount(readFileSync(join(dir, "bot.key"), "utf8")); await w.rpc("anvil_setBalance", [me.address, "0x56bc75e2d63100000"]); w.key = me;
 const t0 = w.t, MAX = 12, check = (ok, text) => { if (!ok) { wrong.push(`${((w.t - t0) / 3_600_000).toFixed(1)} h: ${text}`); if (wrong.length < 20) console.log("WRONG", wrong.at(-1)); } };
 const RULES = [[["setTakeProfit", [800, 5000]]], [["setAverage", [6]], ["setTrend", [150, 1]]], [["setAverage", [6]], ["setDip", [200, 5000]]], [["setLeverage", [3]], ["setBrake", [6000, 10_000_000n]]], [["setLeverage", [2]], ["setTakeProfit", [1000, 10000]], ["setBrake", [5000, 0n]]]];
-const good = [], bad = []; for (let n = 1; n <= 10; n++) good.push(await w.person(n, { dollars: "60", rules: RULES[n % 5] }));
+const sideOf = (n) => ((n % 5) % 2 === (n > 5 ? 1 : 0) ? "short" : "long"), good = [], bad = [];   // each rule once in each direction
+for (let n = 1; n <= 10; n++) good.push(await w.person(n, { dollars: "60", rules: RULES[n % 5], side: sideOf(n) }));
 
 // the bad ones: no signer, a second box for the same coin, false code that names our bot, and later two that have a place and make trouble
 for (let n = 21; n <= 25; n++) bad.push(await w.person(n, { approve: false })); bad.push(await w.person(1));
@@ -42,7 +43,8 @@ try {
   while (w.t - t0 < days * 86_400_000) {
     w.t += STEP; rounds += 1; const h = (w.t - t0) / 3_600_000;
     price = Math.min(80, Math.max(30, price * (1 + (some() - 0.5) * 0.024))); w.price(price.toFixed(3)); if (chance(0.02)) for (const g of good) if (chance(0.3)) w.fund(g.owner, "15");
-    if (rounds === 60) for (const n of [26, 27]) troublemakers.push(await w.person(n, { dollars: "40", rules: [["setAverage", [1]]] }));
+    if (rounds === 60) for (const n of [2, 6]) bad.push(await w.person(n, { side: sideOf(n) === "short" ? "long" : "short" }));   // for the same coin and account, the other way round
+    if (rounds === 60) for (const n of [26, 27]) troublemakers.push(await w.person(n, { dollars: "40", rules: [["setAverage", [1]]], side: n === 26 ? "long" : "short" }));
     if (troublemakers.length && chance(0.3)) {
       const x = troublemakers[Math.floor(some() * 2)], f = [["pause"], ["resume"], ["setAverage", [1]], ["setBot", [me.address]], ["setTakeProfit", [1, 10000]], ["setAllowance", [0n]], ["setAllowance", [10n ** 12n]]][Math.floor(some() * 7)];
       await w.set(x, ...f); if (chance(0.2)) { const p = w.people.get(x.owner).paper.s.pos.HYPE; if (p) p.sz += 10_000_000n; }
@@ -60,16 +62,17 @@ try {
     const used = Object.values(book.gas.boxes); if (book.gas.total > top) top = book.gas.total; check(used.every((x) => x <= GAS.box), "a box used more than its share"); check(used.reduce((n, x) => n + x, 0n) === book.gas.total, "the gas does not add up");
     for (const p of pub.boxes) if (GOODS.has(p.box) && p.lastLook > (seen.get(p.box) ?? 0)) seen.set(p.box, p.lastLook);
     if (h > 3) for (const g of good) { const age = w.t - (seen.get(g.box) ?? 0); if (age > oldest) oldest = age; check(age < 45 * MIN, `${g.n} was not looked at for ${Math.round(age / MIN)} minutes`); }
-    check(pub.boxes.length <= MAX, "too many boxes"); check(!pub.boxes.some((p) => bad.some((b) => b.box === p.box)), "a bad box has a place"); check(!JSON.stringify(pub).includes("127.0.0.1"), "the public file names a server");
+    check(pub.boxes.length <= MAX, "too many boxes"); check(!pub.boxes.some((p) => bad.some((b) => b.box === p.box)), "a bad box has a place"); for (const g of good) { const size = w.people.get(g.owner).paper.size("HYPE"); check(sideOf(g.n) === "short" ? size <= 0n : size >= 0n, `${g.n} has a position in the wrong direction`); }
+    for (const p of pub.boxes) if (GOODS.has(p.box)) check(p.side === sideOf(good.find((g) => g.box === p.box).n), "the status says the wrong direction"); check(!JSON.stringify(pub).includes("127.0.0.1"), "the public file names a server");
     const z = size(dir); if (z.bytes > biggest.bytes) biggest = z;
     if (rounds % 100 === 0) console.log(`${h.toFixed(0)} h, ${rounds} rounds, ${w.orders} orders, ${kills} kills, heap ${(memory.at(-1) / 1e6).toFixed(1)} MB, ${z.files} files, ${(z.bytes / 1024).toFixed(0)} KB, price ${price.toFixed(1)}, ${((Date.now() - began) / 1000).toFixed(0)} s`);
   }
   calm = true; for (let i = 0; i < 12; i++) { w.t += STEP; await w.mine(); await round(); }
   // the books at the end: ledger = exchange
-  const kinds = {};
+  const kinds = { long: {}, short: {} };
   for (const g of good) {
-    const l = ledger(g.box), held = wire(w.people.get(g.owner).paper.size("HYPE")); check(l && !l.pending, `${g.n} has an open order`); if (!l) continue;
-    check(wire(l.size) === held, `${g.n}: ledger ${wire(l.size)}, exchange ${held}`); check(!l.halted, `${g.n} stopped: ${l.halted}`); check((orders.get(g.owner) ?? 0) > 0, `${g.n} never traded`); for (const t of l.trades) kinds[t.kind] = (kinds[t.kind] ?? 0) + 1;
+    const l = ledger(g.box), side = sideOf(g.n), size = w.people.get(g.owner).paper.size("HYPE"), held = wire(side === "short" ? -size : size); check(l && !l.pending, `${g.n} has an open order`); if (!l) continue;
+    check(wire(l.size) === held, `${g.n}: ledger ${wire(l.size)}, exchange ${held}`); check(!l.halted, `${g.n} stopped: ${l.halted}`); check((orders.get(g.owner) ?? 0) > 0, `${g.n} never traded`); check((l.side === "short") === (side === "short"), `${g.n}: the ledger has the wrong direction`); for (const t of l.trades) kinds[side][t.kind] = (kinds[side][t.kind] ?? 0) + 1;
   }
   const pub = read("public.json"), mean = (l) => l.reduce((n, x) => n + x, 0) / l.length / 1e6, first = mean(memory.slice(5, 25)), last = mean(memory.slice(-20)), well = health(JSON.stringify(pub), w.t);
   check(doubles === 0, `${doubles} orders came twice`); check(well.ok, well.text); check(pub.boxes.filter((p) => GOODS.has(p.box)).length === 10, "a good box lost its place"); check(last < first + 15, "memory grows");

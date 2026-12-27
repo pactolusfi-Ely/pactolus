@@ -27,10 +27,10 @@ function table(rows) {
   return `0x${head}5f5ffd00${jumps}${data}`;
 }
 
-/** short: the box is a ShortBox */
-export async function elysium({ short = false, ...o } = {}) {
+/** short: the box is a ShortBox. prune: anvil keeps no old states, which fill the disk when many days are played through */
+export async function elysium({ short = false, prune = false, ...o } = {}) {
   const w = await world(o), bot = privateKeyToAccount(generatePrivateKey()), agent = privateKeyToAccount(generatePrivateKey());
-  let port; const node = spawn("anvil", ["--port", "0", "--chain-id", "99801", "--timestamp", String(w.t / 1000 - 200), "--accounts", "1", "--no-mining"], { env });
+  let port; const node = spawn("anvil", ["--port", "0", "--chain-id", "99801", "--timestamp", String(w.t / 1000 - 200), "--accounts", "1", "--no-mining", ...(prune ? ["--prune-history"] : [])], { env });
   port = await new Promise((ok, no) => { let t = ""; node.stdout.on("data", (d) => { t += d; const m = /Listening on 127\.0\.0\.1:(\d+)/.exec(t); if (m) ok(m[1]); }); node.once("error", no); node.once("exit", () => no(new Error("anvil stopped"))); });
   let id = 0;
   const raw = async (method, params = []) => (await fetch(`http://127.0.0.1:${port}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json();

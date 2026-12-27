@@ -1,6 +1,6 @@
 // The shared bot and home accounts (shared.js, off unless it is started with --home on). TESTNETS only.
 //
-// A HomeAccount (contracts/src/HomeAccount.sol) is a Hyperliquid account that is a contract. The boxes on it are served like all others.
+// A HomeAccount (contracts/src/HomeAccount.sol, and HomeAccount2.sol for shorts too) is a Hyperliquid account that is a contract. The boxes on it are served like all others.
 // What is different is here: which home accounts count, what part of their money is profit, and the way home (home.js), step by step.
 //
 // All of this goes on BESIDE the rounds that look after the boxes, never inside them: HyperEVM may be slow, silent or lying, and no box, not
@@ -99,11 +99,11 @@ export class Homes {
     h.profit = p; h.at = at;
   }
 
-  /** Exactly our HomeAccount on both chains, for this owner, with this bot. The code cannot change, the bot can. */
+  /** Exactly our HomeAccount on both chains, in the same version, for this owner, with this bot. The code cannot change, the bot can. */
   async check(account, owner) {
-    const { bot } = this;
+    const { bot } = this; let version = null;
     for (const line of [bot.line, this.line]) {
-      const v = this.read(await line.ask("eth_getCode", [account, "latest"])); if (!v || !same(v.owner, owner) || !same(v.road, roadOf(owner, account))) return false;
+      const v = this.read(await line.ask("eth_getCode", [account, "latest"])); if (!v || !same(v.owner, owner) || !same(v.road, roadOf(owner, account)) || (version ??= v.version ?? 1) !== (v.version ?? 1)) return false;
       if (!same(await new Lane({ line }).read(account, "bot"), bot.data.bot)) return false;
     }
     return true;

@@ -1,9 +1,9 @@
 // One bot for many boxes, Elysium TESTNET only: node shared.js help
 //
-// An owner calls setBot(this bot's address) in their own LongBox. The bot finds that on the chain, looks closely at the box, and then follows
+// An owner calls setBot(this bot's address) in their own LongBox or ShortBox. The bot finds that on the chain, looks closely at the box, and then follows
 // its rules with the same engine as before (engine.js), some boxes side by side. It has one key and one queue (sender.js).
 // It knows no vault and no fees: a box may use what is free on its owner's own Hyperliquid testnet account, and the box's allowance is the
-// limit for that. Home accounts (homes.js) only if it is started with --home on.
+// limit for that. Which of the two contracts a box is says its direction, and nothing can change that. Home accounts (homes.js) only if it is started with --home on.
 
 import "./version.js";                                          // first of all
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
@@ -23,7 +23,7 @@ import { GAS, Sender } from "./sender.js";
 import { accountOf } from "./sign.js";
 import { Store, fromText, toText, writeSafely } from "./store.js";
 
-const HERE = fileURLToPath(new URL(".", import.meta.url)), ART = JSON.parse(readFileSync(join(HERE, "longbox.json"), "utf8")); let homeArt;
+const HERE = fileURLToPath(new URL(".", import.meta.url)), read = (file) => JSON.parse(readFileSync(join(HERE, file), "utf8")), ART = read("longbox.json"), SHORT_ART = read("shortbox.json"); let homeArt;
 const TOPIC = keccak256(toHex("BotSet(address)")), MIN = 60_000, NONCES = 20_000n;
 /** open: between two looks at a box with a long. every: at one without. look: the longest one look may take. bad, most: after failed looks, with and
  *  without a long. side: so many boxes are looked at side by side. gone: after this long without a look nobody should say that the bot runs. */
@@ -31,9 +31,9 @@ export const TIMES = { open: 15_000, every: 40_000, look: 45_000, round: 5_000, 
 const QUEUE = 200, WAITING = 500, ADMIT = 3, REFUSED = 100, LEDGERS = 200;
 /** Why a box is refused, waits or stands still. Only these words are public, never the text of an error. */
 export const WHY = {
-  code: "it is not our LongBox", account: "it trades for another account than its owner's", coin: "it is for a coin the bot does not trade", numbers: "its numbers are not the exchange's",
+  code: "it is not our LongBox or ShortBox", oldhome: "its home account cannot close a short, that takes the second version of it", account: "it trades for another account than its owner's", coin: "it is for a coin the bot does not trade", numbers: "its numbers are not the exchange's",
   creator: "its owner did not create it", unreadable: "it cannot be looked at",
-  new: "it was not looked at yet", double: "its owner has another box for this coin with this bot", home: "its home account is not there on both chains with this bot yet", signer: "its signer is not approved on Hyperliquid's testnet yet", full: "all places are taken",
+  new: "it was not looked at yet", double: "its owner has another box for this coin with this bot, and a coin has only one position, long or short", home: "its home account is not there on both chains with this bot yet", signer: "its signer is not approved on Hyperliquid's testnet yet", full: "all places are taken",
   idle: "nothing happened in it for a day and others wait",
   paused: "its owner paused it", liquidated: "it was liquidated, the owner has to call setBot again", stopped: "the bot stopped there, the owner has to call setBot again", gas: "its gas for today is used up", trouble: "the last look failed",
 };
@@ -41,16 +41,18 @@ const isAddr = (a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a), ba
 const short = (e) => String(e?.message ?? e).replace(/0x[0-9a-fA-F]{64,}/g, "[hidden]").replace(/\s+/g, " ").slice(0, 200);
 export const settings = (market) => readConfig({ exchange: "https://api.hyperliquid-testnet.xyz", market, slippageBps: 50, closeSlippageBps: 100, maxOracleGapBps: 200, maxFeesInLongUsd: "100", tickSeconds: 30, users: [{ id: "shared", depositUsd: "0", assumedYearlyPct: "0" }] });
 
-/** Is this exactly our LongBox? The same comparison as LONGKEYS.inspect on the page. The five values that are built into a box are read from
- *  the code itself, all their places must agree, and everything else must be the same byte by byte. -> the values, or null */
+/** Is this exactly our LongBox or our ShortBox? The same comparison as LONGKEYS.inspect on the page. The five values that are built into a box are read from
+ *  the code itself, all their places must agree, and everything else must be the same byte by byte. -> the values, with side "short" for a ShortBox, or null */
 export function readCode(code, art = ART) {
-  const v = values(code, art); if (!v || v.owner >> 160n || v.account >> 160n || v.asset >> 32n || !v.owner) return null;
-  return { owner: addr(v.owner), account: addr(v.account), asset: Number(v.asset), toE8: v.toE8, maxLeverage: Number(v.maxLeverage) };
+  let v = values(code, art), side = {}; if (!v && art === ART && (v = values(code, SHORT_ART))) side = { side: "short" };
+  if (!v || v.owner >> 160n || v.account >> 160n || v.asset >> 32n || !v.owner) return null;
+  return { owner: addr(v.owner), account: addr(v.account), asset: Number(v.asset), toE8: v.toE8, maxLeverage: Number(v.maxLeverage), ...side };
 }
-/** The same for a HomeAccount. */
+/** The same for a HomeAccount, with version 2 for a HomeAccount2. */
 export function readHome(code) {
-  const v = values(code, homeArt ??= JSON.parse(readFileSync(join(HERE, "homeaccount.json"), "utf8"))); if (!v || v.owner >> 160n || v.road >> 160n || !v.owner) return null;
-  return { owner: addr(v.owner), road: addr(v.road) };
+  homeArt ??= [read("homeaccount.json"), read("homeaccount2.json")]; let v = values(code, homeArt[0]), version = {}; if (!v && (v = values(code, homeArt[1]))) version = { version: 2 };
+  if (!v || v.owner >> 160n || v.road >> 160n || !v.owner) return null;
+  return { owner: addr(v.owner), road: addr(v.road), ...version };
 }
 const addr = (x) => `0x${x.toString(16).padStart(40, "0")}`;
 function values(code, art) {
@@ -87,6 +89,7 @@ export class Shared {
     if (!key) return;                                          // only to look at a box
     const me = key.address.toLowerCase(); this.data = this.load(me);
     this.sender = new Sender({ line: this.line, key, book: this, gas, now, sleep, hook, log }); this.sender.stopped = () => this.switch.paused;
+    for (const { box, why } of this.data.refused) if (why === "code" && !this.data.queue.some((q) => q.box === box)) this.data.queue.push({ box });   // an older version of this program knew no ShortBox: look again
     if (home) {
       this.homes = new Homes({ bot: this, key, rpc: homeRpc, read: readHome, gas: homeGas, times: homeTimes });
       for (const { box, why } of this.data.refused) if (why === "account" && !this.data.queue.some((q) => q.box === box)) this.data.queue.push({ box });   // they may be on a home account: look again
@@ -96,13 +99,18 @@ export class Shared {
     if (!existsSync(this.file)) return { version: 1, bot, from: 0n, queue: [], boxes: {}, refused: [], looked: 0, gas: { day: 0, total: 0n, boxes: {} }, out: null };
     let d; try { d = fromText(readFileSync(this.file, "utf8")); if (d.version !== 1 || !isAddr(d.bot)) throw new Error(); } catch { throw new Error(`${this.file} is damaged. Nothing was changed.`); }
     if (d.bot !== bot) throw new Error("This folder belongs to another bot key.");
+    d.boxes = { ...d.boxes, ...d.shorts }; delete d.shorts;
     d.refused ??= []; d.looked ??= 0; for (const b of Object.values(d.boxes)) { b.asked ??= 0; b.why = WHY[b.why] ? b.why : b.state === "waiting" ? "new" : null; delete b.note; }
     return d;
   }
-  /** What cannot be written down must not be done: that ends the program. */
-  save() { try { writeSafely(this.file, toText(this.data)); } catch (e) { throw Object.assign(e, { crash: true }); } }
+  /** What cannot be written down must not be done: that ends the program. The shorts have a place of their own in the file: an older version of
+   *  this program does not know them, leaves that place as it is, and never takes one for a long. */
+  save() {
+    const all = Object.entries(this.data.boxes), some = (short) => Object.fromEntries(all.filter(([, b]) => (b.side === "short") === short)), shorts = some(true);
+    try { writeSafely(this.file, toText({ ...this.data, ...(Object.keys(shorts).length ? { boxes: some(false), shorts } : {}) })); } catch (e) { throw Object.assign(e, { crash: true }); }
+  }
 
-  client(box, account) { return new BoxClient({ line: this.line, sender: this.sender ?? { address: `0x${"0".repeat(40)}` }, api: this.hyper, rpc: this.line.url, local: this.local, box, user: account, sleep: this.sleep, official: this.official }); }
+  client(box, account, side) { return new BoxClient({ line: this.line, sender: this.sender ?? { address: `0x${"0".repeat(40)}` }, api: this.hyper, rpc: this.line.url, local: this.local, box, user: account, short: side === "short", sleep: this.sleep, official: this.official }); }
   /** One piece of work with a time limit. Whatever goes wrong in it stays in it, but a crash and a full disk. */
   async within(ms, fn, name) {
     try { return await inTime(this.now() + ms, fn); } catch (e) { if (e?.crash) throw e; this.say(`${name}: ${short(e)}`); return undefined; }
@@ -139,12 +147,13 @@ export class Shared {
     if (v.owner !== v.account) {
       const h = this.homes && readHome(await this.line.ask("eth_getCode", [v.account, "latest"]));
       if (!h || h.owner !== v.owner || h.road !== roadOf(v.owner, v.account).toLowerCase()) return { no: "account" };
+      if (v.side === "short" && h.version !== 2) return { no: "oldhome" };
     }
     const u = (await this.hyper.info({ type: "metaAndAssetCtxs" }))?.[0]?.universe?.[v.asset];
     if (!u || !MARKETS.includes(u.name)) return { no: "coin" };
     if (v.toE8 !== 10n ** BigInt(2 + u.szDecimals) || v.maxLeverage !== u.maxLeverage) return { no: "numbers" };
     if (!madeBy(v.owner, box, BigInt(await this.line.ask("eth_getTransactionCount", [v.owner, "latest"])))) return { no: "creator" };
-    return { box, account: v.account, asset: v.asset, coin: u.name, ...(v.owner !== v.account ? { home: v.owner } : {}) };
+    return { box, account: v.account, asset: v.asset, coin: u.name, ...(v.side ? { side: v.side } : {}), ...(v.owner !== v.account ? { home: v.owner } : {}) };
   }
   async judge() {
     const d = this.data; let told = 0, more = 0;
@@ -160,7 +169,7 @@ export class Shared {
         if (r.no) { refuse(box, r.no); if (told++ < 10) this.log(`${box} is ignored: ${WHY[r.no]}.`); else more++; }
         else {
           d.refused = d.refused.filter((x) => x.box !== box);
-          d.boxes[box] = { state: "waiting", account: r.account, asset: r.asset, coin: r.coin, ...(r.home ? { home: r.home } : {}), since: this.now(), asked: 0, next: 0, tries: 0, fails: 0, lastLook: 0, checked: 0, busy: 0, again: true, paused: false, why: "new" };
+          d.boxes[box] = { state: "waiting", account: r.account, asset: r.asset, coin: r.coin, ...(r.side ? { side: r.side } : {}), ...(r.home ? { home: r.home } : {}), since: this.now(), asked: 0, next: 0, tries: 0, fails: 0, lastLook: 0, checked: 0, busy: 0, again: true, paused: false, why: "new" };
           const all = this.of("waiting"); if (all.length > WAITING) delete d.boxes[all.sort((a, b) => b[1].tries - a[1].tries || a[1].since - b[1].since)[0][0]];
         }
         d.queue.shift();
@@ -188,7 +197,7 @@ export class Shared {
     this.save();
   }
   async one(box, b, now, wait) {
-    if ((await this.client(box, b.account).state()).bot.toLowerCase() !== this.data.bot) { delete this.data.boxes[box]; return; }
+    if ((await this.client(box, b.account, b.side).state()).bot.toLowerCase() !== this.data.bot) { delete this.data.boxes[box]; return; }
     if (this.of("served").some(([, x]) => x.account === b.account && x.asset === b.asset)) { wait("double"); return; }
     if (b.home && !this.homes) { wait("account"); return; }
     if (b.home && !this.homes.ready(b.account)) { wait("home"); return; }
@@ -198,7 +207,7 @@ export class Shared {
       if (!idle) { wait("full"); return; }
       this.leave(...idle, "idle");
     }
-    Object.assign(b, { state: "served", tries: 0, fails: 0, next: 0, busy: now, why: null }); if (b.home) this.homes.get(b.account).next = 0; this.log(`${box} (${b.coin}) is served now.`);
+    Object.assign(b, { state: "served", tries: 0, fails: 0, next: 0, busy: now, why: null }); if (b.home) this.homes.get(b.account).next = 0; this.log(`${box} (${b.coin}${b.side === "short" ? ", short" : ""}) is served now.`);
   }
   leave(box, b, why) { Object.assign(b, { state: "waiting", since: this.now(), next: this.now() + MIN, tries: 1, why }); this.engines.delete(box); this.log(`${box} is not served now: ${WHY[why]}.`); }
 
@@ -206,9 +215,9 @@ export class Shared {
 
   engine(box, b) {
     if (!this.engines.has(box)) {
-      const client = this.client(box, b.account), cfg = settings(b.coin);
+      const client = this.client(box, b.account, b.side), cfg = settings(b.coin);
       const free = async () => { const a = await this.hyper.info({ type: "clearinghouseState", user: b.account }); const all = usd(a?.withdrawable ?? "0", { up: false }); return b.home ? this.homes.usable(b.account, all) : all; };
-      this.engines.set(box, new Engine({ store: new Store(join(this.dir, "boxes"), box), client, arrivals: { free, clean: !!b.home }, cfg, user: { ...cfg.users[0], id: box, address: b.account }, mode: "elysium", looks: 20, now: this.now, sleep: this.sleep, hook: this.hook, log: (t) => this.log(`${box} (${b.coin}): ${t}`) }));
+      this.engines.set(box, new Engine({ store: new Store(join(this.dir, "boxes"), box), client, arrivals: { free, clean: !!b.home }, cfg, user: { ...cfg.users[0], id: box, address: b.account }, mode: "elysium", short: b.side === "short", looks: 20, now: this.now, sleep: this.sleep, hook: this.hook, log: (t) => this.log(`${box} (${b.coin}): ${t}`) }));
       this.engines.get(box).approved = true;                   // look() takes that back when the last check is an hour old: a restart need not ask it all again at once
     }
     return this.engines.get(box);
@@ -233,7 +242,7 @@ export class Shared {
     const s = e.store.load(); if (s?.pending) { b.again = true; return; } if (!s || (!s.halted && !e.store.paused)) return;
     const { held } = await e.position(s);
     if (held !== s.size) {
-      if (held !== 0n) return this.log(`${box}: its owner wants to go on, but the account holds another long than the ledger. It has to be closed first.`);
+      if (held !== 0n) return this.log(`${box}: its owner wants to go on, but the account holds another position than the ledger. It has to be closed first.`);
       renameSync(e.store.file, `${e.store.file}.old`);   // all of it is gone: a new ledger, the last old one is kept
       e.store.resume();
     } else await e.resume();
@@ -279,7 +288,7 @@ export class Shared {
   publish(soon = false) {
     if (soon && this.now() - (this.told ?? 0) < 5_000) return; this.told = this.now();
     const running = !this.over && !this.stopping, out = !running || this.switch.paused, word = (w) => (WHY[w] ? w : null);
-    const waiting = this.of("waiting").map(([box, b]) => ({ box, coin: b.coin, why: word(b.why) ?? "new" })), served = this.of("served").map(([box, b]) => ({ box, coin: b.coin, lastLook: b.lastLook, paused: out || b.paused || !!b.stopped, why: word(b.why) }));
+    const waiting = this.of("waiting").map(([box, b]) => ({ box, coin: b.coin, side: b.side ?? "long", why: word(b.why) ?? "new" })), served = this.of("served").map(([box, b]) => ({ box, coin: b.coin, side: b.side ?? "long", lastLook: b.lastLook, paused: out || b.paused || !!b.stopped, why: word(b.why) }));
     mkdirSync(dirname(this.public), { recursive: true });
     writeSafely(this.public, `${JSON.stringify({ network: "Elysium testnet, play money", bot: this.data.bot, time: this.now(), looked: this.data.looked, staleAfter: this.times.gone, running, paused: out, gas: this.level, maxFeesInLongUsd: Number(settings(MARKETS[0]).maxLong) / 1e6, places: this.gas.boxes, free: this.free(), boxes: served, waiting, refused: this.data.refused.map(({ box, why }) => ({ box, why: word(why) })), ...(this.homes ? { home: this.homes.public() } : {}) })}\n`, 0o644);
   }
@@ -320,7 +329,7 @@ export function quietly(out, { now = Date.now, most = 1_000 } = {}) {
 const HELP = `One bot for many boxes. PLAY MONEY, Elysium's testnet only.
 
   node shared.js new-key       makes this bot's own key and prints its address
-  node shared.js run           serves every box whose owner called setBot with that address
+  node shared.js run           serves every box, long or short, whose owner called setBot with that address
                                --seconds 600 (stop after), --home on (boxes on home accounts too, and their way home)
   node shared.js status        what the public file says
   node shared.js health        ends with an error if the bot stands still or gas runs low
@@ -352,7 +361,7 @@ export async function main(argv, { dir: given = join(HERE, "data", "shared"), ou
     case "check": {
       if (!isAddr(arg)) throw new Error("Which box? For example: node shared.js check 0x...");
       const box = arg.toLowerCase(), s = make({ dir }), r = await s.inspect(box); if (r.no) return out(`No: ${WHY[r.no]}.`);
-      return out(`Yes, a LongBox for ${r.coin}, made by its owner. ${(await s.approved(box, r)) ? "Its signer is approved." : "Its signer is not approved on Hyperliquid's testnet yet, so it has to wait."} Its bot now: ${(await s.client(box, r.account).state()).bot}`);
+      return out(`Yes, a ${r.side === "short" ? "ShortBox" : "LongBox"} for ${r.coin}, made by its owner. ${(await s.approved(box, r)) ? "Its signer is approved." : "Its signer is not approved on Hyperliquid's testnet yet, so it has to wait."} Its bot now: ${(await s.client(box, r.account, r.side).state()).bot}`);
     }
     case "run": {
       if (!existsSync(keyFile)) throw new Error("No key yet. Run: node shared.js new-key");

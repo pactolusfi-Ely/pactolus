@@ -173,7 +173,7 @@ The average counts only after one whole window, and it starts from nothing again
   The contract keeps the count (`waiting`) and refuses a normal buy that would touch that money. Mark price, oracle price and the order's own limit all have to be low enough.
   An order counts when it is sent, filled or not. A bad bot could use that to end the waiting early, but only while the price is that low. Setting the rule again starts the count anew.
 - **Trend:** `setTrend(uint16 band, uint32 rest)`. With 200 and 24, it buys only while the price is 2% or more over the average. Once it is 2% under, it may sell all of the long,
-  and then buys nothing for 24 hours. **This one sells at a loss when the price turned against you.** It only goes from long to dollars and back, never short.
+  and then buys nothing for 24 hours. **This one sells at a loss when the price turned against you.** It only goes from long to dollars and back. (In a [short box](#short-instead-of-long) from short to dollars and back.) A box never changes its direction.
   The band is at least 1% and the rest at least one hour, so that a bad bot cannot buy and sell in turns to burn the money. It cannot be used together with the lower price.
 - **Several coins:** instead of `box`, put a `basket` into your user in `config.json`. Each coin needs its own box, with its own allowance, leverage, rules and agent. Give each agent
   another name when you approve it, or it replaces the one before:
@@ -184,9 +184,40 @@ The average counts only after one whole window, and it starts from nothing again
   Every order still needs $10 or more, so with several coins it takes longer until something is bought. `maxFeesInLongUsd` is for each coin. Nothing is moved between the coins later.
   Every coin has its own ledger and its own page (4317, 4318, ...), and starts with the fees that arrive from then on. Commands work for all, or for one with `--market`.
   A box with the lower-price rule buys nothing in a basket, because it could not keep the other boxes from the money that waits.
-- **Not here:** shorts, and putting waiting dollars into Hyperliquid's vault (HLP) or into staking. Elysium's way of sending actions refuses those actions, so a contract cannot do them.
+- **Not here:** putting waiting dollars into Hyperliquid's vault (HLP) or into staking. Elysium's way of sending actions refuses those actions, so a contract cannot do them.
   Lending waiting dollars on Hyperliquid is possible: we tried it by hand on the testnet with $1.25 and got it back. It is not built in: it has a minimum of $1 in both directions,
   the money first has to leave the trading balance, and getting it back depends on what others have borrowed.
+
+### Short instead of long
+
+`contracts/src/ShortBox.sol` is the same box in the other direction: it earns when the price **falls**. You choose the direction by choosing the contract, and nobody can change it afterwards.
+Deploy it like the other one, with `SIDE=short` in front of `contracts/deploy.sh`, and check it with `node contracts/live-check.mjs short`. It works with the shared bot below;
+`node cli.js` buys longs only and refuses to run it, but steps 1, 3, 4, 5 and 8 [above](#a-first-order-through-a-contract-on-elysiums-testnet-you-do-this) are the same for a short. Give it the
+shared bot's address as `BOT`; the money in the account is then used up to `ALLOWANCE_USD` dollars of orders. `closeQuote` gives a price over the mark here, because closing buys. Testnet, play money, not audited, like everything here.
+
+**What is different for a short:**
+
+- **The price can rise without a ceiling.** A long's price cannot fall below zero. The exchange closes a short by force before it costs more than its margin, so all fees in it can be lost.
+- **Liquidation lies above the price, and there is one at 1x too:** about 90% higher for HYPE, at 5x about 14%. So the safety brake does something at 1x here.
+- **Funding** is paid between longs and shorts every hour. A short receives it while the rate is above zero and pays while it is below. Both can last long.
+- A gain makes the position smaller in dollars, a loss makes it bigger. A price can fall by 100% at most, so `setTakeProfit` refuses a target that would need more than that at your leverage.
+
+**The rules, mirrored.** The functions have the same names as in the LongBox. `buy` is the order that opens or adds (here it sells short), `sell` is the one that closes (here it buys back, reduce-only).
+
+- Opening: at most 1% **under** the mark price. Closing by a rule: with a highest price instead of a lowest one.
+- **Take profit** buys back after a **fall**, never above your target. **The safety brake** buys back, or adds margin, after a **rise**, and that can be at a loss.
+  It lowers the risk and does not remove it: after a step it acts again only when the margin was added or the price went 5% further. Once your margin limit is used up,
+  the last piece can still be liquidated, also in a steady rise. A long has the same rule in a fall.
+- **"A lower price" becomes a higher one:** with `setDip` a part of the fees waits until the price is that far **above** your average entry.
+- **The trend is turned around:** it opens while the price is under its average, and buys everything back once it is over it.
+
+**Never both directions for one coin on one account.** Hyperliquid keeps one position for each coin and account: a long and a short there cancel each other out.
+The ShortBox opens nothing while a long is there, and a LongBox nothing while a short is there. The bot serves only one box for each coin and account, stops when it finds a position in the other
+direction, and never touches that. What nothing can rule out: two boxes with two **different** bots that both see an empty account and send in the same moment. Then they cancel each other out, and both bots stop.
+For both directions use two wallets, or two coins.
+
+**On a home account** a short needs the second version, `contracts/src/HomeAccount2.sol`: `VERSION=2` in front of `contracts/deploy-home.sh`. It counts the profit of shorts rightly and has `closeShort` beside
+`close`. The first version can only sell, so its owner could not close a short alone, and the shared bot refuses a short there. The second one takes longs too. It has another address than the first.
 
 ### Profit comes home by itself: the home account
 
@@ -213,7 +244,8 @@ ask for a withdrawal by itself, but only to itself, then send it only to itself 
 
 **Testnet, play money, not audited.** `shared.js` is one program with one key of its own that looks after the boxes of many people. An owner opts in with
 one transaction in their own box, `setBot(ADDRESS OF THE BOT)`, and out again with `setBot` to any other address (`0x0000000000000000000000000000000000000000` = no bot) or `pause()`.
-It uses the same engine as above: it buys, waits for a lower price, takes profit, follows the trend and brakes, each only as the box's own rules say.
+It uses the same engine as above: it buys, waits for a lower price, takes profit, follows the trend and brakes, each only as the box's own rules say. One bot serves long and
+[short](#short-instead-of-long) boxes. Which one a box is stands in its code, not in a setting.
 
     node shared.js new-key       # its own key, only for this. Send its address a little test HYPE
     node shared.js run           # Ctrl+C stops it. pause and resume work while it runs
@@ -223,11 +255,11 @@ It uses the same engine as above: it buys, waits for a lower price, takes profit
 `--data FOLDER` puts the ledgers somewhere else, `--public FILE` the status for everybody, `--key FILE` names the key.
 
 **What it may spend.** It knows no vault, no fees and no road, and home accounts only if they are switched on (below). It may use **whatever is free in your Hyperliquid testnet account**,
-up to the allowance you set in the box, and at most $100 in one long. It cannot tell fees from other money. What the box's own sales earned is not used again.
+up to the allowance you set in the box, and at most $100 in one long or short. It cannot tell fees from other money. What the box's own sales earned is not used again.
 
-**Which boxes it serves.** Only those whose code on the chain is our `LongBox` byte by byte (`longbox.json`, checked against the source by a test), whose owner is
-also the account it trades on, which the owner's own wallet created, for BTC, ETH or HYPE, and whose signer the owner approved on Hyperliquid's testnet. One box for each coin and wallet.
-Everything else is ignored, with a line in the log. The account must not have a long in that coin already: what the bot did not buy it does not touch, and it stops there.
+**Which boxes it serves.** Only those whose code on the chain is our `LongBox` or our `ShortBox` byte by byte (`longbox.json`, `shortbox.json`, checked against the source by a test), whose owner is
+also the account it trades on, which the owner's own wallet created, for BTC, ETH or HYPE, and whose signer the owner approved on Hyperliquid's testnet. One box for each coin and wallet, long **or** short.
+Everything else is ignored, with a line in the log. The account must not have a position in that coin already: what the bot did not buy it does not touch, and it stops there.
 
 **What keeps the boxes apart.**
 
@@ -245,12 +277,12 @@ boxes slow; boxes that have a place are still served. When the bot stands still,
 takes profit and **the safety brake does not work either**. A look at every box takes a while, and when all need the brake at once
 the last one waits longest, so a fast fall can be faster than the brake.
 
-**If somebody steals the bot's key**, they can do in every box what the bot can: buy up to its allowance at a price at most 1% over the mark, sell when one of the owner's
+**If somebody steals the bot's key**, they can do in every box what the bot can: open up to its allowance at a price at most 1% worse than the mark, close when one of the owner's
 rules allows it, add margin within the owner's limit, and use up the bot's test HYPE. They cannot withdraw, send money anywhere, change a rule or choose
 another bot. Then every owner has to call `setBot` or `pause()`; the bot cannot do that for them.
 
-**Going on after a stop.** After a liquidation, five failed orders, or a long that is not the one in the ledger, the bot does nothing more in that box. Call `setBot` with its address once more to go on.
-If the account holds a long the bot does not know, close it first.
+**Going on after a stop.** After a liquidation, five failed orders, or a position that is not the one in the ledger, the bot does nothing more in that box. Call `setBot` with its address once more to go on.
+If the account holds a position the bot does not know, close it first.
 
 **The status for everybody**, `data/shared/public.json` or where `--public` says. It holds nothing secret, and only words from a fixed list, never the text of an error:
 
@@ -260,14 +292,14 @@ If the account holds a long the bot does not know, close it first.
 | `running`, `paused` | `running: false`: it was stopped or ran out of gas. `paused: true`: it does not run, or all boxes are paused |
 | `looked` | The last look that worked. Old while `time` is new: it runs but cannot reach the networks |
 | `gas` | `ok`, `low` (send some, it still works), `out` (it stopped) |
-| `maxFeesInLongUsd` | How much money the bot puts into one long at most, in dollars |
+| `maxFeesInLongUsd` | How much money the bot puts into one long, or one short, at most, in dollars |
 | `places`, `free` | How many boxes it takes, and how many places are left |
-| `boxes` | Served: `box`, `coin`, `lastLook` (0: not yet), `paused`, `why` (null: all is well) |
-| `waiting` | Known but not served: `box`, `coin`, `why` |
+| `boxes` | Served: `box`, `coin`, `side` (`long` or `short`), `lastLook` (0: not yet), `paused`, `why` (null: all is well) |
+| `waiting` | Known but not served: `box`, `coin`, `side`, `why` |
 | `refused` | The last ones it does not serve at all: `box`, `why` |
 
-`why`: `code` not our LongBox, `account` it trades on an account that is not its owner's, `coin` or `numbers` not those of the testnet, `creator` its owner did not create it, `unreadable`, `new` not looked at yet,
-`double` its owner has another box for this coin here, `signer` not approved on Hyperliquid's testnet, `full` no place free, `idle` it gave its place away because nothing happened,
+`why`: `code` not our LongBox or ShortBox, `oldhome` a short on a home account of the first version, `account` it trades on an account that is not its owner's, `coin` or `numbers` not those of the testnet, `creator` its owner did not create it, `unreadable`, `new` not looked at yet,
+`double` its owner has another box for this coin here, in either direction, `signer` not approved on Hyperliquid's testnet, `full` no place free, `idle` it gave its place away because nothing happened,
 `paused` by its owner, `liquidated`, `stopped` it needs its owner, `gas` its share of today is used up, `trouble` the last look failed.
 
 ### Boxes on a home account (off unless you start it with `--home on`)
@@ -275,15 +307,15 @@ If the account holds a long the bot does not know, close it first.
 With `node shared.js run --home on` the bot also serves boxes that trade on their owner's [home account](#profit-comes-home-by-itself-the-home-account), and takes the realised profit home:
 out of Hyperliquid, over the bridge to the same address on Elysium, and into the vault as shares in the owner's fee box. Without it such a box is refused (`account`) and HyperEVM is never asked anything.
 
-- **Which ones.** Only if the code on both chains is our `HomeAccount` byte by byte (`homeaccount.json`), of the same owner as the box, and `setBot` names this bot there too, on both chains. It is looked up again every hour.
-- **What is used for longs** is what is free but the realised profit, as the contract itself counts it. **Money you put in yourself counts as profit until you call `setKept`**, and then it goes home instead of into a long.
+- **Which ones.** Only if the code on both chains is our `HomeAccount` or `HomeAccount2` byte by byte (`homeaccount.json`, `homeaccount2.json`), of the same owner as the box, and `setBot` names this bot there too, on both chains. It is looked up again every hour.
+- **What is used for longs and shorts** is what is free but the realised profit, as the contract itself counts it. **Money you put in yourself counts as profit until you call `setKept`**, and then it goes home instead of into a long.
   While the profit is not known (HyperEVM does not answer, or the last trade is too fresh) nothing is bought. The brake, the trend and take profit go on.
 - **Beside the rounds, not in them.** No box waits for HyperEVM. It has a queue of its own there with the same rules: tried out first, written down, sent, looked up, and after a crash the same bytes again.
   `invest` goes through the one queue on Elysium, behind every sale that waits there, and may use half of its own box's share of the day's gas.
 - **Limits for each account and day** on HyperEVM: 0.0005 test HYPE of gas and 0.0021 to take along for the bridge (three trips; almost all of that comes back to the bot, but on Elysium).
   The bot needs test HYPE on HyperEVM too. Under 0.006 the health check fails, under 0.002 no profit moves; the boxes go on.
 - **The status** then has `home`: `gas` as above, and `accounts` with `account`, `lastLook` and `why` (null, `setup` it does not fit on both chains, `waits` the next step is refused now, `gas`, `trouble`).
-- Switching it off again leaves open longs in such boxes alone, **also without the safety brake**. The log says so.
+- Switching it off again leaves open positions in such boxes alone, **also without the safety brake**. The log says so.
 - Whoever steals the bot's key can also choose the moment in which profit goes home, at up to 1.5% worse than the vault's price. Where it goes the contract decides, not the key.
 
 ### Around the clock on a server
@@ -292,9 +324,10 @@ out of Hyperliquid, over the bridge to the same address on Elysium, and into the
 limits for memory and restarts, a log of its own with a limit, and a health check every two minutes. As root:
 
 1. `useradd --system --no-create-home --shell /usr/sbin/nologin pactolus-longbot`
-2. Put the program into `/opt/pactolus-longbot`, owned by root: the `.js` files, `longbox.json`, `homeaccount.json`, `road.json`, `package.json` and `package-lock.json` of this folder. **Not** `data/`. There: `npm ci --omit=dev --ignore-scripts`.
+2. Put the program into `/opt/pactolus-longbot`, owned by root: the `.js` files, `longbox.json`, `shortbox.json`, `homeaccount.json`, `homeaccount2.json`, `road.json`, `package.json` and `package-lock.json` of this folder. **Not** `data/`. There: `npm ci --omit=dev --ignore-scripts`.
 3. Stop the bot where it ran until now. **One key, one program:** two with the same key get in each other's way, and each has its own ledger. Then move, do not copy:
-   the key to `/etc/pactolus-longbot/bot.key` (folder 700, file 600, both root), and `book.json` and `boxes/` to `/var/lib/pactolus-longbot` (700, all of it owned by `pactolus-longbot`). Without the ledgers the bot stops at every open long, because it does not know it.
+   the key to `/etc/pactolus-longbot/bot.key` (folder 700, file 600, both root), and `book.json` and `boxes/` to `/var/lib/pactolus-longbot` (700, all of it owned by `pactolus-longbot`). Without the ledgers the bot stops at every open position, because it does not know it.
+   An older version of this program does not know shorts: going back to one leaves them alone, **also without the safety brake**, and the newer one finds them again.
 4. Copy the two services and the timer to `/etc/systemd/system/` and `journald@pactolus-longbot.conf` to `/etc/systemd/`. Then `systemctl daemon-reload` and `systemd-analyze verify pactolus-longbot.service pactolus-longbot-health.timer`.
 5. `systemctl enable --now pactolus-longbot.service pactolus-longbot-health.timer`
 6. Look: `journalctl --namespace=pactolus-longbot -f`, `systemctl start pactolus-longbot-health` (an error means: not well), `systemd-analyze security pactolus-longbot`.
