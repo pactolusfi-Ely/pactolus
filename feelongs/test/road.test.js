@@ -49,6 +49,12 @@ run("no account on Hyperliquid yet: nothing leaves, and what is already there wa
   w.role = "user"; await w.hyper.exists(false); await w.start().step(); await w.confirm(); await assert.rejects(w.start().step(), /account does not exist yet/); assert.equal(await w.sum(), usd(9)); assert.equal(await w.credited(), 0n);
   await w.hyper.exists(true); await w.start().step(); assert.equal(await w.credited(), usd(9));
 });
+run("a deposit that never shows up on Hyperliquid: nothing follows it, the owner is told once, and it goes on when the credit is there", async (w) => {
+  await w.hyper.mint(w.road, usd(6)); await w.start().step(); assert.equal(await w.credited(), usd(6)); w.lost = true; await w.hyper.mint(w.road, usd(7));
+  const road = w.start(), now = Date.now; let r = await road.step(); assert.equal(r.onHyperEvm, usd(7)); assert.equal(w.said.filter((t) => /nothing more is handed over/.test(t)).length, 0);
+  try { Date.now = () => now() + 86_400_000; await road.step(); await road.step(); } finally { Date.now = now; } assert.equal(w.said.filter((t) => /\$6\.00 was handed over .* not on your Hyperliquid account/.test(t)).length, 1); assert.equal(await w.credited(), usd(6));
+  w.lost = false; r = await w.start().step(); assert.equal(r.onHyperEvm, 0n); assert.equal(await w.credited(), usd(13));
+});
 run("a gift on HyperEVM hides no trip, a busy network is asked again, chains that disagree stop it", async (w) => {
   await w.elysium.mint(w.road, usd(9)); await w.start().step(); await w.hyper.mint(w.road, usd(20)); w.hyper.busy = 2; const r = await w.start().step(); assert.equal(r.waiting.length, 1); assert.equal(await w.credited(), usd(20));
   await w.confirm(); w.lie = true; await assert.rejects(w.start().step(), /do not agree/); assert.equal((await w.credited()), usd(20)); w.lie = false; await w.start().step(); assert.equal(await w.credited(), usd(29));

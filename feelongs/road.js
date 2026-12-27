@@ -180,6 +180,18 @@ export class Road {
   }
   async halted(chain, name) { const on = await chain.read(this.address, "stopped"); if (on) this.log(`You stopped the road on ${name}. The money waits there for you.`); return on; }
 
+  /** The last trip handed to Circle, if Hyperliquid's record does not show its credit. It can refuse one silently, also for a wallet whose
+   *  earlier deposits came (seen on the testnet on 2026-12-27). Then what comes later must not follow it. */
+  async uncredited() {
+    const a = new Arrivals({ hyper: this.hyper, api: this.api, account: this.account, owner: this.owner }), n = await a.count(); if (!n) return null;
+    const t = await a.trip(n - 1); return (await a.credit(t, [])) ? null : t;
+  }
+  async lastCame() {
+    const t = await this.uncredited(); if (!t) return true;
+    if (!this.warned && Date.now() - t.time > 120_000) { this.warned = true; this.log(`${dollars(t.amount)} was handed over at ${new Date(t.time).toISOString()} and is not on your Hyperliquid account. Until it is, nothing more is handed over. The money waits on the road, and exit gives it back to you.`); }
+    return false;
+  }
+
   /** Carries everything one step on where that is possible, the money nearest to its goal first. */
   async step() {
     await this.ready();
@@ -191,7 +203,7 @@ export class Road {
       for (const t of open.filter((x) => x.position < upTo.count)) { await this.claim(t, upTo); this.log(`${dollars(t.amount)} claimed on HyperEVM.`); this.hook("claimed"); }
     }
     const landed = await this.hyper.read(USDC, "balanceOf", [this.address]);
-    if (landed > 0n) { await this.build(this.hyper); if (!(await this.halted(this.hyper, "HyperEVM")) && await this.proven()) { await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); } }
+    if (landed > 0n) { await this.build(this.hyper); if (!(await this.halted(this.hyper, "HyperEVM")) && await this.proven() && await this.lastCame()) { await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); } }
     const fees = await this.elysium.read(ELYSIUM_USDC, "balanceOf", [this.address]);
     if (fees >= MIN_TRIP) { await this.build(this.elysium); if (!(await this.halted(this.elysium, "Elysium")) && await this.proven()) { await push(this.elysium); this.log(`${dollars(fees)} left Elysium.`); this.hook("left"); } }
     return this.look();

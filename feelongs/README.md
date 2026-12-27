@@ -121,6 +121,8 @@ Approve your shares to the box and call `park(shares)` with your wallet. From th
 
 **What counts as fees.** With real orders: every push the road wrote down on HyperEVM, once its credit stands in Hyperliquid's own record. Each push and each credit
 counts once. Your own deposits never count, nor trips from before the ledger was made (nobody knows what those were spent on). If a credit cannot be matched it is not used.
+Circle's testnet can also refuse a deposit without a word, even for a wallet whose earlier ones came: on 2026-12-27 $5.98 of ours was taken and never credited
+(Hyperliquid's explorer says "Can only transfer up to 1000 USDC to HyperCore per mainnet user"; we had sent far less that way). The program then hands nothing more over until that credit is there.
 
 ### What the contract allows
 

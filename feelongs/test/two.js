@@ -3,7 +3,7 @@
 import { createServer } from "node:http"; import { spawn } from "node:child_process"; import { readFileSync } from "node:fs"; import { homedir } from "node:os";
 import { encodeAbiParameters, encodeDeployData, encodeFunctionData, keccak256, padHex, parseAbi, parseAbiParameters, toFunctionSelector, toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { Chain, Road, roadOf } from "../road.js"; import { Fees } from "../fees.js";
+import { Chain, Road, roadOf } from "../road.js"; import { Fees } from "../fees.js"; import { wire } from "../rules.js";
 
 export const USER = "0xab2f0e0000000000000000000000000000000001", dir = new URL("../contracts/out/", import.meta.url), env = { ...process.env, PATH: `${process.env.PATH}:${homedir()}/.foundry/bin` };
 export const made = (file, name) => JSON.parse(readFileSync(new URL(`${file}/${name}.json`, dir), "utf8"));
@@ -59,7 +59,9 @@ export async function world() {
     }),
   ]);
   await w.hyper.exists(true);
-  w.said = []; w.bot = bot; w.start = (more = {}) => new Road({ elysium: w.elysium.client(), hyper: w.hyper.client(), api: { info: async () => ({ role: w.role }) }, account: USER, log: (t) => w.said.push(t), ...more });
+  w.said = []; w.bot = bot; /** Hyperliquid's record shows every push of this road, unless w.lost. */
+  const record = async (road) => { const n = w.lost || !(await w.hyper.client().there(road.address)) ? 0 : Number(await road.hyper.read(road.address, "tripCount")), out = []; for (let i = 0; i < n; i++) { const [amount, time] = await road.hyper.read(road.address, "trips", [BigInt(i)]); out.push({ time: Number(time) * 1000, hash: `t${i}`, delta: { type: "send", user: CIRCLE, destination: road.account, destinationDex: "", token: "USDC", amount: wire(amount, 6) } }); } return out; };
+  w.start = (more = {}) => { const road = new Road({ elysium: w.elysium.client(), hyper: w.hyper.client(), api: { info: async (q) => (q.type === "userRole" ? { role: w.role } : record(road)) }, account: USER, log: (t) => w.said.push(t), ...more }); return road; };
   w.confirm = async () => { w.confirmed = await w.elysium.call(at(100), "sent"); };
   /** Every cent is in exactly one place. */
   w.sum = async () => { const r = await w.start().look(); return r.onElysium + r.waiting.reduce((n, t) => n + t.amount, 0n) + r.onHyperEvm + (await w.credited()); };
