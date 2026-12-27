@@ -18,12 +18,16 @@ const ROLLUP = "0xEbf08e34941fd93a0Fc1cD89dbBF7447267039Df", OUTBOX = "0x87391D6
 const ARB_SYS = "0x0000000000000000000000000000000000000064", NODE = "0x00000000000000000000000000000000000000C8";
 export const ABI = parseAbi([
   "function push() returns (uint256)", "function moved() view returns (uint256)", "function account() view returns (address)", "event Moved(uint256 amount, uint256 trip)",
-  "function tripCount() view returns (uint256)", "function trips(uint256) view returns (uint128 amount, uint64 time)", "function stopped() view returns (bool)",
-  "error WrongChain()", "error BadAccount()", "error TooLittle()", "error NoAccountYet()", "error NotMoved()", "error IsStopped()", "error Error(string)",
+  "function tripCount() view returns (uint256)", "function trips(uint256) view returns (uint128 amount, uint64 time)", "function stopped() view returns (bool)", "function proven() view returns (bool)",
+  "error WrongChain()", "error BadAccount()", "error TooLittle()", "error NoAccountYet()", "error NotMoved()", "error IsStopped()", "error NotProven()", "error Error(string)",
   // FeeBox.sol, and what a V9 vault and its second price key may answer to it
   "function owner() view returns (address)", "function road() view returns (address)", "function vault() view returns (address)", "function bot() view returns (address)", "function sent() view returns (uint256)", "function collect(uint256 minUsdc) returns (uint256)",
   "error NotBot()", "error NoRoad()", "error OldPrice()", "error PriceMoved()", "error DepositTouched()", "error Slippage()", "error NothingYet()", "error NoFreshPrice()", "error CheckDisagrees()", "error OneKeyForBoth()",
   "function balanceOf(address) view returns (uint256)",
+  // HomeAccount.sol
+  "function profit() view returns (int256)", "function pull() returns (uint256)", "function send(uint256 maxGas, uint256 gasPriceBid) payable returns (uint256)", "function invest(uint256 most, uint256 minShares) returns (uint256)",
+  "function pulled() view returns (uint256)", "function invested() view returns (uint256)", "function feeBox() view returns (address)", "function least() view returns (uint256)", "function kept() view returns (uint256)",
+  "error OnItsWay()", "error NoProfit()", "error OtherPosition()", "error CannotRead()", "error Ticket()", "error BadFeeBox()", "error NotOwner()", "error Busy()",
   "event L2ToL1Tx(address caller, address indexed destination, uint256 indexed hash, uint256 indexed position, uint256 arbBlockNum, uint256 ethBlockNum, uint256 timestamp, uint256 callvalue, bytes data)",
   "function finalizeInboundTransfer(address token, address from, address to, uint256 amount, bytes data)",
   "function latestConfirmed() view returns (bytes32)", "function isSpent(uint256) view returns (bool)",
@@ -37,9 +41,11 @@ const STATE = "((bytes32[2] hashes, uint64[2] numbers) globalState, uint8 machin
 const ASSERTED = parseAbiParameters(`((bytes32, bytes32, (bytes32, uint256, address, uint64, uint64)), ${STATE}, ${STATE}), bytes32, uint256, bytes32, uint256, address, uint64`);
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-export const creationOf = (account) => concat([JSON.parse(readFileSync(new URL("./road.json", import.meta.url), "utf8")).creation, encodeAbiParameters(parseAbiParameters("address"), [account.toLowerCase()])]);
-/** The road of an account, on both chains, before it is there too. The address contains the code and the account, so it cannot be another's. */
-export const roadOf = (account) => getContractAddress({ opcode: "CREATE2", from: DEPLOYER, salt: SALT, bytecode: creationOf(account) });
+export const creationOf = (owner, account = owner) => concat([JSON.parse(readFileSync(new URL("./road.json", import.meta.url), "utf8")).creation, encodeAbiParameters(parseAbiParameters("address, address"), [owner.toLowerCase(), account.toLowerCase()])]);
+/** The road to an account, on both chains, before it is there too. The address contains the code, the wallet that may use the safety exit
+ *  and the account, so it cannot be another's. */
+export const roadOf = (owner, account = owner) => getContractAddress({ opcode: "CREATE2", from: DEPLOYER, salt: SALT, bytecode: creationOf(owner, account) });
+export const wallet = (code) => code === "0x" || /^0xef0100[0-9a-f]{40}$/i.test(code);
 
 /** One chain: reads, and sends with the bot's key. */
 export class Chain {
@@ -63,13 +69,13 @@ export class Chain {
   async check() { if (Number(await this.ask("eth_chainId", [])) !== this.id) throw new Error(`This is not chain ${this.id}. Nothing is sent.`); }
 
   /** Sends and waits for the block. Without an answer it throws, and the next look sees on the chain what became of it. */
-  async send(to, data) {
+  async send(to, data, value = 0n) {
     if (!this.#bot) throw new Error("No bot key: this can only look.");
     await this.check();
-    const from = this.#bot.address, call = { from, to, data }; let gas;
+    const from = this.#bot.address, call = { from, to, data, value: `0x${value.toString(16)}` }; let gas;
     try { await this.ask("eth_call", [call, "latest"]); gas = await this.ask("eth_estimateGas", [call]); } catch (e) { throw new Error(`Not sent: ${reason(e)}`); }
     const price = BigInt(await this.ask("eth_gasPrice", [])), nonce = Number(await this.ask("eth_getTransactionCount", [from, "latest"])), tip = price / 10n;
-    const signed = await this.#bot.signTransaction({ type: "eip1559", chainId: this.id, to, data, nonce, gas: (BigInt(gas) * 5n) / 4n, maxFeePerGas: price * 2n + tip, maxPriorityFeePerGas: tip });
+    const signed = await this.#bot.signTransaction({ type: "eip1559", chainId: this.id, to, data, value, nonce, gas: (BigInt(gas) * 5n) / 4n, maxFeePerGas: price * 2n + tip, maxPriorityFeePerGas: tip });
     const hash = await this.ask("eth_sendRawTransaction", [signed]);
     for (let i = 0; i < 30; i++) {
       const r = await this.ask("eth_getTransactionReceipt", [hash]);
@@ -80,9 +86,10 @@ export class Chain {
   }
 }
 const WHY = {
-  NoAccountYet: "the Hyperliquid account does not exist yet", TooLittle: "there is nothing to move", IsStopped: "you stopped the road", NothingYet: "no new fees", NotBot: "this is not the bot your fee box allows",
+  NoAccountYet: "the Hyperliquid account does not exist yet", TooLittle: "there is nothing to move", IsStopped: "you stopped the road", NotProven: "you have not confirmed yet that Circle's deposits reach your home account", NothingYet: "no new fees", NotBot: "this is not the bot your fee box allows",
   OldPrice: "the vault's price is old", NoFreshPrice: "the second key's price is old", PriceMoved: "the pool is away from the vault's price", CheckDisagrees: "the pool is away from the second key's price",
   Slippage: "the sale would bring too little", DepositTouched: "the vault asked for more than the fees: your deposit was not touched", NoRoad: "the road is not built yet",
+  OnItsWay: "the last one is still on its way", NoProfit: "there is no realised profit", OtherPosition: "the account has a position the home account does not know", CannotRead: "Hyperliquid's numbers cannot be read", BadFeeBox: "no fee box is set",
 };
 export function reason(e) {
   try { const d = decodeErrorResult({ abi: ABI, data: e.data }); return d.errorName === "Error" ? d.args[0] : WHY[d.errorName] ?? d.errorName; } catch { return String(e.message).slice(0, 160); }
@@ -91,10 +98,10 @@ export function reason(e) {
 export class Road {
   #paid = new Set(); #trips = new Map(); #seen = 0n;
   /** elysium, hyper: Chain. api: Client of exchange.js, only to read. */
-  constructor({ elysium, hyper, api, account, log = () => {}, hook = () => {} }) {
+  constructor({ elysium, hyper, api, account, owner = account, log = () => {}, hook = () => {} }) {
     if (elysium.id !== 99801 || hyper.id !== 998) throw new Error("The road goes from Elysium's testnet to HyperEVM's testnet.");
     if (!/^0x[0-9a-fA-F]{40}$/.test(account ?? "")) throw new Error("Put your HyperCore account (address) into config.json first.");
-    Object.assign(this, { elysium, hyper, api, account, log, hook, address: roadOf(account) });
+    Object.assign(this, { elysium, hyper, api, account, owner, log, hook, address: roadOf(owner, account) });
   }
 
   /** Every withdrawal of this road, by the bridge's number. */
@@ -146,18 +153,30 @@ export class Road {
     };
   }
 
-  /** Right chains, an account that exists, and one that can use the road's safety exit on both chains: a wallet with a key. */
+  /** Right chains, an account that exists, an owner who can use the road's safety exit on both chains: a wallet with a key. And if the
+   *  account is a contract, it must be that owner's HomeAccount, there on both chains, or nobody could get the money out again. */
   async ready() {
     await this.elysium.check(); await this.hyper.check();
     const role = await this.api.info({ type: "userRole", user: this.account });
     if (!role?.role || role.role === "missing") throw new Error("Your account does not exist on Hyperliquid's testnet yet. Nothing is sent before it does.");
-    if (this.wallet) return;
-    for (const c of [this.elysium, this.hyper]) { const code = await c.ask("eth_getCode", [this.account, "latest"]); if (code !== "0x" && !/^0xef0100[0-9a-f]{40}$/i.test(code)) throw new Error("Your account is a contract. It may not exist on both chains, and then nobody could use the safety exit. Use an ordinary wallet."); }
-    this.wallet = true;
+    if (this.sure) return;
+    for (const c of [this.elysium, this.hyper]) {
+      if (!wallet(await c.ask("eth_getCode", [this.owner, "latest"]))) throw new Error("Your wallet is a contract. It may not exist on both chains, and then nobody could use the safety exit. Use an ordinary wallet.");
+      if (same(this.owner, this.account)) continue;
+      if (!(await c.there(this.account))) throw new Error(`Your home account is not there on ${c === this.hyper ? "HyperEVM" : "Elysium"} yet. See: node cli.js home --elysium`);
+      if (!same(await c.read(this.account, "owner"), this.owner) || !same(await c.read(this.account, "road"), this.address)) throw new Error("The home account belongs to somebody else, or its road is another one.");
+    }
+    this.sure = true;
   }
   async build(chain) {
     if (await chain.there(this.address)) return;
-    await chain.send(DEPLOYER, concat([SALT, creationOf(this.account)])); this.log(`The road is built on ${chain === this.hyper ? "HyperEVM" : "Elysium"}.`); this.hook("built");
+    await chain.send(DEPLOYER, concat([SALT, creationOf(this.owner, this.account)])); this.log(`The road is built on ${chain === this.hyper ? "HyperEVM" : "Elysium"}.`); this.hook("built");
+  }
+  /** A wallet's deposits arrive. For a home account the owner has to have seen one: on the testnet Circle loses them silently. */
+  async proven() {
+    if (same(this.owner, this.account)) return true;
+    await this.build(this.hyper); if (await this.hyper.read(this.address, "proven")) return true;
+    if (!this.told) this.log(`Nothing is handed over: ${WHY.NotProven}. See setProven in the README. The money waits on the road, and exit gives it back to you.`); this.told = true; return false;
   }
   async halted(chain, name) { const on = await chain.read(this.address, "stopped"); if (on) this.log(`You stopped the road on ${name}. The money waits there for you.`); return on; }
 
@@ -172,9 +191,9 @@ export class Road {
       for (const t of open.filter((x) => x.position < upTo.count)) { await this.claim(t, upTo); this.log(`${dollars(t.amount)} claimed on HyperEVM.`); this.hook("claimed"); }
     }
     const landed = await this.hyper.read(USDC, "balanceOf", [this.address]);
-    if (landed > 0n) { await this.build(this.hyper); if (!(await this.halted(this.hyper, "HyperEVM"))) { await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); } }
+    if (landed > 0n) { await this.build(this.hyper); if (!(await this.halted(this.hyper, "HyperEVM")) && await this.proven()) { await push(this.hyper); this.log(`${dollars(landed)} handed to your Hyperliquid account.`); this.hook("delivered"); } }
     const fees = await this.elysium.read(ELYSIUM_USDC, "balanceOf", [this.address]);
-    if (fees >= MIN_TRIP) { await this.build(this.elysium); if (!(await this.halted(this.elysium, "Elysium"))) { await push(this.elysium); this.log(`${dollars(fees)} left Elysium.`); this.hook("left"); } }
+    if (fees >= MIN_TRIP) { await this.build(this.elysium); if (!(await this.halted(this.elysium, "Elysium")) && await this.proven()) { await push(this.elysium); this.log(`${dollars(fees)} left Elysium.`); this.hook("left"); } }
     return this.look();
   }
 }
@@ -183,7 +202,7 @@ export class Road {
  *  Circle's credits carry no number of ours, so a push and a credit belong together by receiver, amount and time, and every credit is
  *  used once. A deposit of the user's own is no push of the road, so it is never counted. */
 export class Arrivals {
-  constructor({ hyper, api, account, cacheMs = 0, now = Date.now }) { Object.assign(this, { hyper, api, account: account.toLowerCase(), address: roadOf(account), cacheMs, now, asked: null }); }
+  constructor({ hyper, api, account, owner = account, cacheMs = 0, now = Date.now }) { Object.assign(this, { hyper, api, account: account.toLowerCase(), address: roadOf(owner, account), cacheMs, now, asked: null }); }
   async count() {
     if (this.asked && this.now() - this.asked.at < this.cacheMs) return this.asked.n;
     const n = this.asked?.n || await this.hyper.there(this.address) ? Number(await this.hyper.read(this.address, "tripCount")) : 0;

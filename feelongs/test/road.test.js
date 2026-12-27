@@ -17,7 +17,7 @@ test("the first road, without a safety exit, is not used any more", () => {
 });
 test("only the two testnets", () => {
   for (const [id, rpc] of [[99801, "https://rpc.elysium.kinetiq.xyz"], [998, "https://rpc.hyperliquid.xyz/evm"], [99801, HYPER_RPC], [998, RPC], [999, "https://rpc.hyperliquid.xyz/evm"], [998, "http://127.0.0.1:1"]]) assert.throws(() => new Chain({ id, rpc }), /only works with the two testnets/);
-  assert.notEqual(roadOf(USER), roadOf("0x0000000000000000000000000000000000000001"));
+  assert.notEqual(roadOf(USER), roadOf("0x0000000000000000000000000000000000000001")); assert.notEqual(roadOf(USER), roadOf(USER, "0x0000000000000000000000000000000000000001"));
 });
 run("the whole way: leaves, waits, is claimed and credited, and later trips too", async (w) => {
   const road = w.start(); let r = await road.look(); assert.equal(r.here, false);
@@ -67,8 +67,8 @@ run("stopped by the owner: the bot leaves the money there, says so, and goes on 
   let r = await w.start().step(); assert.deepEqual(r.stopped, ["Elysium"]); assert.equal(await w.credited(), usd(9)); assert.equal(r.onElysium, usd(8)); assert.ok(w.said.some((t) => /You stopped the road on Elysium/.test(t)));
   await w.elysium.as(USER, w.road, call("stop", [false])); r = await w.start().step(); assert.equal(r.onElysium, 0n);
 });
-run("an account that is a contract gets no road; a wallet with borrowed code does", async (w) => {
-  await w.elysium.mint(w.road, usd(9)); await w.hyper.rpc("anvil_setCode", [USER, "0x6000"]); await assert.rejects(w.start().step(), /Your account is a contract/); assert.equal(w.elysium.sent, 0);
+run("an owner that is a contract gets no road; a wallet with borrowed code does", async (w) => {
+  await w.elysium.mint(w.road, usd(9)); await w.hyper.rpc("anvil_setCode", [USER, "0x6000"]); await assert.rejects(w.start().step(), /Your wallet is a contract/); assert.equal(w.elysium.sent, 0);
   await w.hyper.rpc("anvil_setCode", [USER, `0xef0100${"12".repeat(20)}`]); await w.start().step(); assert.equal(w.elysium.sent, 2);
 });
 test("command line: the road needs --elysium", async () => { await assert.rejects(main(["move"], { out: () => {} }), /add --elysium/); });

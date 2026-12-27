@@ -119,7 +119,7 @@ contract FeeRoadTest is Test {
         vm.etch(CIRCLE, type(Circle).runtimeCode);
         vm.etch(EXISTS, type(Exists).runtimeCode);
         vm.chainId(99801);
-        road = new FeeRoad(user);
+        road = new FeeRoad(user, user);
     }
 
     function _known(bool yes) internal {
@@ -205,17 +205,17 @@ contract FeeRoadTest is Test {
     function test_other_chains_and_bad_accounts() public {
         vm.chainId(999);
         vm.expectRevert(FeeRoad.WrongChain.selector);
-        new FeeRoad(user);
+        new FeeRoad(user, user);
         vm.expectRevert(FeeRoad.WrongChain.selector);
         road.push();
         vm.chainId(99901);
         vm.expectRevert(FeeRoad.WrongChain.selector);
-        new FeeRoad(user);
+        new FeeRoad(user, user);
         vm.chainId(998);
         address[3] memory bad = [address(0), CIRCLE, 0x2000000000000000000000000000000000000000];
         for (uint256 i; i < 3; i++) {
             vm.expectRevert(FeeRoad.BadAccount.selector);
-            new FeeRoad(bad[i]);
+            new FeeRoad(user, bad[i]);
         }
     }
 
@@ -278,11 +278,11 @@ contract FeeRoadTest is Test {
         Token(usdc).mint(address(road), n);
         vm.deal(address(road), 1 ether);
         vm.startPrank(who);
-        vm.expectRevert(FeeRoad.NotAccount.selector);
+        vm.expectRevert(FeeRoad.NotOwner.selector);
         road.exit(usdc, to);
-        vm.expectRevert(FeeRoad.NotAccount.selector);
+        vm.expectRevert(FeeRoad.NotOwner.selector);
         road.exit(address(0), to);
-        vm.expectRevert(FeeRoad.NotAccount.selector);
+        vm.expectRevert(FeeRoad.NotOwner.selector);
         road.stop(true);
         vm.stopPrank();
         assertEq(Token(usdc).balanceOf(address(road)), n);
@@ -370,17 +370,28 @@ contract FeeRoadTest is Test {
         assertEq(road.moved(), 6e6);
     }
 
-    function test_a_contract_account_is_refused_on_elysium_a_wallet_with_borrowed_code_is_not() public {
+    /// The owner has to be able to call `exit` on both chains. The account may be a contract: money can only be pushed to it.
+    function test_a_contract_cannot_own_a_road_but_be_its_account() public {
         address safe = address(new Token());
-        vm.expectRevert(FeeRoad.BadAccount.selector);
-        new FeeRoad(safe);
+        for (uint256 i; i < 2; i++) {
+            vm.chainId(i == 0 ? 99801 : 998);
+            vm.expectRevert(FeeRoad.BadOwner.selector);
+            new FeeRoad(safe, user);
+            vm.expectRevert(FeeRoad.BadOwner.selector);
+            new FeeRoad(address(0), user);
+            FeeRoad r = new FeeRoad(user, safe);
+            assertEq(r.account(), safe);
+            vm.prank(safe);
+            vm.expectRevert(FeeRoad.NotOwner.selector);
+            r.stop(true);
+            vm.prank(user);
+            r.stop(true);
+        }
         vm.etch(user, abi.encodePacked(hex"ef0100", address(safe)));
-        new FeeRoad(user);
+        new FeeRoad(user, safe);
         vm.etch(user, abi.encodePacked(hex"ef0200", address(safe)));
-        vm.expectRevert(FeeRoad.BadAccount.selector);
-        new FeeRoad(user);
-        vm.chainId(998);
-        new FeeRoad(safe); // here money may already be waiting for it, and it can call exit itself
+        vm.expectRevert(FeeRoad.BadOwner.selector);
+        new FeeRoad(user, safe);
     }
 
     function test_no_native_coin_and_nothing_else() public {
@@ -389,6 +400,23 @@ contract FeeRoadTest is Test {
         assertFalse(ok);
         (ok,) = address(road).call(abi.encodeWithSignature("transfer(address,uint256)", stranger, 1));
         assertFalse(ok);
+    }
+
+    function test_a_contract_account_gets_nothing_before_the_owner_has_seen_it_work() public {
+        address home = address(new Token());
+        FeeRoad r = new FeeRoad(user, home);
+        vm.chainId(998);
+        vm.store(EXISTS, keccak256(abi.encode(home, uint256(0))), bytes32(uint256(1)));
+        Token(HY).mint(address(r), 7e6);
+        vm.expectRevert(FeeRoad.NotProven.selector);
+        r.push();
+        vm.expectRevert(FeeRoad.NotOwner.selector);
+        r.setProven(true);
+        vm.startPrank(user);
+        r.setProven(true);
+        vm.stopPrank();
+        assertEq(r.push(), 7e6);
+        assertTrue(new FeeRoad(user, user).proven());
     }
 }
 
@@ -410,7 +438,7 @@ contract FeeRoadForkTest is Test {
     /// The real bridge gateway pays the road, the real deposit contract of Circle takes it for the account's perps.
     /// Only the account lookup is answered here: a fork has no HyperCore.
     function test_fork_hyperevm() public fork("https://rpc.hyperliquid-testnet.xyz/evm") {
-        FeeRoad road = new FeeRoad(ACCOUNT);
+        FeeRoad road = new FeeRoad(ACCOUNT, ACCOUNT);
         vm.mockCall(address(0x810), abi.encode(ACCOUNT), abi.encode(true));
         vm.prank(GATEWAY);
         (bool ok,) = address(USDC).call(abi.encodeWithSignature("transfer(address,uint256)", address(road), 7e6));
@@ -435,7 +463,7 @@ contract FeeRoadForkTest is Test {
 
     /// The real router and gateway of Elysium burn the USDC and name the road as the receiver. ArbSys is not there on a fork.
     function test_fork_elysium() public fork("https://testnet-rpc.elysium.kinetiq.xyz") {
-        FeeRoad road = new FeeRoad(ACCOUNT);
+        FeeRoad road = new FeeRoad(ACCOUNT, ACCOUNT);
         vm.prank(ELYSIUM_GATEWAY);
         (bool ok,) = EL.call(abi.encodeWithSignature("bridgeMint(address,uint256)", address(road), 7e6));
         assertTrue(ok);
@@ -516,7 +544,7 @@ contract FeeRoadInvariantTest is Test {
         vm.mockCall(address(0x810), bytes(""), abi.encode(true));
         vm.chainId(99801);
         address user = makeAddr("user");
-        h = new RoadHandler(new FeeRoad(user), user);
+        h = new RoadHandler(new FeeRoad(user, user), user);
         targetContract(address(h));
     }
 

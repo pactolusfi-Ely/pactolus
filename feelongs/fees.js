@@ -18,7 +18,7 @@ export class Fees {
   async check() {
     if (this.checked) return;
     if (!(await this.chain.there(this.box))) throw new Error("There is no fee box at that address. Look at feeBox in config.json.");
-    if (!same(await this.chain.read(this.box, "owner"), this.road.account)) throw new Error("This fee box belongs to another account.");
+    if (!same(await this.chain.read(this.box, "owner"), this.road.owner)) throw new Error("This fee box belongs to somebody else.");
     if (!same(await this.chain.read(this.box, "road"), this.road.address)) throw new Error("This fee box leads to another road (perhaps an older one). Take your shares out and make a new box.");
     this.checked = true;
   }
@@ -49,9 +49,12 @@ export const feesText = (f) => [
   `Sent to the road ${dollars(f.sent)} so far`,
 ].join("\n");
 
-/** Fees into the road, then everything on the road one step on. Trouble with the first never holds up money that is on its way. */
-export async function carry({ road, fees }) {
-  await road.ready(); let trouble = null;
-  if (fees) try { await fees.step(); } catch (e) { if (e?.crash) throw e; trouble = e; }
-  const r = await road.step(); if (trouble) throw trouble; return r;
+/** Fees into the road, then everything on the road one step on, then profit one step home. Trouble in one never holds up the others. */
+export async function carry({ road, fees, home }) {
+  await road.ready(); let trouble = null, r = null;
+  const attempt = async (f) => { try { return await f(); } catch (e) { if (e?.crash) throw e; trouble ??= e; return null; } };
+  if (fees) await attempt(() => fees.step());
+  r = await attempt(() => road.step());
+  if (home) await attempt(() => home.step());
+  if (trouble) throw trouble; return r;
 }

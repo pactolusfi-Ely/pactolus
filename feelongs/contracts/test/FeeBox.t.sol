@@ -207,8 +207,8 @@ contract FeeBoxTest is Test {
     }
 
     function _box(address who) internal returns (FeeBox b) {
-        b = new FeeBox(who, address(v), bot);
-        FeeRoad r = new FeeRoad(who);
+        b = new FeeBox(who, address(v), bot, who);
+        FeeRoad r = new FeeRoad(who, who);
         vm.etch(b.road(), address(r).code);
     }
 
@@ -223,7 +223,7 @@ contract FeeBoxTest is Test {
     }
 
     function test_the_road_is_the_owners_and_the_one_the_program_knows() public view {
-        bytes32 h = keccak256(abi.encodePacked(type(FeeRoad).creationCode, abi.encode(user)));
+        bytes32 h = keccak256(abi.encodePacked(type(FeeRoad).creationCode, abi.encode(user, user)));
         assertEq(box.road(), vm.computeCreate2Address(0, h, DEPLOYER));
         assertEq(FeeRoad(box.road()).account(), user);
     }
@@ -454,11 +454,11 @@ contract FeeBoxTest is Test {
 
     function test_what_it_is_not_made_for() public {
         vm.expectRevert(FeeBox.BadOwner.selector);
-        new FeeBox(address(0), address(v), bot);
+        new FeeBox(address(0), address(v), bot, address(0));
         vm.expectRevert(FeeBox.BadOwner.selector);
-        new FeeBox(bot, address(v), bot);
+        new FeeBox(bot, address(v), bot, bot);
         vm.expectRevert(FeeBox.BadOwner.selector);
-        new FeeBox(address(v), address(v), bot);
+        new FeeBox(address(v), address(v), bot, address(v));
         address[4] memory c0 = [address(1), address(0), address(0), address(0)];
         address[4] memory c1 = [EL, address(2), EL, EL];
         uint24[4] memory fee = [uint24(3000), 3000, 10_001, 3000];
@@ -466,14 +466,14 @@ contract FeeBoxTest is Test {
         for (uint256 i; i < 4; i++) {
             v.setPool(c0[i], c1[i], fee[i], hook[i]);
             vm.expectRevert(FeeBox.BadVault.selector);
-            new FeeBox(user, address(v), bot);
+            new FeeBox(user, address(v), bot, user);
         }
         v.setPool(address(0), EL, 3000, address(0));
         uint24[3] memory ids = [99901, 998, 999];
         for (uint256 i; i < 3; i++) {
             vm.chainId(ids[i]);
             vm.expectRevert(FeeBox.WrongChain.selector);
-            new FeeBox(user, address(v), bot);
+            new FeeBox(user, address(v), bot, user);
         }
     }
 }

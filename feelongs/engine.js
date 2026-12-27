@@ -1,5 +1,5 @@
 // One user's fee-funded long. Every look at it (`tick`) loads the ledger, settles what is open, compares with the exchange,
-// and then does at most one thing: buy with unspent fees, or go on closing.
+// and then does at most one thing: sell or add margin by the owner's rules, buy with unspent fees, or go on closing.
 //
 // How it never buys twice: the order, with a random id of its own (cloid), is written to disk BEFORE it is sent, and it is sent once.
 // While it stands there nothing else is ordered. What the exchange replies is only used as a text for people. What counts is
@@ -8,15 +8,15 @@
 
 import { randomBytes } from "node:crypto";
 import { setTimeout as pauseFor } from "node:timers/promises";
-import { DEFAULT_LEVERAGE, LIMITS, accrue, book, checkLeverage, dollars, e8, fallBps, liquidationPrice, maxLeverage, min, needed, planBuy, planClose, risk, roundPrice, usd, wire, worth } from "./rules.js";
+import { DEFAULT_LEVERAGE, LIMITS, accrue, book, ceilDiv, checkLeverage, dollars, e8, fallBps, liquidationPrice, max, maxLeverage, min, needed, pct, planBuy, planClose, risk, roundPrice, sellLimit, usd, wire, worth } from "./rules.js";
 import { readMarket } from "./paper.js";
 
-export const TIMES = { expires: 15_000, dead: 30_000, polls: 5, pollMs: 400, funding: 300_000, lateFills: 120_000, backoff: 15_000, backoffMax: 600_000 };
-const FAILS = 5, KEEP = 200;
+export const TIMES = { expires: 15_000, dead: 30_000, polls: 5, pollMs: 400, funding: 300_000, lateFills: 120_000, takeAgain: 60_000, backoff: 15_000, backoffMax: 600_000 };
+const FAILS = 5, KEEP = 200, RULES = ["take", "brake"];
 
 export const fresh = ({ mode, user, address, market }) => ({
   version: 1, mode, user, address, market, earned: 0n, added: 0n, carry: 0n, seen: null, spent: 0n,
-  arrived: 0n, road: null, tripsSeen: 0, awaiting: [], credits: [],
+  arrived: 0n, road: null, tripsSeen: 0, awaiting: [], credits: [], hole: 0n, nextTake: 0,
   leverage: DEFAULT_LEVERAGE, margin: 0n, openedAt: null, liqSeen: [], liquidated: null,
   size: 0n, cost: 0n, buyFees: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, realised: 0n, sold: 0n,
   pending: null, closing: false, halted: null, mismatch: 0, nonce: 0, fails: 0, nextTry: 0, trades: [], note: "", closed: "", lost: false, box: null, closesSeen: 0, problem: null, view: null,
@@ -27,6 +27,7 @@ export function upgrade(s) {
     s = { ...s, arrived: 0n, road: null, tripsSeen: 0, awaiting: [], credits: [] };
     if (s.mode !== "dry") Object.assign(s, { arrived: s.spent, earned: 0n, added: 0n, carry: 0n });
   }
+  if (s.hole === undefined) s = { ...s, hole: 0n, nextTake: 0 };
   if (s.margin !== undefined) return s;
   const last = s.trades.findLastIndex((t) => t.kind === "close");
   return { ...s, leverage: DEFAULT_LEVERAGE, margin: s.cost, liqSeen: [], liquidated: null, openedAt: s.size > 0n ? s.trades[last + 1]?.time ?? s.pending?.created ?? null : null };
@@ -121,7 +122,7 @@ export class Engine {
     if (s.pending && !(await this.settle(s))) return;
     if (this.mode === "elysium" && !(await this.followBox(s))) return;
     if (!(await this.reconcile(s))) return;
-    if (s.closing) await this.close(s, m); else await this.buy(s, m);
+    if (s.closing) await this.close(s, m); else if (!(await this.byRule(s, m))) await this.buy(s, m);
     await this.readFunding(s);
   }
 
@@ -151,7 +152,8 @@ export class Engine {
       if (!(await this.settle(s))) return false;
     }
     if (s.size === 0n && s.fundingFrom !== null) {             // all sold: the last funding bill, then the long is over
-      await this.readFunding(s, true); this.finish(s); s.note = s.closed = "Closed by you, in the contract. It buys nothing until you call resume there."; this.log(s.note);
+      const own = !RULES.includes(s.trades.at(-1)?.kind);
+      await this.readFunding(s, true); this.finish(s); if (own) { s.note = s.closed = "Closed by you, in the contract. It buys nothing until you call resume there."; this.log(s.note); }
     }
     if (s.size === 0n) s.leverage = b.leverage;
     return true;
@@ -225,9 +227,39 @@ export class Engine {
   finish(s) { s.realised -= s.funding; Object.assign(s, { closing: false, margin: 0n, funding: 0n, fundingFrom: null, fundingAt: 0, openedAt: null, fails: 0, nextTry: 0 }); }
 
   stop(s, text) { s.halted ??= text; s.note = text; this.log(`stopped: ${text}`); }
-  failed(s, text) {
+  failed(s, text, kind) {
+    if (RULES.includes(kind)) { s.note = text; this.log(text); return; }   // a sale by rule is tried again at the next price, and never stops the bot
     s.fails += 1; s.nextTry = this.now() + Math.min(TIMES.backoff * 2 ** (s.fails - 1), TIMES.backoffMax); s.note = text; this.log(text);
     if (s.fails >= FAILS && !s.closing) this.stop(s, `Stopped after ${FAILS} orders in a row that did not work. Last: ${text}`);
+  }
+
+  /** The owner's rules in the contract: the safety brake first, then take profit. True if there is nothing more to do in this look.
+   *  Only the contract judges whether it is time and how much. They go on while buying is paused here; a pause in the contract stops them. */
+  async byRule(s, m) {
+    const b = this.boxState; if (this.mode !== "elysium" || !b) return false;
+    if (m.time <= b.lastDeadline + 1_000) { s.note = s.size ? s.note : "Waiting until the time of the last order is over."; return true; }   // the box refuses anything before that
+    if (!s.size || s.halted || b.paused) return false;
+    if (b.brakeBps) {
+      const q = await this.client.sellable(true);
+      if (!q.no) { if (await this.sellBy(s, m, "brake", q)) return true; s.note = `Close to liquidation. ${s.note}`; return true; }
+      if (!["far enough from liquidation", "no long is open"].includes(q.no)) {
+        const { dollars: missing, no } = await this.client.missingMargin();
+        if (no) { s.note = `Safety brake: ${no}. Nothing is bought.`; return true; }
+        const free = usd((await this.info("clearinghouseState")).withdrawable ?? "0", { up: false }), add = [missing, b.marginAllowance, free, unspentOf(s)].reduce(min);
+        if (add < 100_000n) { s.note = `Close to liquidation: ${dollars(missing)} of margin is missing and no fees are free for it. Nothing is bought.`; return true; }
+        try { await this.client.act({ type: "addMargin", asset: m.asset, dollars: add }); s.note = `${dollars(add)} added as margin.`; }   // the books follow when the exchange shows it: trueUp
+        catch (e) { if (e?.crash) throw e; s.note = `Margin not added yet: ${short(e)}`; }
+        this.hook("margin"); this.log(s.note); return true;
+      }
+    }
+    if (b.targetBps && this.now() >= s.nextTake) { const q = await this.client.sellable(false); if (!q.no) { await this.sellBy(s, m, "take", q); return true; } }
+    return false;
+  }
+  async sellBy(s, m, kind, { size, limit }) {
+    if (kind === "take") s.nextTake = this.now() + TIMES.takeAgain;
+    const own = sellLimit(m.mark, this.cfg.closeSlippageBps, m.szDecimals);
+    const done = await this.order(s, m, { kind, sz: min(size, s.size), limit: own > limit ? own : limit });
+    if (done) this.p = await this.position(s); return done;
   }
 
   async buy(s, m) {
@@ -261,18 +293,18 @@ export class Engine {
   }
 
   async order(s, m, { kind, sz, limit, reserve = 0n }) {
-    const t = Math.max(s.nonce + 1, m.time), id = this.mode === "elysium" ? await this.client.next() : { cloid: `0x${randomBytes(16).toString("hex")}` }, { cloid } = id;
+    const t = Math.max(s.nonce + 1, m.time), id = this.mode === "elysium" ? await this.client.next(kind) : { cloid: `0x${randomBytes(16).toString("hex")}` }, { cloid } = id;
     s.nonce = t; s.pending = { kind, ...id, sz, limit, reserve, created: m.time, expires: t + TIMES.expires, said: "" };
     this.store.save(s); this.hook("written");
     if (kind === "buy" && this.store.paused) { s.pending = null; s.note = "Paused. Nothing is bought."; this.store.save(s); return false; }   // it was never sent
     const order = { a: m.asset, b: kind === "buy", p: wire(limit), s: wire(sz), r: kind !== "buy", t: { limit: { tif: "Ioc" } }, c: cloid };
     this.log(`${kind} ${order.s} ${s.market}, at worst ${order.p}`);
     try {
-      const r = await this.client.act({ type: "order", orders: [order], grouping: "na" }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
+      const r = await this.client.act({ type: "order", orders: [order], grouping: "na", ...(RULES.includes(kind) ? { rule: kind } : {}) }, t, t + TIMES.expires), one = r?.response?.data?.statuses?.[0];
       if (r?.status !== "ok") s.pending.said = short(r?.response); else if (one?.error) s.pending.said = short(one.error);
     } catch (e) {
       if (e?.crash) throw e;
-      if (e?.unsent) { s.pending = null; this.failed(s, short(e)); this.store.save(s); return false; }   // nothing was signed and sent
+      if (e?.unsent) { s.pending = null; this.failed(s, short(e), kind); this.store.save(s); return false; }   // nothing was signed and sent
       s.pending.said = `No clear answer (${short(e)}).`;
     }
     this.hook("sent");
@@ -291,7 +323,7 @@ export class Engine {
         if (time <= p.expires + TIMES.dead) { if (p.said && !p.said.startsWith("No clear")) break; continue; }
         if ((await this.fills(p)).length) continue;            // unknown and filled cannot both be: wait
         s.pending = null;
-        if (p.owner) s.note = "Your close never arrived at the exchange. Close again."; else this.failed(s, `The order never arrived. ${p.said}`); this.store.save(s); return true;
+        if (p.owner) s.note = "Your close never arrived at the exchange. Close again."; else this.failed(s, `The order never arrived. ${p.said}`, p.kind); this.store.save(s); return true;
       }
       const o = st?.order?.order, what = st?.order?.status;
       if (st?.status !== "order" || o?.cloid !== p.cloid || o.coin !== s.market || typeof what !== "string") throw new Error("the exchange's answer about the order makes no sense");
@@ -322,13 +354,13 @@ export class Engine {
       fills = fills.map((f) => { const sz = min(left, f.sz); left -= sz; return { ...f, sz, fee: (f.fee * sz) / f.sz }; }).filter((f) => f.sz > 0n); sum = s.size;
       if (sum === 0n) return;
     }
-    if (sum === 0n) return this.failed(s, `The order was not filled (${what}). ${p.said}`.trim());
+    if (sum === 0n) return this.failed(s, `The order was not filled (${what}). ${p.said}`.trim(), p.kind);
     const before = s.spent, b = book(s, p.kind, fills), sold = b.sold;
     Object.assign(s, b, { sold: s.sold + sold, fails: 0, nextTry: 0 });
     if (p.kind === "buy") { s.fundingFrom ??= p.created; s.openedAt ??= p.created; }
     const used = s.spent - before, value = p.kind === "buy" ? fills.reduce((n, f) => n + worth(f.sz, f.px, true), 0n) : sold;
     s.trades = [...s.trades, { time: p.created, kind: p.kind, size: sum, price: (fills.reduce((n, f) => n + f.sz * f.px, 0n)) / sum, dollars: value, cloid: p.cloid }].slice(-KEEP);
-    s.note = `${p.kind === "buy" ? "Bought" : "Sold"} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
+    s.note = `${{ buy: "Bought", take: "Your target is reached. Sold", brake: "Safety brake. Sold" }[p.kind] ?? "Sold"} ${wire(sum)} ${s.market}${sum < p.sz ? " (a part of the order)" : ""}.`; this.log(s.note);
     if (p.kind === "buy" && used > p.reserve) this.stop(s, "The order cost more than was set aside for it. Nothing more is bought.");
   }
 
@@ -366,6 +398,16 @@ export class Engine {
     }
   }
 
+  /** The owner's rules in words. A target is a wish, not a forecast. */
+  rulesText(s, m, old) {
+    const b = this.boxState; if (this.mode !== "elysium") return null; if (!b) return old?.page?.rules ?? null;
+    const gain = max(BigInt(b.targetBps) / BigInt(s.leverage), 20n), at = s.size && m ? ceilDiv(s.cost * 10_000_000_000n * (10_000n + gain), s.size * 10_000n) : null;
+    return {
+      take: b.targetBps ? `sells ${pct(b.partBps)} of the long at ${pct(b.targetBps)} gain on the fees in it, ${pct(gain)} on the price${at ? `, so from about ${wire(roundPrice(at, m.szDecimals, true))}` : ""}. After a sale the price has to rise as much again` : "off",
+      brake: b.brakeBps ? `${s.leverage === 1 ? "has no effect at 1x" : `sells a part, also at a loss, when the way to liquidation is under ${pct(b.brakeBps)} of a fresh long's`}. May add ${dollars(b.marginAllowance)} of margin` : "off",
+    };
+  }
+
   /** What the page and `status` show. Plain numbers as text; nothing secret is in here. */
   refresh(s) {
     const m = this.m?.coin === s.market ? this.m : null, unspent = unspentOf(s), old = s.view;
@@ -384,6 +426,7 @@ export class Engine {
         size: wire(s.size), entry: s.size ? wire((s.cost * 10_000_000_000n) / s.size / 1_000_000n * 1_000_000n) : null, mark: mark === null ? null : wire(mark),
         value: value === null ? null : dollars(value), profit: profit === null ? null : dollars(profit), profitSign: profit === null ? 0 : profit > 0n ? 1 : profit < 0n ? -1 : 0,
         tradingFees: dollars(s.buyFees), funding: dollars(s.funding), closedResult: dollars(s.realised), limit: dollars(this.cfg.maxLong),
+        rules: this.rulesText(s, m, old),
         waiting: Boolean(s.pending), closing: s.closing, halted: s.halted, note: s.note, problem: s.problem,
         trades: s.trades.slice(-10).reverse().map((t) => ({ time: t.time, kind: t.kind, size: wire(t.size), price: wire(t.price), dollars: dollars(t.dollars) })),
       },

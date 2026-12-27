@@ -42,7 +42,7 @@ Other commands: `node cli.js help`. `status`, `add-fees 12` (dry run only), `lev
 
 ## Two ways to send real test orders
 
-- `--elysium`: through your own contract on Elysium's testnet. The bot's key can only buy, within the limits you set in the contract.
+- `--elysium`: through your own contract on Elysium's testnet. The bot's key can buy within the limits you set in the contract, and sell only by a rule you switched on there.
 - `--testnet`: straight to Hyperliquid with an agent key. Simpler, but that key can trade anything on the account.
 
 ## A first order through a contract on Elysium's testnet (you do this)
@@ -126,9 +126,9 @@ counts once. Your own deposits never count, nor trips from before the ledger was
 
 | Who | What |
 |---|---|
-| Bot | Buy the one market: at once or not at all, $10 or more, at most 1% over the mark price, only while mark and oracle are within 2% and the data is under 5 seconds old, only at your leverage and isolated. One order at a time. |
-| You | Leverage 1 to 5, pause, close, another bot, and the allowance: dollars of **orders** the bot may send in all (not of fees: $100 of fees at 5x are $500 of orders). An order that is not filled uses it up too. |
-| Nobody | Move money. There is no function for it. Another chain than 99801 is refused. |
+| Bot | Sell by a rule you switched on, and add margin while the brake acts. Buy the one market: at once or not at all, $10 or more, at most 1% over the mark price, only while mark and oracle are within 2% and the data is under 5 seconds old, only at your leverage and isolated. One order at a time. |
+| You | Leverage 1 to 5, pause, close, the two rules, another bot, and the allowance: dollars of **orders** the bot may send in all (not of fees: $100 of fees at 5x are $500 of orders). An order that is not filled uses it up too. |
+| Nobody | Move money out of the account. There is no function for it. Another chain than 99801 is refused. |
 
 - Each buy has a number and the contract takes it once, so a repeated transaction cannot buy twice. Every order expires within 30 seconds.
 - **A transaction that went through is not a filled order.** The bot reads the order (by its id) and the position from Elysium's view of HyperCore and
@@ -141,6 +141,43 @@ counts once. Your own deposits never count, nor trips from before the ledger was
 - What was seen on the live testnet and what only in tests: `node contracts/live-check.mjs` asks the real system contracts what they would say to this
   contract (after `forge build` in `contracts/`; nothing is sent). The first real order
   went through on 2026-12-26: 0.00024 BTC, the same on Elysium and on Hyperliquid.
+
+### Your rules: take profit and safety brake
+
+Both are off until you switch them on in the contract with your wallet. The bot only decides when to look. The contract works out from HyperCore's own numbers whether
+a sale is allowed, how much, and the lowest price. Every sale is reduce-only. Neither rule promises a better result than doing nothing: that depends on the prices to come.
+
+- **Take profit:** `setTakeProfit(uint32 targetBps, uint16 partBps)`. The target is the gain on the margin put in, as Hyperliquid shows it: at 2x, 2000 (20%) is a
+  price 10% over the average entry. The part is how much of the long is sold, 10000 = all. You choose both; there is no recommended value. It never sells
+  below your target, so never at a loss. After a sale the price has to rise by the same gain again.
+- **Safety brake:** `setBrake(uint16 brakeBps, uint256 dollars)`. It acts while the distance to liquidation is under this part of a fresh long's distance (6700 = 67%).
+  It sells down to the size your leverage allows for what is left. **This one can sell at a loss. That is what it is for.** At 1x it does nothing.
+  The exchange frees the margin of what is sold, so a sale alone does not move the liquidation price. The bot then adds free money of the account to the long as margin,
+  never more than a fresh long would have and never more than `dollars` in all. It cannot take margin out.
+- (0, 0) switches a rule off. Pausing with your wallet (`pause()`) stops the rules too. Pausing the bot on its page stops only the buying.
+- A sale under $10 is refused by Hyperliquid, unless it is the whole long. So a part of a small long may be too small to sell.
+- The brake needs the bot, Elysium and buyers. In a fast fall the exchange can still be quicker.
+
+### Profit comes home by itself: the home account
+
+`contracts/src/HomeAccount.sol`, one per owner, at the same address on both chains. It is optional and has to be chosen **before** the first long.
+
+An agent key can trade but not withdraw, so from an ordinary account the way home takes your signature every time. Here a small contract *is* the Hyperliquid account. It can
+ask for a withdrawal by itself, but only to itself, then send it only to itself on Elysium, and there put it only into the vault, as shares of your fee box.
+
+    node cli.js home --elysium     prints the steps to deploy it; afterwards shows the profit and where it is
+
+- **Only realised profit goes home:** all that is in the account, with open longs at what they cost, minus every dollar of fees that came in and minus what you say you put in
+  yourself (`setKept`). So the fees stay for the long, and earlier losses, trading fees and funding are made good first. A gift to the account counts as profit.
+- The bot can only say "now", for each of the three steps. It names no receiver and no price. The bot pays the gas.
+- **What you give up:** the account is a contract, so you cannot log in with it on Hyperliquid's website. With your wallet you call `core` (move money in or out),
+  `close` (sell) and `exit` (take tokens from the contract) instead. They need no bot, vault or bridge. If you lose your wallet's key, all of it is lost.
+- **On the testnet fees cannot reach a new home account.** Circle's testnet passes a deposit on only to addresses that also exist on Hyperliquid's mainnet. For all others the money is
+  gone without an error (seen by us, and in Circle's documentation under "Testnet recipient address limitations"). So the road hands nothing to a home account until you
+  have sent a small deposit through Circle's contract, seen it arrive, and said so with `setProven(true)` on the road, on HyperEVM. Until then the fees wait and `exit` returns them.
+- It goes home from $1 (`setLeast`). The vault takes USDC alone only up to a fifth of its size a day, so a large amount goes in parts.
+- The vault's price must be fresh, the pool near it, the second price key must agree, and the shares must be worth the money within 1.5%. Otherwise the USDC waits in the contract.
+- What we measured on the testnet on 2026-12-27: Hyperliquid to HyperEVM half a second and $0.002, HyperEVM to Elysium 73 seconds, the vault one transaction. Mainnet was not tried.
 
 ## A first real testnet order without a contract (you do this)
 
@@ -161,7 +198,7 @@ counts once. Your own deposits never count, nor trips from before the ledger was
 ## How it works
 
 - `rules.js` decides, with whole numbers only. `engine.js` does it. `sign.js` signs. `exchange.js` talks to the testnet. `paper.js` is
-  the pretend account. `store.js` is the ledger on disk. `elysium.js` talks to the contract. `road.js` carries the USDC and counts what arrived. `fees.js` collects from the vault. `server.js` and `page/` are the page.
+  the pretend account. `store.js` is the ledger on disk. `elysium.js` talks to the contract. `road.js` carries the USDC and counts what arrived. `fees.js` collects from the vault. `home.js` brings the profit back. `server.js` and `page/` are the page.
 - Pretend income (dry run): `depositUsd` x `assumedYearlyPct`, times `--speed`. It only grows while the bot runs.
 - Never twice: an order is written to disk with its own id before it is sent once. Afterwards the exchange is asked what became of it.
   An order nobody knows is given up only when its expiry has long passed.
@@ -169,15 +206,17 @@ counts once. Your own deposits never count, nor trips from before the ledger was
 - Buying stops when `maxFeesInLongUsd` of fees are in the long (at most $1,000). This limits the fees, which are what can be lost, not
   the size: $100 of fees at 5x is a long of about $500. The old name `maxLongUsd` still works.
 - Close sells everything the bot bought, reduce-only, and pauses the bot. Without buyers within `closeSlippageBps` it keeps trying.
-  What a sale brings stays on the account and is not used for new longs.
+  What your own close brings stays on the account and is not used for new longs. After a sale by a rule, the fees that were in the sold part may buy again,
+  less what was lost; the profit may go home.
 - One bot per user; each needs its own agent key.
 - The page is served to this computer only. Its buttons check Host, Origin and a header of their own, so other websites cannot press them.
 
 ## Not solved
 
 - Nothing here is audited, and nothing is made for real money. Mainnet needs other addresses, a wait of about 24 hours per trip, and its own review.
-- There is no Pactolus vault on the testnet. The box is tested against the real vault on a local copy of mainnet, not with a live one.
-- What a sale of the long brings stays on Hyperliquid. Nothing carries it back to Elysium.
+- There is no public Pactolus vault on the testnet. We tried the box with a small one of our own there, and against the real vault on a local copy of mainnet.
+- From an ordinary account nothing carries the money of a sale back to Elysium. Only a home account does, and on the testnet that one cannot get fees (see above).
+- Hyperliquid's approval of an agent runs out after some months. Then the long cannot be sold through Elysium until you approve it again.
 - A credit is matched by sender, receiver, amount and time, because Circle's credits carry no number of ours.
 
 ## Tests

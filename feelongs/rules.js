@@ -158,7 +158,10 @@ export function accrue({ carry }, { deposit, aprBps, speed }, ms) {
   return { add: num / den, carry: num % den };
 }
 
-/** Adds the fills of one finished order to the books. "backstop": the exchange's liquidator took the long over, and with it all of
+/** Adds the fills of one finished order to the books. "take" and "brake" are the bot's own sales by the owner's rules: what the sold part
+ *  was paid with is unspent again and buys the next piece, so the fees stay in the long. Only what is above it counts as profit. Its
+ *  share of funding and of both trading fees comes off first, a loss is missing from the unspent fees (s.hole), and a later profit
+ *  fills that hole first, like HomeAccount.sol does it. "backstop": the exchange's liquidator took the long over, and with it all of
  *  its margin, whatever price the fill shows. s.margin: fees in the long; s.cost: what the long was bought for. */
 export function book(s, kind, fills) {
   const o = { ...s, sold: 0n };
@@ -173,6 +176,11 @@ export function book(s, kind, fills) {
       const part = share(o.cost), feePart = share(o.buyFees), marginPart = share(o.margin), value = worth(f.sz, f.px);
       if (kind === "backstop") { o.funding -= share(o.funding); o.realised -= marginPart + feePart; }   // funding was paid out of the margin
       else { o.sold += value; o.realised += value - f.fee - part - feePart; }
+      if (kind === "take" || kind === "brake") {
+        const funding = share(o.funding), net = value - f.fee - part - feePart - funding, hole = o.hole ?? 0n; o.funding -= funding; o.realised -= funding;
+        const back = net < 0n ? max(net, -(marginPart + feePart)) : min(net, hole);
+        o.hole = hole - back; o.spent -= marginPart + feePart + back;
+      }
       o.size -= f.sz; o.cost -= part; o.margin -= marginPart; o.buyFees -= feePart;
     }
   }
@@ -190,12 +198,16 @@ export function readConfig(raw) {
   if (maxLong > LIMITS.maxLong) throw new Error(`config: maxFeesInLongUsd can be at most ${dollars(LIMITS.maxLong)}`);
   if (!Array.isArray(raw.users) || !raw.users.length) throw new Error("config: no users");
   const users = raw.users.map((u) => {
-    for (const k of Object.keys(u)) if (!["id", "address", "box", "feeBox", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);
+    for (const k of Object.keys(u)) if (!["id", "address", "home", "box", "feeBox", "depositUsd", "assumedYearlyPct"].includes(k)) throw new Error(`config: unknown user setting ${k}`);
     if (!/^[a-z0-9_-]{1,32}$/.test(u.id)) throw new Error("config: a user id is made of a-z, 0-9, - and _");
     if (u.address && !/^0x[0-9a-fA-F]{40}$/.test(u.address)) throw new Error("config: address must be 0x and 40 characters");
+    if (u.home && !/^0x[0-9a-fA-F]{40}$/.test(u.home)) throw new Error("config: home must be 0x and 40 characters");
+    if (u.home && !u.address) throw new Error("config: home needs address too, the wallet that owns it");
     if (u.box && !/^0x[0-9a-fA-F]{40}$/.test(u.box)) throw new Error("config: box must be 0x and 40 characters");
     if (u.feeBox && !/^0x[0-9a-fA-F]{40}$/.test(u.feeBox)) throw new Error("config: feeBox must be 0x and 40 characters");
-    return { id: u.id, address: (u.address ?? "").toLowerCase(), box: (u.box ?? "").toLowerCase(), feeBox: (u.feeBox ?? "").toLowerCase(), deposit: usd(u.depositUsd), aprBps: parseAmount(u.assumedYearlyPct, 2) };
+    const owner = (u.address ?? "").toLowerCase(), home = (u.home ?? "").toLowerCase();
+    // address: the Hyperliquid account that trades. With a HomeAccount that is the contract, and the wallet only owns it.
+    return { id: u.id, owner, home, address: home || owner, box: (u.box ?? "").toLowerCase(), feeBox: (u.feeBox ?? "").toLowerCase(), deposit: usd(u.depositUsd), aprBps: parseAmount(u.assumedYearlyPct, 2) };
   });
   if (new Set(users.map((u) => u.id)).size !== users.length) throw new Error("config: two users with one id");
   return {

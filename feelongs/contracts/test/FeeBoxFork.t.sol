@@ -10,7 +10,7 @@ import {FeeRoad, IERC20} from "../src/FeeRoad.sol";
 /// Pretended: the test signs as the vault's keeper and its second key, trades the pool, and calls the chain 99801, because box and
 /// road refuse any other. FeeBox itself differs in one thing only: mainnet's USDC address.
 contract LiveBox is FeeBox {
-    constructor(address o, address v, address b) FeeBox(o, v, b) {}
+    constructor(address o, address v, address b, address a) FeeBox(o, v, b, a) {}
 
     function _usdc() internal pure override returns (address) {
         return 0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65;
@@ -160,11 +160,11 @@ contract FeeBoxLiveTest is Test {
         vm.startPrank(who);
         IERC20(USDC).approve(address(V), a1);
         (shares,,) = V.deposit{value: a0}(a0, a1, 0, who);
-        box = new LiveBox(who, address(V), bot);
+        box = new LiveBox(who, address(V), bot, who);
         V.approve(address(box), shares);
         box.park(shares);
         vm.stopPrank();
-        (bool ok,) = DEPLOYER.call(abi.encodePacked(bytes32(0), type(FeeRoad).creationCode, abi.encode(who)));
+        (bool ok,) = DEPLOYER.call(abi.encodePacked(bytes32(0), type(FeeRoad).creationCode, abi.encode(who, who)));
         assertTrue(ok && box.road().code.length > 0);
         assertEq(FeeRoad(box.road()).account(), who);
     }

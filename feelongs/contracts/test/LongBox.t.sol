@@ -30,7 +30,7 @@ contract LongBoxTest is Test {
         core.set(now_, false);
         prices(495_000, 495_000);
         position(0, 1, true);
-        box = new LongBox(owner, ACCOUNT, bot, 3, 5, 100e6);
+        box = new LongBox(owner, ACCOUNT, bot, 3, 5, 40, 100e6);
     }
 
     function prices(uint64 mark, uint64 oracle) internal {
@@ -119,7 +119,7 @@ contract LongBoxTest is Test {
     function test_the_next_buy_waits_until_the_last_one_is_over() public {
         buy();
         core.set(now_ + 15_000, false);
-        no("the last buy is still on its way");
+        no("the last order is still on its way");
         vm.prank(bot);
         box.buy(1, SIZE, PRICE, now_ + 20_000);
     }
@@ -134,7 +134,7 @@ contract LongBoxTest is Test {
         buy();
     }
 
-    /// The bot has two functions, and neither can sell.
+    /// The bot has five functions; the sales are in LongBoxSell.t.sol.
     function test_the_bot_can_do_nothing_else() public {
         bytes[7] memory calls = [
             abi.encodeCall(box.close, (SIZE, PRICE)),
@@ -275,7 +275,7 @@ contract LongBoxTest is Test {
         box.setLeverage(2);
         position(0, 1, true);
         buy();
-        no("the last buy is still on its way");
+        no("the last order is still on its way");
         vm.prank(owner);
         box.setLeverage(2);
         assertEq(box.leverage(), 1);
@@ -373,7 +373,7 @@ contract LongBoxTest is Test {
         vm.assume(id != 99801);
         vm.chainId(id);
         vm.expectRevert(LongBox.WrongChain.selector);
-        new LongBox(owner, ACCOUNT, bot, 3, 5, 100e6);
+        new LongBox(owner, ACCOUNT, bot, 3, 5, 40, 100e6);
         vm.expectRevert(LongBox.WrongChain.selector);
         buy();
         vm.startPrank(owner);

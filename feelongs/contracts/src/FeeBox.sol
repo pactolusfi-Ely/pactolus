@@ -73,8 +73,8 @@ interface IPoolManager {
 ///         What does not fit stays here as HYPE for the next time.
 ///
 ///         THE OWNER takes shares, USDC, HYPE or anything else out at any time, all at once with `leave` or one by one with `take`. That
-///         asks no bot, no price and no open vault. The owner is also the Hyperliquid account the road leads to: one address, so the
-///         two cannot be mixed up. Nobody else has any right here, and nothing can be upgraded.
+///         asks no bot, no price and no open vault. The road leads to the Hyperliquid account named at the start: the owner's wallet or
+///         the owner's HomeAccount. Nobody else has any right here, and nothing can be upgraded.
 contract FeeBox {
     uint256 internal constant ELYSIUM = 99801;
     address internal constant DEPLOYER = 0x4e59b44847b379578588920cA78FbF26c0B4956C; // the usual one for CREATE2
@@ -85,10 +85,12 @@ contract FeeBox {
     uint256 public constant IMPACT_BPS = 100;
     uint24 public constant MAX_POOL_FEE = 10_000; // 1%
 
-    /// @notice Owns everything in here, and is the Hyperliquid account the fees go to.
+    /// @notice Owns everything in here.
     address public immutable owner;
+    /// @notice The Hyperliquid account the fees go to.
+    address public immutable account;
     IVault public immutable vault;
-    /// @notice The owner's FeeRoad. Worked out from its code and the owner, so it cannot be somebody else's.
+    /// @notice The owner's FeeRoad. Worked out from its code, the owner and the account, so it cannot be somebody else's.
     address public immutable road;
     address public immutable usdc;
     IPoolManager internal immutable pool;
@@ -136,17 +138,19 @@ contract FeeBox {
     }
 
     /// @param vault_ a V9 vault of HYPE and USDC on a pool without a hook. Your shares lie in it: check that it is the one you mean.
-    constructor(address owner_, address vault_, address bot_) {
+    constructor(address owner_, address vault_, address bot_, address account_) {
         if (block.chainid != ELYSIUM) revert WrongChain();
-        if (owner_ == address(0) || owner_ == bot_ || _isContract(owner_)) revert BadOwner();
+        if (owner_ == address(0) || owner_ == bot_ || account_ == address(0) || account_ == bot_ || _isContract(owner_)) {
+            revert BadOwner();
+        }
         IVault v = IVault(vault_);
         address usdc_ = _usdc();
         if (v.currency0() != address(0) || v.currency1() != usdc_ || v.hooks() != address(0) || v.fee() > MAX_POOL_FEE) {
             revert BadVault();
         }
-        (owner, vault, bot, usdc) = (owner_, v, bot_, usdc_);
+        (owner, vault, bot, usdc, account) = (owner_, v, bot_, usdc_, account_);
         (pool, poolFee, tickSpacing) = (IPoolManager(v.poolManager()), v.fee(), v.tickSpacing());
-        bytes32 code = keccak256(abi.encodePacked(type(FeeRoad).creationCode, abi.encode(owner_)));
+        bytes32 code = keccak256(abi.encodePacked(type(FeeRoad).creationCode, abi.encode(owner_, account_)));
         road = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", DEPLOYER, bytes32(0), code)))));
         v.setIncomeMode(true);
         emit BotSet(bot_);

@@ -72,7 +72,7 @@ way("no answer at every transaction: the fees are taken once", async (w) => {
 });
 way("two users: each one's fees go to their own account, also when both are carried at the same time", async (w) => {
   const [a, b] = await w.vaults(WHO, others), ra = w.start(), rb = w.start({ account: others }); await w.hyper.exists(true, others); await w.earn(6);
-  await assert.rejects(w.fees(ra, b).step(), /belongs to another account/); await carry({ road: ra, fees: w.fees(ra, a) }); assert.equal(await w.shares(b), 10n ** 21n); await w.boxDo(others, b, "leave", [others]);
+  await assert.rejects(w.fees(ra, b).step(), /belongs to somebody else/); await carry({ road: ra, fees: w.fees(ra, a) }); assert.equal(await w.shares(b), 10n ** 21n); await w.boxDo(others, b, "leave", [others]);
   await w.earn(8); const x = await carry({ road: rb, fees: w.fees(rb, b) }); assert.equal(x.onElysium, 0n); assert.equal(x.waiting.length, 0); await w.confirm(); await Promise.all([carry({ road: ra, fees: w.fees(ra, a) }), rb.look()]); await w.confirm(); await carry({ road: ra, fees: w.fees(ra, a) });
   assert.equal(await w.credited(), usd("6") + usd("7.952")); assert.notEqual(ra.address, rb.address);
 });

@@ -8,6 +8,7 @@ import { generatePrivateKey } from "viem/accounts";
 import { Client, testnetOnly } from "./exchange.js";
 import { ElysiumClient, RPC } from "./elysium.js";
 import { Fees, carry, feesText } from "./fees.js";
+import { Home, homeOf, homeText } from "./home.js";
 import { Arrivals, Chain, HYPER_RPC, MIN_TRIP, Road, roadOf, roadText } from "./road.js";
 import { Engine } from "./engine.js";
 import { MARKETS, readConfig } from "./rules.js";
@@ -33,11 +34,13 @@ const HELP = `Fee-funded longs. PLAY MONEY, Hyperliquid testnet.
   node cli.js fee-box 0x.. how to deploy the box that holds your shares of that vault (with --elysium)
   node cli.js fees         your fee box and the new fees in it (with --elysium)
   node cli.js road         where USDC for your Hyperliquid account is on its way from Elysium (with --elysium)
-  node cli.js move         collect the fees and carry them one step on, or keep going for a while with --seconds 1500 (with --elysium)
+  node cli.js home         the account whose profit comes home by itself: how to deploy it, then how
+                           much profit there is and where (with --elysium)
+  node cli.js move         collect the fees and carry them (and profit) one step on, or keep going for a while with --seconds 1500 (with --elysium)
 
   --elysium      real orders on the testnet with test money, sent through your own contract on
-                 Elysium's testnet. The bot can only buy; leverage, close and allowance are set
-                 in the contract, by you (see README.md)
+                 Elysium's testnet. The bot can buy, and sell only by the rules you set there; leverage,
+                 close and allowance are set in the contract, by you (see README.md)
   --testnet      real orders on the testnet with test money. Without it: a dry run with live
                  testnet prices and pretend fills, no key needed
   --market BTC   HYPE or BTC. It is remembered; the first time config.json says which.
@@ -74,6 +77,7 @@ function lines(s, paused) {
     `Liquidation      ${p.size === "0" ? "no long open" : p.liquidation === "none" ? "no such price" : `at about ${p.liquidation ?? "-"}, ${p.liquidationFall ?? "-"} below the price now. All fees in the long can be lost`}`,
     `Profit or loss   ${p.profit ?? "-"} open, ${p.closedResult} from closed longs`,
     `Costs            ${p.tradingFees} trading fees and ${p.funding} funding, both counted above`,
+    ...(p.rules ? [`Take profit      ${p.rules.take}`, `Safety brake     ${p.rules.brake}`] : []),
     `State            ${p.halted ? "STOPPED" : p.closing ? "closing" : paused ? "paused" : "running when started"}. ${p.note}${p.problem ? ` Problem: ${p.problem}` : ""}`,
     `As of            ${new Date(s.view.time).toISOString()}`,
   ].join("\n");
@@ -88,7 +92,7 @@ function loadKey(path) {
 export async function main(argv, { dir = join(HERE, "data"), out = console.log } = {}) {
   const o = readArgs(argv), [cmd = "help", arg] = o.words;
   if (cmd === "help") return out(HELP);
-  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent", "road", "move", "fees", "fee-box"].includes(cmd) || o.words.length > (["add-fees", "leverage", "fee-box"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
+  if (!["run", "status", "add-fees", "pause", "resume", "close", "leverage", "new-agent", "box", "agent", "road", "move", "fees", "fee-box", "home"].includes(cmd) || o.words.length > (["add-fees", "leverage", "fee-box"].includes(cmd) ? 2 : 1)) throw new Error(`Unknown command. See: node cli.js help`);
   const raw = JSON.parse(readFileSync(join(HERE, "config.json"), "utf8"));
   const mode = o.elysium ? "elysium" : o.testnet ? "testnet" : "dry";
   const plain = readConfig(raw), url = testnetOnly(plain.exchange), user = o.user ? plain.users.find((u) => u.id === o.user) : plain.users[0];
@@ -112,37 +116,43 @@ export async function main(argv, { dir = join(HERE, "data"), out = console.log }
   if (cmd === "box") {
     const { universe } = (await new Client({ url }).info({ type: "metaAndAssetCtxs" }))[0], asset = universe.findIndex((x) => x.name === cfg.market), bot = loadKey(keyFile).address;
     if (asset < 0) throw new Error(`The testnet has no ${cfg.market} perp.`);
-    const me = user.address || "0x...";
-    return out(`Your contract for ${cfg.market} on Elysium's testnet. OWNER is the wallet that may set, pause and close it, ACCOUNT the one that trades.\n\n  OWNER=${me} ACCOUNT=${me} BOT=${bot} \\\n    ASSET=${asset} SZ_DECIMALS=${universe[asset].szDecimals} ALLOWANCE_USD=100 contracts/deploy.sh --broadcast --interactive`);
+    const me = user.owner || "0x...", account = user.address || me;
+    return out(`Your contract for ${cfg.market} on Elysium's testnet. OWNER is the wallet that may set, pause and close it, ACCOUNT the one that trades.\n\n  OWNER=${me} ACCOUNT=${account} BOT=${bot} \\\n    ASSET=${asset} SZ_DECIMALS=${universe[asset].szDecimals} MAX_LEVERAGE=${universe[asset].maxLeverage} ALLOWANCE_USD=100 contracts/deploy.sh --broadcast --interactive`);
   }
-  if (cmd === "agent") { const who = await elysium().agent(); return out(who ? `This address signs for your contract. It can trade on your account but not withdraw:\n${who}` : "No answer yet. Call ask() in your contract, wait a minute, and try again. See README.md."); }
+  if (cmd === "agent") { const who = await elysium().agent(); return out(who ? `This address signs for your contract. It can trade on your account but not withdraw:\n${who}${user.home ? `\n\nThe account is your home account, so approve it there, on HyperEVM:\n  cast send ${user.home} "approveAgent(address,string)" ${who} box --rpc-url ${HYPER_RPC} --interactive` : ""}` : "No answer yet. Call ask() in your contract, wait a minute, and try again. See README.md."); }
 
   const roadAt = (bot, say) => {
-    const road = new Road({ elysium: new Chain({ rpc: RPC, id: 99801, bot }), hyper: new Chain({ rpc: HYPER_RPC, id: 998, bot }), api: new Client({ url }), account: user.address, log: say });
-    return { road, fees: user.feeBox ? new Fees({ road, box: user.feeBox, log: say }) : null };
+    const road = new Road({ elysium: new Chain({ rpc: RPC, id: 99801, bot }), hyper: new Chain({ rpc: HYPER_RPC, id: 998, bot }), api: new Client({ url }), account: user.address, owner: user.owner, log: say });
+    return { road, fees: user.feeBox ? new Fees({ road, box: user.feeBox, log: say }) : null, home: user.home ? new Home({ road, log: say }) : null };
   };
-  if (["road", "move", "fees", "fee-box"].includes(cmd) && mode !== "elysium") throw new Error("The road starts on Elysium: add --elysium.");
+  if (["road", "move", "fees", "fee-box", "home"].includes(cmd) && mode !== "elysium") throw new Error("The road starts on Elysium: add --elysium.");
   if (cmd === "fee-box") {
     if (!/^0x[0-9a-fA-F]{40}$/.test(arg ?? "") || !user.address) throw new Error("Give the vault's address, and put your account (address) into config.json first.");
-    return out(`Your fee box on Elysium's testnet. OWNER owns the shares in it and is the Hyperliquid account the fees go to.\nIts road will be ${roadOf(user.address)}\n\n  OWNER=${user.address} VAULT=${arg} BOT=${loadKey(keyFile).address} contracts/deploy-fees.sh --broadcast --interactive`);
+    return out(`Your fee box on Elysium's testnet. OWNER owns the shares in it, ACCOUNT is the Hyperliquid account the fees go to.\nIts road will be ${roadOf(user.owner, user.address)}\n\n  OWNER=${user.owner} ACCOUNT=${user.address} VAULT=${arg} BOT=${loadKey(keyFile).address} contracts/deploy-fees.sh --broadcast --interactive`);
   }
   if (cmd === "fees") { const { fees } = roadAt(null); if (!fees) throw new Error("Put your fee box (feeBox) into config.json first. See: node cli.js fee-box"); return out(feesText(await fees.look())); }
+  if (cmd === "home") {
+    if (user.home) return out(homeText(await roadAt(null).home.look()));
+    if (!user.owner) throw new Error("Put your wallet (address) into config.json first.");
+    const { universe } = (await new Client({ url }).info({ type: "metaAndAssetCtxs" }))[0], assets = ["BTC", "ETH", "HYPE"].map((c) => universe.findIndex((x) => x.name === c)).filter((n) => n >= 0).sort((a, b) => a - b), bot = loadKey(keyFile).address;
+    return out(`Your home account. It will be at the same address on both chains:\n${homeOf(user.owner, bot, assets)}\n\n1. Send it 1.10 test USDC on Hyperliquid (1 of it is Hyperliquid's fee for a new account). This must come first.\n2. OWNER=${user.owner} BOT=${bot} ASSETS="[${assets.join(",")}]" contracts/deploy-home.sh --interactive\n3. Put the address into home in config.json. A box, road and fee box from before belong to your old account: make new ones.\n4. Before fees can go to it: send a small deposit through Circle's contract, see it arrive, then call setProven(true) on the road. README, "Profit comes home by itself".`);
+  }
   if (cmd === "road") return out(roadText(await roadAt(null).road.look()));
 
   let logged = "";
   const log = (t) => { logged = t; out(`${new Date().toISOString().slice(11, 19)}  ${t}`); };
   const make = (trades) => {
     const client = mode === "elysium" ? elysium() : mode === "testnet" ? new Client({ url, account: trades ? loadKey(keyFile) : null }) : new PaperClient(new Client({ url }), new PaperAccount({ file: join(dir, `${mode}-${user.id}.exchange.json`) }));
-    const arrivals = mode === "dry" || !user.address ? null : new Arrivals({ hyper: new Chain({ rpc: HYPER_RPC, id: 998 }), api: new Client({ url }), account: user.address, cacheMs: 30_000 });
+    const arrivals = mode === "dry" || !user.address ? null : new Arrivals({ hyper: new Chain({ rpc: HYPER_RPC, id: 998 }), api: new Client({ url }), account: user.address, owner: user.owner, cacheMs: 30_000 });
     return new Engine({ store, client, arrivals, cfg, user, mode, speed: BigInt(o.speed ?? 1), log });
   };
   if (cmd === "move") {
-    const say = (t) => out(`${new Date().toISOString().slice(11, 19)}  ${t}`), { road, fees } = roadAt(loadKey(keyFile), say);
+    const say = (t) => out(`${new Date().toISOString().slice(11, 19)}  ${t}`), { road, fees, home } = roadAt(loadKey(keyFile), say);
     await make(false).begin();                                 // the ledger must know which trips are new
     // The ledger's lock: the same key sends the orders, and two transactions at once would get in each other's way.
     for (const end = Date.now() + Number(o.seconds ?? 0) * 1000; ;) {
-      let r = null; try { r = await store.locked(() => carry({ road, fees })); } catch (e) { if (!o.seconds) throw e; say(`problem: ${String(e.message).slice(0, 200)}`); }
-      if (r && !r.waiting.length && r.onHyperEvm === 0n && r.onElysium < MIN_TRIP || Date.now() + 20_000 > end) { await make(false).begin(); return out(`\n${fees?.note ? `${fees.note}\n` : ""}${roadText(r ?? await road.look())}`); }
+      let r = null; try { r = await store.locked(() => carry({ road, fees, home })); } catch (e) { if (!o.seconds) throw e; say(`problem: ${String(e.message).slice(0, 200)}`); }
+      if (r && !r.waiting.length && r.onHyperEvm === 0n && r.onElysium < MIN_TRIP || Date.now() + 20_000 > end) { await make(false).begin(); return out(`\n${[fees?.note, home?.note].filter(Boolean).map((t) => `${t}\n`).join("")}${roadText(r ?? await road.look())}${home ? `\n\n${homeText(await home.look())}` : ""}`); }
       await sleep(20_000);
     }
   }
@@ -167,14 +177,14 @@ export async function main(argv, { dir = join(HERE, "data"), out = console.log }
   const status = () => { const s = store.load(); return { page: s?.view?.page ?? null, time: s?.view?.time ?? null, paused: store.paused, closeAsked: store.closeAsked }; };
   const server = o["no-page"] ? null : await serve({ port: Number(o.port ?? 4317), status, actions: { pause: () => store.pause(), resume: async () => { await engine.resume(); wake(); }, close: () => { store.askClose(); wake(); }, leverage: ({ leverage, confirm }) => engine.setLeverage(leverage, confirm === leverage) } });
   out(`PLAY MONEY, Hyperliquid testnet. ${mode === "dry" ? "Dry run: live testnet prices, pretend fills, no key." : mode === "elysium" ? "Real orders with TEST money, through your contract on Elysium's testnet." : "Real orders with TEST money."}${server ? `\nPage: http://127.0.0.1:${server.address().port}   Stop: Ctrl+C` : ""}`);
-  const way = mode === "elysium" && user.feeBox ? roadAt(loadKey(keyFile), log) : null; let next = 0, trouble = "";
+  const way = mode === "elysium" && (user.feeBox || user.home) ? roadAt(loadKey(keyFile), log) : null; let next = 0, trouble = "";
   const until = o.seconds ? Date.now() + Number(o.seconds) * 1000 : Infinity;
   for (let said = ""; !over && Date.now() < until;) {
     // A ledger that cannot be read or written ends the program: looking away would be worse
     const s = await engine.tick(), now = `${s.note}${s.problem ? ` (${s.problem})` : ""}`;
     if (now !== said && now !== logged) log(now);
     said = now;
-    if (way && !over && Date.now() >= next) {                  // once a minute: fees into the road, and what is on the road one step on
+    if (way && !over && Date.now() >= next) {                  // once a minute: fees into the road, what is on the road one step on, and profit one step home
       next = Date.now() + 60_000; let t = ""; try { await store.locked(() => carry(way)); } catch (e) { t = String(e?.message ?? e).slice(0, 200); }
       if (t && t !== trouble) log(`fees: ${t}`); trouble = t;
     }

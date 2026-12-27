@@ -4,7 +4,7 @@
 // answer in exchange.js. What counts is read afterwards, from two places that must agree: Elysium's own view of HyperCore
 // (EL1Read) and Hyperliquid's public API. "Unknown" never means "refused".
 
-import { decodeAbiParameters, decodeErrorResult, encodeAbiParameters, encodeFunctionData, decodeFunctionResult, encodePacked, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseEventLogs, recoverAddress } from "viem";
+import { decodeAbiParameters, decodeErrorResult, encodeAbiParameters, encodeFunctionData, decodeFunctionResult, encodePacked, keccak256, numberToHex, padHex, parseAbi, parseAbiParameters, parseEventLogs, recoverAddress, toFunctionSelector } from "viem";
 import { setTimeout as pauseFor } from "node:timers/promises";
 import { e8 } from "./rules.js";
 import { officialAgent } from "./keys.js";
@@ -15,6 +15,9 @@ export const BOX = parseAbi([
   "function state() view returns (address bot, uint32 leverage, bool paused, uint256 allowance, uint64 buys, uint64 closes, uint64 lastDeadline)",
   "function buyCloid(uint64) view returns (uint128)", "function closeAt(uint64) view returns (uint128 cloid, uint64 size, uint64 sentAt, uint64 deadline)",
   "function buy(uint64 number, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)", "function sendLeverage() returns (bytes32)",
+  "function rules() view returns (uint32 targetBps, uint16 partBps, uint16 brakeBps, uint256 marginAllowance, uint64 sells)", "function sellCloid(uint64) view returns (uint128)",
+  "function sellable(bool brake) view returns (uint64 size, uint64 limitPrice)", "function missingMargin() view returns (uint256)",
+  "function sell(uint64 number, bool brake, uint64 size, uint64 limitPrice, uint64 deadline) returns (bytes32)", "function addMargin(uint64 dollars) returns (bytes32)",
   "event Asked(bytes32 intent)", "event Answer(bytes32 indexed intent, uint8 status, uint64 height, uint128 filled, bytes signature)",
   "error WrongChain()", "error NotOwner()", "error NotBot()", "error IsPaused()", "error Refused(string why)", "error NotLive()",
 ]);
@@ -24,7 +27,7 @@ const POSITION = parseAbiParameters("int64, uint64, int64, uint32, bool"), ORDER
 const at = (n) => padHex(numberToHex(n), { size: 20 });
 const MAX_AGE = 5_000n;
 
-/** The reads the box makes in `buy`, declared the way EL1Read wants it: a 32-byte input is its own key, a longer one is cut up. */
+/** The reads the box makes in `buy` and `sell`, declared the way EL1Read wants it: a 32-byte input is its own key, a longer one is cut up. */
 export function buyReads(account, asset) {
   const input = encodeAbiParameters(parseAbiParameters("address, uint32"), [account, asset]).slice(2), word = padHex(numberToHex(asset), { size: 32 });
   const key = (head, data) => `0x${(head + data).padEnd(64, "0")}`;
@@ -33,6 +36,8 @@ export function buyReads(account, asset) {
     { address: DECLARE, storageKeys: [key("0000130040", input.slice(0, 54)), key("0001", input.slice(54, 114)), key("0002", input.slice(114))] },
   ];
 }
+/** `addMargin` also looks at what is free on the account. */
+const marginReads = (account, asset) => [...buyReads(account, asset), { address: at(0x803), storageKeys: [encodeAbiParameters(parseAbiParameters("address"), [account])] }];
 
 const ANSWER_TAG = "0x2a1368862e617d382322c79e0f7c94968164f35d2de33208a35cc4480aa17a4e";
 /** Who signed an answer. The layout was seen on the testnet, it is not published: see the README. */
@@ -65,9 +70,16 @@ export class ElysiumClient {
   async raw(to, data) { return this.ask("eth_call", [{ to, data }, "latest"]); }
   async read(functionName, args = [], to = this.box, abi = BOX) { return decodeFunctionResult({ abi, functionName, data: await this.raw(to, encodeFunctionData({ abi, functionName, args })) }); }
   async state() {
-    const [bot, leverage, paused, allowance, buys, closes, lastDeadline] = await this.read("state");
-    return { bot, leverage, paused, allowance, buys, closes, lastDeadline };
+    const [bot, leverage, paused, allowance, buys, closes, lastDeadline] = await this.read("state"), [targetBps, partBps, brakeBps, marginAllowance, sells] = await this.read("rules");
+    return { bot, leverage, paused, allowance, buys, closes, lastDeadline: Number(lastDeadline), targetBps, partBps, brakeBps, marginAllowance, sells };
   }
+  /** What one of the owner's rules allows now, by the contract's own look at HyperCore, or why nothing. */
+  async #asked(functionName, args = []) {
+    try { return { got: await this.read(functionName, args) }; }
+    catch (e) { let d; try { d = decodeErrorResult({ abi: BOX, data: e.data }); } catch { throw e; } return { no: d.errorName === "Refused" ? d.args[0] : d.errorName }; }
+  }
+  async sellable(brake) { const { got, no } = await this.#asked("sellable", [brake]); return no ? { no } : { size: got[0], limit: got[1] }; }
+  async missingMargin() { const { got, no } = await this.#asked("missingMargin"); return no ? { no } : { dollars: got }; }
   async closeAt(n) { const [cloid, size, sentAt, deadline] = await this.read("closeAt", [BigInt(n)]); return { cloid: padHex(numberToHex(cloid), { size: 16 }), size, sentAt: Number(sentAt) - 5_000, deadline: Number(deadline) }; }
   live() { return this.read("requireLive", [MAX_AGE], CORE, CORE_ABI); }
 
@@ -75,7 +87,8 @@ export class ElysiumClient {
   async check(m) {
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
     await this.chain();
-    if ((await this.ask("eth_getCode", [this.box, "latest"])) === "0x") throw new Error("There is no contract at the box address in config.json.");
+    const code = await this.ask("eth_getCode", [this.box, "latest"]); if (code === "0x") throw new Error("There is no contract at the box address in config.json.");
+    if (!code.includes(toFunctionSelector("rules()").slice(2))) throw new Error("This box is an older one. Close its long there and make a new box, see the README.");
     if (!same(await this.read("account"), this.user)) throw new Error("This box trades for another account than the one in config.json.");
     if ((await this.read("asset")) !== m.asset || (await this.read("toE8")) !== 10n ** BigInt(2 + m.szDecimals)) throw new Error(`This box is not made for ${m.coin}.`);
     if (!this.#bot || !same((await this.state()).bot, this.#bot.address)) throw new Error("This bot's key is not the one the box allows. Use setBot, see the README.");
@@ -132,22 +145,24 @@ export class ElysiumClient {
     }
     if (known) return wait("Hyperliquid does not show the order yet.");
     if (now <= BigInt(p.expires)) return a;                    // the engine waits anyway
-    if (p.number !== undefined && (await this.state()).buys <= BigInt(p.number)) return a;   // the transaction never went in, and now it is too late for it
+    if (p.number !== undefined && (await this.state())[p.kind === "buy" ? "buys" : "sells"] <= BigInt(p.number)) return a;   // the transaction never went in, and now it is too late for it
     if (!covered) return now > BigInt(p.expires + 600_000) ? a : wait("Elysium's records do not go back far enough. Waiting longer.");
     // Its view of orders can lag behind the time `now` belongs to. A block takes about 0.1 s; three times that is counted, to be safe.
     const behind = top > height ? (top - height) * 300n : 0n;
     return now - behind > BigInt(p.expires) ? a : wait("Elysium has not looked far enough yet.");
   }
 
-  /** Number and id of the next buy. The box takes each number once, so a repeated transaction cannot buy again. */
-  async next() { const { buys } = await this.state(); return { number: Number(buys), cloid: padHex(numberToHex(await this.read("buyCloid", [buys])), { size: 16 }) }; }
+  /** Number and id of the next buy, or of the next sale. The box takes each number once, so a repeated transaction cannot trade again. */
+  async next(kind = "buy") { const b = await this.state(), n = kind === "buy" ? b.buys : b.sells; return { number: Number(n), cloid: padHex(numberToHex(await this.read(kind === "buy" ? "buyCloid" : "sellCloid", [n])), { size: 16 }) }; }
 
   async act(action, _nonce, expiresAfter) {
     if (action.type === "updateLeverage") return this.#send("sendLeverage", [], []);
-    const o = action.orders?.[0];
-    if (action.type !== "order" || action.orders.length !== 1 || !o.b || o.r) throw unsent("The bot can only buy.");
-    const { number, cloid } = await this.next().catch((e) => { throw unsent(e.message); });
-    if (cloid !== o.c) throw unsent("The box is at another buy already.");
+    if (action.type === "addMargin") return this.#send("addMargin", [action.dollars], marginReads(this.user, action.asset));
+    const o = action.orders?.[0], rule = ["take", "brake"].includes(action.rule);
+    if (action.type !== "order" || action.orders.length !== 1 || (rule ? o.b || !o.r : !o.b || o.r)) throw unsent("The bot can only buy, and sell by the owner's rules.");
+    const { number, cloid } = await this.next(rule ? action.rule : "buy").catch((e) => { throw unsent(e.message); });
+    if (cloid !== o.c) throw unsent("The box is at another order already.");
+    if (rule) return this.#send("sell", [BigInt(number), action.rule === "brake", e8(o.s), e8(o.p), BigInt(expiresAfter)], buyReads(this.user, o.a));
     return this.#send("buy", [BigInt(number), e8(o.s), e8(o.p), BigInt(expiresAfter)], buyReads(this.user, o.a));
   }
   async #send(functionName, args, accessList) {

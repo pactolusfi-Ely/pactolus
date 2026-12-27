@@ -9,7 +9,7 @@ import { decodeAbiParameters, decodeEventLog, encodeAbiParameters, encodeDeployD
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { Client } from "../exchange.js";
 import { ElysiumClient } from "../elysium.js";
-import { e8, wire } from "../rules.js";
+import { e8, usd, wire } from "../rules.js";
 import { USER, world } from "./fake.js";
 
 const env = { ...process.env, PATH: `${process.env.PATH}:${homedir()}/.foundry/bin` }, dir = fileURLToPath(new URL("../contracts/", import.meta.url));
@@ -37,7 +37,9 @@ export async function elysium(o) {
     await code(0xe15, constant(encodeAbiParameters(parseAbiParameters("uint64, uint64"), [HEIGHT, BigInt(w.t)])));
     await code(0x806, constant(encodeAbiParameters(parseAbiParameters("uint64"), [e8(w.market.mark) / 10_000n])));
     await code(0x807, constant(encodeAbiParameters(parseAbiParameters("uint64"), [e8(w.market.oracle) / 10_000n])));
-    await code(0x813, constant(encodeAbiParameters(parseAbiParameters("int64, uint64, int64, uint32, bool"), [size, 0n, 0n, l.value, l.type === "isolated"])));
+    const p = w.paper.s.pos.HYPE ?? {};
+    await code(0x813, constant(encodeAbiParameters(parseAbiParameters("int64, uint64, int64, uint32, bool"), [size, p.cost ?? 0n, p.raw ?? 0n, l.value, l.type === "isolated"])));
+    await code(0x803, constant(encodeAbiParameters(parseAbiParameters("uint64"), [usd(w.withdrawable())])));
   }
   w.core = { hide: 0, since: 0n, behind: 0n };                 // how Elysium's record of orders misbehaves
   function orderByCloid(data) {
@@ -61,6 +63,10 @@ export async function elysium(o) {
   function carry(p) {
     const body = `0x${p.slice(10)}`, kind = p.slice(0, 10);
     if (kind === "0x01010001") { const [asset, isCross, leverage] = decodeAbiParameters(LEV, body); w.acts.push(kind); return w.paper.act({ type: "updateLeverage", asset, isCross, leverage }, w.view()); }
+    if (kind === "0x01010002") {
+      const [asset, long, add, amount] = decodeAbiParameters(parseAbiParameters("uint32, bool, bool, uint64"), body); w.acts.push(kind);
+      if (asset === 1 && long && add && amount <= usd(w.withdrawable())) { w.paper.s.pos.HYPE.raw += amount; w.added = (w.added ?? 0n) + amount; } return;
+    }
     if (kind !== "0x01010104") return;
     const [n, deadline, a, b, px, sz, r, tif, c] = decodeAbiParameters(ORDER, body);
     if (n !== 1n || tif !== 3 || deadline < BigInt(w.t)) return;   // expired
@@ -90,7 +96,7 @@ export async function elysium(o) {
   const [owner] = await rpc("eth_accounts"), { abi, bytecode } = made("LongBox.sol", "LongBox");
   await rpc("anvil_setBalance", [bot.address, GAS]);
   const tx = async (t) => { const h = await rpc("eth_sendTransaction", [{ from: owner, gas: toHex(5_000_000), ...t }]); await mine(); const r = await rpc("eth_getTransactionReceipt", [h]); if (r.status !== "0x1") throw new Error("the transaction failed"); return r; };
-  w.deploy = async (allowance = 1_000_000_000n) => (await tx({ data: encodeDeployData({ abi, bytecode: bytecode.object, args: [owner, USER, bot.address, 1, 2, allowance] }) })).contractAddress;
+  w.deploy = async (allowance = 1_000_000_000n) => (await tx({ data: encodeDeployData({ abi, bytecode: bytecode.object, args: [owner, USER, bot.address, 1, 2, w.table.max, allowance] }) })).contractAddress;
   w.t -= 100_000;                                                // the box and its questions are older than the test
   w.box = await w.deploy(); w.abi = abi; w.rpc = rpc; w.agentKey = agent;
   /** The owner's own wallet: it knows nothing of the bot. */

@@ -23,7 +23,8 @@ for (const coin of ["BTC", "ETH", "SOL", "HYPE"]) for (const t of await info({ t
 }
 if (!account) throw new Error("no suitable account traded just now, try again");
 
-const deploy = await rpc("eth_call", [{ from: OWNER, data: encodeDeployData({ abi, bytecode, args: [OWNER, account, BOT, 3, 5, 100_000_000n] }) }, "latest"]);
+const ARGS = [OWNER, account, BOT, 3, 5, 40, 100_000_000n];
+const deploy = await rpc("eth_call", [{ from: OWNER, data: encodeDeployData({ abi, bytecode, args: ARGS }) }, "latest"]);
 say("deploy, links itself in the real registry", deploy);
 const code = deploy.result, slot0 = (paused) => pad(toHex((paused << 192n) | (BigInt(lev) << 160n) | BigInt(BOT)), { size: 32 });
 const call = (name, args, from, { paused = 0n, value } = {}) => rpc("eth_call", [{ from, to: EMITTER, value, data: encodeFunctionData({ abi, functionName: name, args }) }, "latest",
@@ -39,10 +40,12 @@ say("buy with an old deadline", await call("buy", [0n, size, mark, soon() - 60_0
 say("buy while paused", await call("buy", [0n, size, mark, soon()], BOT, { paused: 1n }));
 say("close by the bot", await call("close", [size, mark], BOT));
 say("close by the owner", await call("close", [size, mark], OWNER));
+for (const brake of [false, true]) say(`sell by the ${brake ? "brake" : "target"}, both off`, await call("sell", [0n, brake, size, mark, soon()], BOT));
+say("add margin, brake off", await call("addMargin", [1n], BOT));
 say("send the leverage", await call("sendLeverage", [], BOT));
 say("set 5x", await call("setLeverage", [5], OWNER));
 say("set 6x", await call("setLeverage", [6], OWNER));
 const cost = decodeFunctionResult({ abi, functionName: "askCost", data: (await call("askCost", [], OWNER)).result });
 say(`ask who signs, for ${Number(cost) / 1e18} test HYPE`, await call("ask", [], OWNER, { value: toHex(cost) }));
-const list = await rpc("eth_estimateGas", [{ from: OWNER, data: encodeDeployData({ abi, bytecode, args: [OWNER, account, BOT, 3, 5, 100_000_000n] }) }]);
+const list = await rpc("eth_estimateGas", [{ from: OWNER, data: encodeDeployData({ abi, bytecode, args: ARGS }) }]);
 console.log("gas to deploy", Number(list.result), "gas price", Number((await rpc("eth_gasPrice", [])).result) / 1e9, "gwei");

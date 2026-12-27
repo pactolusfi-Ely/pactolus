@@ -67,7 +67,7 @@ export async function world() {
   w.vaults = async (...users) => {
     const V = made("FeeBox.t.sol", "MockVault").abi, B = made("FeeBox.sol", "FeeBox").abi, vault = await w.elysium.deploy("FeeBox.t.sol", "MockVault", [await w.elysium.deploy("FeeBox.t.sol", "MockPool")], 10n ** 21n), boxes = [];
     for (const u of users) {
-      const box = await w.elysium.deploy("FeeBox.sol", "FeeBox", [u, vault, bot.address]); boxes.push(box);
+      const box = await w.elysium.deploy("FeeBox.sol", "FeeBox", [u, vault, bot.address, u]); boxes.push(box);
       await w.elysium.as(bot.address, vault, encodeFunctionData({ abi: V, functionName: "mint", args: [u, 10n ** 21n] })); await w.elysium.as(u, box, encodeFunctionData({ abi: B, functionName: "park", args: [10n ** 21n] }));
     }
     /** Every share earns: dollars of USDC per thousand shares. */

@@ -9,7 +9,7 @@ import { Client } from "../exchange.js";
 import { Engine } from "../engine.js";
 import { Arrivals } from "../road.js";
 import { PaperAccount } from "../paper.js";
-import { e8, readConfig, usd, wire } from "../rules.js";
+import { e8, readConfig, usd, wire, worth } from "../rules.js";
 import { accountOf, actionHash, typedAgent } from "../sign.js";
 import { Store } from "../store.js";
 
@@ -44,8 +44,14 @@ export async function world({ cfg = config(), account = accountOf(generatePrivat
     if (q.type === "userNonFundingLedgerUpdates") return w.credits.filter((c) => c.time >= q.startTime);
     if (q.type === "orderStatus" && w.statusUnknown > 0) { w.statusUnknown -= 1; return { status: "unknownOid" }; }
     if (q.type === "userFillsByTime" && w.noFills > 0) { w.noFills -= 1; return []; }
-    return paper.info(q, m());
+    const a = paper.info(q, m()); return q.type === "clearinghouseState" ? { ...a, withdrawable: w.withdrawable() } : a;
   }
+  /** Free money on the account: what came over the road, and what trading made of it, less what is in the long. */
+  w.withdrawable = () => {
+    const p = paper.s.pos.HYPE ?? {}; let n = w.credits.reduce((x, c) => x + (c.delta.type === "send" ? usd(c.delta.amount) : 0n), 0n) - (p.raw ?? 0n);
+    for (const f of paper.s.fills) { const v = worth(e8(f.sz), e8(f.px), f.side === "B"); n += (f.side === "B" ? -v : v) - usd(f.fee); }
+    for (const f of paper.s.funding) n += usd(f.delta.usdc, { signed: true }); return wire(n > 0n ? n : 0n, 6);
+  };
   const server = createServer(async (req, res) => {
     let text = ""; for await (const c of req) text += c;
     const b = JSON.parse(text);

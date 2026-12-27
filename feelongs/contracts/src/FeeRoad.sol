@@ -22,12 +22,14 @@ interface ICircleDeposit {
 /// @notice One per account, at the same address on both chains (CREATE2 through the usual deployer, salt 0).
 ///         - On Elysium `push` sends all its USDC to itself on HyperEVM, through Elysium's own bridge.
 ///         - On HyperEVM `push` hands all its USDC to Circle's deposit contract, for `account`'s perp balance.
-///         Anybody may push, and a push can only pay `account`. There is no owner, no bot and no upgrade.
+///         Anybody may push, and a push can only pay `account`. No bot has a say here, and nothing can be upgraded.
+///
+///         `account` is the owner's own wallet, or the owner's HomeAccount.
 ///
 ///         IF THE WAY IS BLOCKED (Circle refuses the account or changes its contract, the bridge refuses, the Hyperliquid account
-///         never comes to exist) `account` itself, and nobody else, can `exit`: everything of one token leaves to an address it names.
-///         It names one because a blocked account cannot receive USDC itself. The name stands in the account's own transaction, so it
-///         takes the account's key to choose it, the same key that owns the money at the end of the road anyway.
+///         never comes to exist) `owner`, and nobody else, can `exit`: everything of one token leaves to an address it names.
+///         It names one because a blocked account cannot receive USDC itself. The name stands in the owner's own transaction, so it
+///         takes the owner's key to choose it, the same key that owns the money at the end of the road anyway.
 ///         `stop` holds the road still, so that no stranger's push gets in between.
 contract FeeRoad {
     uint256 internal constant ELYSIUM = 99801;
@@ -44,12 +46,16 @@ contract FeeRoad {
     /// @notice Every trip has to be claimed on HyperEVM, so a stranger may not cut the money into crumbs.
     uint256 public constant MIN_TRIP = 5e6;
 
+    /// @notice The wallet that may `exit` and `stop`, on both chains.
+    address public immutable owner;
     /// @notice The one Hyperliquid account the money can go to.
     address public immutable account;
     /// @notice All USDC pushed on this chain so far.
     uint256 public moved;
-    /// @notice While true nothing is pushed on this chain. Only `account` changes it.
+    /// @notice While true nothing is pushed on this chain. Only `owner` changes it.
     bool public stopped;
+    /// @notice False: on HyperEVM nothing is handed to Circle. See `setProven`.
+    bool public proven;
 
     struct Trip {
         uint128 amount;
@@ -66,21 +72,24 @@ contract FeeRoad {
 
     error WrongChain();
     error BadAccount();
+    error BadOwner();
     error TooLittle();
+    error NotProven();
     error NoAccountYet();
     error NotMoved();
-    error NotAccount();
+    error NotOwner();
     error IsStopped();
     error BadReceiver();
     error NotPaid();
 
-    constructor(address account_) {
+    constructor(address owner_, address account_) {
         if (block.chainid != ELYSIUM && block.chainid != HYPER_EVM) revert WrongChain();
         // the ones Circle's contract refuses: money for them could never leave
         if (account_ == address(0) || account_ == address(CIRCLE) || account_ == USDC_SYSTEM) revert BadAccount();
-        // A contract on Elysium cannot sign for a Hyperliquid account, and may not exist on HyperEVM to call `exit` there.
-        if (block.chainid == ELYSIUM && _isContract(account_)) revert BadAccount();
-        account = account_;
+        // A contract may not exist on the other chain to call `exit` there. A wallet can, on both.
+        if (owner_ == address(0) || _isContract(owner_)) revert BadOwner();
+        (owner, account) = (owner_, account_);
+        proven = owner_ == account_;
     }
 
     /// @notice Sends everything one step on.
@@ -98,6 +107,7 @@ contract FeeRoad {
             if (amount == 0) revert TooLittle();
             // Circle takes a deposit for an account that does not exist, and then nobody is credited (seen on the testnet).
             if (!_exists(account)) revert NoAccountYet();
+            if (!proven) revert NotProven();
             _note(amount);
             USDC.approve(address(CIRCLE), amount);
             CIRCLE.depositFor(account, amount, PERPS);
@@ -112,16 +122,23 @@ contract FeeRoad {
         return trips.length;
     }
 
-    // ---- only `account`, on this chain ----
+    // ---- only `owner`, on this chain ----
 
-    modifier onlyAccount() {
-        if (msg.sender != account) revert NotAccount();
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert NotOwner();
         _;
+    }
+
+    /// @notice Only for an account that is not the owner's wallet, and only counts on HyperEVM: the owner sent it a small amount through
+    ///         Circle's contract, saw it arrive on Hyperliquid, and says so here. Circle's testnet passes nothing on to an address that has
+    ///         no account on Hyperliquid's mainnet, without an error, and that money is gone.
+    function setProven(bool yes) external onlyOwner {
+        proven = yes;
     }
 
     /// @notice The safety exit. Takes all this road holds of `token` on this chain; address(0) is HYPE. It asks nobody else: no
     ///         bridge, no Circle deposit contract, no Hyperliquid account. It works while the road is stopped too.
-    function exit(address token, address to) external onlyAccount returns (uint256 amount) {
+    function exit(address token, address to) external onlyOwner returns (uint256 amount) {
         if (to == address(0) || to == address(this)) revert BadReceiver();
         amount = token == address(0) ? address(this).balance : IERC20(token).balanceOf(address(this));
         if (amount == 0) revert TooLittle();
@@ -138,7 +155,7 @@ contract FeeRoad {
     }
 
     /// @notice Holds the road still on this chain, or lets it go on.
-    function stop(bool yes) external onlyAccount {
+    function stop(bool yes) external onlyOwner {
         stopped = yes;
         emit Stopped(yes);
     }
