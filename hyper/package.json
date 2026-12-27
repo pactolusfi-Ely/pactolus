@@ -1,0 +1,7 @@
+{
+  "name": "pactolus-hyper-price",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "viem": "2.21.54" }
+}

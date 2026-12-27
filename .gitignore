@@ -3,3 +3,4 @@
 /broadcast/
 /lib/
 .env
+/hyper/node_modules
