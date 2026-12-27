@@ -38,3 +38,12 @@ test("pool prices by hand: $64 for 18 against 6 decimals, both ways round", () =
   assert.equal(sqrtPrice(640000, c), 633825300114114700748351n);
   assert.equal(sqrtPrice(640000, { ...c, assetIs0: false }), 9903520314283042199192993792000000n);
 });
+
+test("turned away for too many requests: it waits and asks again, and gives up in the end", async () => {
+  const real = globalThis.fetch, rpc = new Rpc(); let n = 0, no = 2; rpc.pause = 1;
+  globalThis.fetch = async () => (++n <= no ? { ok: false, status: 429 } : { ok: true, status: 200, json: async () => ({ result: "0x1" }) });
+  try {
+    assert.equal(await rpc.ask("eth_blockNumber"), "0x1"); assert.equal(n, 3);
+    [n, no] = [0, 99]; await assert.rejects(rpc.ask("eth_blockNumber"), /429/); assert.equal(n, 6);
+  } finally { globalThis.fetch = real; }
+});

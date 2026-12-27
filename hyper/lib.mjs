@@ -18,12 +18,19 @@ export const settings = (o) => ({ assetIs0: true, stableDecimals: 6, maxAge: 180
 
 export class Rpc {
   #id = 0;
+  pause = 1000; // milliseconds after the first "too many requests", then twice as long each time
   constructor(url = RPC, local = false) {
     if (url !== RPC && !(local && /^http:\/\/127\.0\.0\.1:\d+$/.test(url))) throw new Error("Refused: this only works with Elysium's testnet.");
     this.url = url;
   }
   async ask(method, params = []) {
-    const r = await fetch(this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params }), signal: AbortSignal.timeout(15_000) });
+    const body = JSON.stringify({ jsonrpc: "2.0", id: ++this.#id, method, params });
+    let r;
+    for (let i = 0; i < 6; i++) { // 429 = turned away unread, so asking again is safe, also for a transaction
+      r = await fetch(this.url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(15_000) });
+      if (r.status !== 429) break;
+      await new Promise((done) => setTimeout(done, this.pause * 2 ** i));
+    }
     if (!r.ok) throw new Error(`The RPC answered ${r.status}`);
     const a = await r.json();
     if (a.error) throw Object.assign(new Error(a.error.message), { data: a.error.data, answered: true });

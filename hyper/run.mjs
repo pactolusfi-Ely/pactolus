@@ -164,7 +164,7 @@ async function post(p) { const at = BigInt(await rpc.now()); return call("second
 async function refresh() { const t = await keeper.round(); say(`   ${t}`); return !/FAILED|NOT/.test(t); } // a price Hyperliquid itself disagrees about is not stored: the next round tries again
 /** Waits, and keeps the price fresh meanwhile. */
 async function hold(s) { for (const end = await rpc.now() + s; ; ) { const left = end - await rpc.now(); if (left <= 0) break; await wait(Math.min(left, 20)); await refresh(); } }
-async function wait(s) { if (local) { await rpc.ask("evm_increaseTime", [s]); await rpc.ask("evm_mine"); } else { const end = await rpc.now() + s; while (await rpc.now() < end) await sleep(1000); } }
+async function wait(s) { if (local) { await rpc.ask("evm_increaseTime", [s]); await rpc.ask("evm_mine"); } else { const end = await rpc.now() + s; while (await rpc.now() < end) await sleep(3000); } }
 async function stored() { return String(await Promise.all(["0x0", "0x1"].map((s) => rpc.ask("eth_getStorageAt", [hyper, s, "latest"])))); }
 /** Local copy only: stand-ins for the reads, with the testnet's prices of this moment. */
 async function standIns() {
