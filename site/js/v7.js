@@ -213,6 +213,13 @@
   };
   const addrLink = (a) => `<a href="${C.explorer}/address/${esc(a)}" target="_blank" rel="noopener" title="${esc(a)}"><code>${esc(a.slice(0, 6))}…${esc(a.slice(-4))}</code></a>`;
 
+  /** what a claim would pay this position now, or null when nobody can say.
+   *  As with income: the payout itself is asked, as a dry run from the box. Without an income mode (Ramses) the box works it out: it is asked as its contract asks it */
+  async function dueOf(v, set, p) {
+    try { const y = await rpc("eth_call", [v.income ? { from: p.parkedBox, to: v.addr, data: claimData(p.parkedBox) } : { from: set.autoBuy, to: p.parkedBox, data: A.boxClaim + enc.addr(v.addr) }, "latest"]); return [W256(y, 0), W256(y, 1)]; }
+    catch (e) { return /ZeroShares|0x9811e0c7/.test(String(e?.data || "") + String(e?.message || e)) ? [0n, 0n] : null; }
+  }
+
   /** everything the Auto-buy row shows, or null when it is not for this vault */
   async function autoRead(v) {
     const set = window.VLIST.autoSet(v);
@@ -226,6 +233,7 @@
     const a = { set, pos: mine.filter((p) => p.open), left: [], busy: !x.accepted || !x.keeper, ok: !!(x.accepted && dec.bool(x.accepted)), min: dec.uint(x.minValue || "0x0"), room: x.cap && x.parkedValue ? dec.uint(x.cap) - dec.uint(x.parkedValue) : 0n,
       seen: Number(dec.uint(x.routeCount || "0x0")), bot: !!x.keeper && dec.addr(x.keeper) !== NATIVE, value: x.valueOf ? dec.uint(x.valueOf) : null,
       any: !!(sw?.[0] && sw[1] && dec.bool(sw[0]) && dec.addr(sw[1]) === set.autoBuy),             // pasted tokens: on, and it works through the contract we read
+      raw: Object.fromEntries(tok.map((t, i) => [t, r[names.length + i]])),
       agreed: Math.max(0, ...here.map((p) => p.seen)),       // the newest swap setup of this set the wallet has agreed to, in any position; 0: none yet
       setup: Object.fromEntries(tok.map((t, i) => [t, r[names.length + i]]).filter(([, y]) => y).map(([t, y]) => [t, { fee: Number(W256(y, 5)) / 1e4, most: W256(y, 9) }])),   // Route.maxFee in %, Route.maxHype
       route: Object.fromEntries(tok.map((t, i) => [t, r[names.length + i] ? Number(W256(r[names.length + i], 7)) : 0])) };           // Route.id; 0: none
@@ -253,10 +261,9 @@
     a.left = mine.filter((p) => !p.open && (p.box$.length || p.own$.length));
     const first = a.pos.filter((p) => !p.any);
     const [got] = await Promise.all([window.VLIST.delivered(set, first.map((p) => p.id)).catch(() => null), ...a.pos.map(async (p) => {
-      // as with income: the payout itself is asked, as a dry run from the box. Without an income mode (Ramses) the box works it out: it is asked as its contract asks it
-      try { const y = await rpc("eth_call", [v.income ? { from: p.parkedBox, to: v.addr, data: claimData(p.parkedBox) } : { from: set.autoBuy, to: p.parkedBox, data: A.boxClaim + enc.addr(v.addr) }, "latest"]); p.due = [W256(y, 0), W256(y, 1)]; }
-      catch (e) { p.due = /ZeroShares|0x9811e0c7/.test(String(e?.data || "") + String(e?.message || e)) ? [0n, 0n] : null; }
+      p.due = await dueOf(v, set, p);
     })]);
+    await nowRead(a, v, first).catch(() => {});
     for (const p of a.pos) p.got = p.any ? story && (story[p.id]?.got || new Map()) : got && (got[p.id] || new Map());
     return a;
   }
@@ -324,14 +331,16 @@
         : r.gone.length ? ["On hold", `The swap for ${r.gone.map((x) => esc(symOf(x, v, t0, t1).sym)).join(" and ")} is switched off at the moment. Your fees wait. ${r.gone.includes(p.target) ? "You can change the token or take your shares back." : "You can take your shares back any time."}`]
         : r.newer ? ["Needs your OK", p.any ? `${autoNews(a, v, p.seen, t0, t1).replace(/ By confirming.*$/, "")} It is not used for you until you agree. <button class="btn sm" data-abagree="${p.key}">Agree</button>` : "One of the swaps was replaced, its pool or its limits. The new one is not used for you until you agree: press Change token and confirm your token again."]
         : bad ? [bad[0], `${bad[1]} You can keep HYPE instead, pick another token, or take your shares back.`] : null;
-      return `<div class="ab-pos"><p class="small"><b>${p.keep && p.any ? "Keeps HYPE" : `Buys <bdi>${sym}</bdi>`}</b> ${state ? badge(state[0]) : badge("On", 1)}${p.any && !p.keep ? `<br><span class="ab-addr">Pasted by you: ${addrLink(p.target)}${t.copy ? ` · <b class="err">not the official ${esc(t.copy)}</b>` : ""}</span>` : ""}</p>
+      const now = state ? "" : nowOffer(p, sym), flow = nowFlow(p, v, t0, t1);
+      return `<div class="ab-pos"><p class="small"><b>${p.keep && p.any ? "Keeps HYPE" : `Buys <bdi>${sym}</bdi>`}</b> ${state ? badge(state[0]) : flow?.n ? badge(`Buy now: step ${flow.n} of 3`) : badge("On", 1)}${p.any && !p.keep ? `<br><span class="ab-addr">Pasted by you: ${addrLink(p.target)}${t.copy ? ` · <b class="err">not the official ${esc(t.copy)}</b>` : ""}</span>` : ""}</p>
         <dl class="ab-kv"><div><dt>Parked</dt><dd>${val || "your shares"}</dd></div>
           <div><dt>Fees waiting</dt><dd>${w.length ? `about ${sum(w)}${wUsd != null ? ` <small>(${usdTxt(wUsd)})</small>` : ""}` : p.due ? "nothing yet" : "can't be read right now"}</dd></div>
           <div><dt>${p.keep && p.any ? "Received" : "Bought so far"}</dt><dd>${!p.got ? "can't be read right now" : p.got.size ? `${sum([...p.got])}${p.any && (here.length || old.length) ? "" : " <small>(sent to your wallet)</small>"}` : "nothing yet"}</dd></div></dl>
         ${state ? `<p class="small wait-line">${state[1]}</p>` : ""}
+        ${flow ? flow.html : now ? `<p class="small wait-line">${now}</p>` : ""}
         ${here.map(([x, n]) => fetch(p, x, `<b>${sum([[x, n]])}</b> waits in your Auto-buy box. ${p.any || !a.bot ? "You can fetch it now." : "It is sent with the next claim, or fetch it now."}`) + (x === NATIVE ? asWrapped(p) : "")).join("")}
         ${old.map(([x, n]) => fetch(p, x, `Left over from the token you picked before: <b>${sum([[x, n]])}</b>`)).join("")}
-        <div class="v7acts">${bad ? `<button class="btn sm" data-abkeep="${p.key}">Keep HYPE instead</button>` : ""}<button class="btn sm" data-abchange="${p.key}">Change token</button><button class="btn sm" data-abclose="${p.key}">Take shares back</button></div></div>`;
+        <div class="v7acts">${now ? `<button class="btn sm gold" data-abnow="${p.key}">Buy now</button>` : ""}${bad ? `<button class="btn sm" data-abkeep="${p.key}">Keep HYPE instead</button>` : ""}<button class="btn sm" data-abchange="${p.key}">Change token</button><button class="btn sm" data-abclose="${p.key}">Take shares back</button></div></div>`;
     };
     const left = (p) => [...p.box$.map((x) => [x, p.any ? "parked" : ""]), ...p.own$.map((x) => [x, ""])].map(([x, from]) => fetch(p, x[0], `Left over from an Auto-buy you ended: <b>${sum([x])}</b>`, from) + (x[0] === NATIVE && (from || !p.any) ? asWrapped(p, from) : "")).join("");
     return `<div class="v7row v7auto"><div><b>Pactolus Auto-buy</b> ${a.pos.length ? "" : badge("Off")}
@@ -349,10 +358,210 @@
     const all = [...a.pos, ...a.left], on = (name, fn) => box.querySelectorAll(`[data-${name}]`).forEach((b) => b.addEventListener("click", run((y) => fn(all.find((p) => p.key === y.dataset[name]), W.address, y))));
     box.querySelector(".abNew")?.addEventListener("click", () => openAuto(a, v, t0, t1, null, reload));
     box.querySelectorAll("[data-abchange]").forEach((b) => b.addEventListener("click", () => openAuto(a, v, t0, t1, a.pos.find((p) => p.key === b.dataset.abchange), reload)));
+    box.querySelectorAll("[data-abnow]").forEach((b) => b.addEventListener("click", () => openNow(a, v, t0, t1, a.pos.find((p) => p.key === b.dataset.abnow), reload)));
+    on("abback", async (p, me) => {
+      if (NOW.has(p.key)) throw Object.assign(new Error("A step of Buy now is still open in your wallet. Finish or cancel it there first."));
+      await autoSend(A.setTarget + enc.uint(p.id) + enc.addr(p.span.back) + enc.uint(p.seen), me, st, GAS.setTarget, p.at); BN.set(p, me, null);
+    });
     on("abclose", (p, me) => autoClose(p, me, st));
     on("abkeep", (p, me) => autoSend(N.keepHype + enc.uint(p.id), me, st, GAS.setTarget, p.at));
     on("abagree", (p, me) => autoSend(N.agree + enc.uint(p.id) + enc.uint(a.seen), me, st, GAS.setTarget, p.at));
     on("abtake", (p, me, y) => autoSend((y.dataset.from ? N.takeParked : A.take) + enc.uint(p.id) + enc.addr(y.dataset.token) + enc.addr(me), me, st, GAS.take, p.at));
+  }
+
+  // ---- Buy now: the owner buys with the waiting fees himself, in three steps. The rules are in js/buynow.js
+  const BN = window.LP ? window.BUYNOW : null, NOW = new Set();      // NOW: positions with a wallet window open
+  const feeTokens = (v) => [v.c0, v.c1].map(unwrap);
+  /** the pools' prices, and what the bot goes by. tokens: with their routes as the contract gave them */
+  async function nowPrices(raw) {
+    const routes = Object.fromEntries(Object.entries(raw).map(([t, x]) => [t, BN.route(x)]).filter(([, x]) => x)), list = Object.keys(routes);
+    const id = (k) => window.LP.poolId({ currency0: k.c0, currency1: k.c1, fee: k.fee, tickSpacing: k.tick, hooks: k.hooks });
+    const [r, gasPrice] = await Promise.all([batchCall([{ to: HYPE_BAL(NATIVE).to, data: "0x0f28c97d" }, ...list.map((t) => ({ to: window.LP.STATE_VIEW, data: "0xc815641c" + id(routes[t].key).slice(2) }))]), rpc("eth_gasPrice", [])]);      // getCurrentBlockTimestamp, getSlot0(id)
+    return { routes, pools: Object.fromEntries(list.map((t, i) => [t, r[i + 1] ? W256(r[i + 1], 0) : 0n])), now: r[0] ? Number(W256(r[0], 0)) : 0, gasPrice: BigInt(gasPrice) };
+  }
+  const dueList = (v, due) => due && feeTokens(v).map((t, i) => [t, due[i]]);
+  const nowLogs = (set, id) => rpc("eth_getLogs", [{ address: set.autoBuy, topics: [[BN.T.opened, BN.T.target, BN.T.delivered], ["0x" + enc.uint(id)]], fromBlock: "0x13c9000", toBlock: "latest" }]);
+  /** for the row: is the button of use (p.now), and is a position on HYPE that bought something else before (p.span, p.nowKind, p.nowStep)? */
+  async function nowRead(a, v, list) {
+    if (!BN || !list.length) return;
+    const x = await nowPrices(a.raw);
+    await Promise.all(list.map(async (p) => {
+      if (p.target !== NATIVE) { p.now = BN.offer({ p: { ...p, due: dueList(v, p.due), box: p.box$ }, tokens: feeTokens(v), ...x, measured: !v.income, bot: a.bot }); return; }
+      const s = BN.span(await nowLogs(a.set, p.id), p.id);
+      if (!s) return;
+      p.nowKind = BN.kind(p, W.address, s, x.now); p.span = s;
+      if (p.nowKind === "flow") p.nowStep = BN.step({ s, rest: restOf(v, p.due, p.box$, x.pools), note: BN.get(p, W.address), now: x.now });
+    }));
+  }
+  /** HYPE that is still to come: fees not claimed, and the vault's other token in the box. HYPE in the box would be there because the wallet refused it */
+  const restOf = (v, due, box, pools) => (due ? BN.inHype([...dueList(v, due), ...box.filter(([t]) => t !== NATIVE && feeTokens(v).includes(t))], pools) : null);
+  const gapTxt = (g) => `about ${Math.max(1, Math.round(Math.abs(g) * 100))}% ${g > 0 ? "above" : "below"}`;
+  /** why the bot waits and what the button does, or "" */
+  const nowOffer = (p, sym) => (p.now?.ok ? `The bot waits because ${sym} moved fast: its price is ${gapTxt(p.now.gap)} the slow price the bot goes by. <b>Buy now</b> pays today's market price, without the slow price protection, with three confirmations in your wallet.` : "");
+  /** a "Buy now" on its way, or a position that buys HYPE since not long ago: { n: step, html } or null */
+  function nowFlow(p, v, t0, t1) {
+    if (!p.span || !p.nowKind) return null;
+    const sym = esc(symOf(p.span.back, v, t0, t1).sym), back = `<button class="btn sm" data-abback="${p.key}">Switch back to ${sym}</button>`, line = (text, acts, n) => ({ n, html: `<p class="small wait-line">${text}</p><div class="v7acts">${acts}</div>` });
+    if (p.nowKind === "hint") return line(`These fees bought ${sym} before. Now they come to your wallet as HYPE.`, back);
+    const x = p.nowStep, got = `<b>${small(units(p.span.arrived, 18))} HYPE</b>`, go = `<button class="btn sm gold" data-abnow="${p.key}">Go on</button>`;
+    return x.step === "back" ? line(`You bought ${sym}. One step is left: switch back, so that new fees buy ${sym} again. Until then they come to you as HYPE.`, back, 3)
+      : x.step === "buy" ? line(`${got} of your fees arrived in your wallet. Buy ${sym} with it, or keep it and switch back.`, go + back, 2)
+      : x.step === "unsure" ? line(`Your purchase was handed to your wallet. We don't see it on the network yet.`, go + back, 2)
+      : line(x.late ? "The bot takes longer than usual to send your fees as HYPE. You can wait or switch back. Your fees are not lost." : "The bot is turning your fees into HYPE and sends it to your wallet. This usually takes a few minutes.", go + back, 1);
+  }
+
+  /** the window with the three steps. It reads the chain again and again, so it can be closed and opened at any point */
+  function openNow(a, v, t0, t1, p, reload) {
+    const me = W.address, set = a.set, tokenAddr = p.target === NATIVE ? p.span.back : p.target, t = symOf(tokenAddr, v, t0, t1), sym = esc(t.sym), hype = (x) => `${small(units(x, 18))} HYPE`;
+    window.UI.show(`<h3>Buy now · ${sym}</h3><p class="sub">Your waiting fees buy ${sym} now, at today's market price.</p>
+      <ol class="flow-steps" id="bnSteps"><li><b>Get your fees as HYPE</b></li><li><b>Buy ${sym} with that HYPE</b></li><li><b>Switch back to ${sym}</b></li></ol>
+      <div id="bnBody" aria-live="polite"><p class="muted small">Reading…</p></div>
+      <p class="err" id="bnSt"></p>
+      <button class="btn gold full" type="button" id="bnGo" disabled>Reading…</button>
+      <button class="btn full" type="button" id="bnBack" hidden>Switch back to ${sym}</button>`);
+    const go = $("#bnGo"), alive = () => $("#bnGo") === go && go.closest("dialog")?.open !== false, st = (m) => { if (alive()) $("#bnSt").textContent = m; };
+    let L = null, q = null, busy = false, done = false, timer = 0, gone = false;
+
+    /** where things stand now, from the chain */
+    async function look() {
+      const names = Object.keys(a.raw), [pos, ...raw] = await batchCall([{ to: set.autoBuy, data: "0x99fbab88" + enc.uint(p.id) }, ...names.map((y) => ({ to: set.autoBuy, data: A.routes + enc.addr(y) }))]);
+      const [x, logs, due, bal, box] = await Promise.all([nowPrices(Object.fromEntries(names.map((y, i) => [y, raw[i]]))), nowLogs(set, p.id), dueOf(v, set, p), rpc("eth_getBalance", [me, "latest"]), balances(p.parkedBox, [...new Set(feeTokens(v))].filter((y) => y !== NATIVE))]);
+      if (!pos || !x.now) throw new Error("busy");
+      const target = dec.addr(pos, 4), s = target === NATIVE ? BN.span(logs, p.id) : null, l = { ...x, target, open: W256(pos, 2) === 1n, s, balance: BigInt(bal), rest: restOf(v, due, box, x.pools) };
+      if (target !== NATIVE) return { ...l, step: "start" };
+      if (!s) return { ...l, step: "wait" };                                   // the change is there, its event not yet
+      BN.kind(p, me, s, x.now);                                                // a change that was begun here gets its start
+      const note = BN.get(p, me) || {}, y = BN.step({ s, rest: l.rest, note, now: x.now });
+      if (note.asked && !note.bought && note.start === s.start) {      // what became of the purchase?
+        const hash = await bought(note.asked).catch(() => undefined);
+        if (hash) { BN.set(p, me, { start: s.start, bought: { hash } }); return { ...l, step: "back" }; }
+        if (hash === undefined) return { ...l, step: "unsure" };       // could not be read: no second purchase on a guess
+      }
+      return { ...l, ...y };
+    }
+    /** the hash of the purchase, null when there is none */
+    async function bought(asked) {
+      const logs = await rpc("eth_getLogs", [{ address: tokenAddr, topics: [BN.T.transfer, null, "0x" + enc.addr(me)], fromBlock: "0x" + Number(asked.block).toString(16), toBlock: "latest" }]);
+      const txs = await Promise.all([...new Set(logs.map((l) => l.transactionHash))].map((h) => rpc("eth_getTransactionByHash", [h])));
+      if (txs.some((y) => !y)) throw new Error("not read");
+      return BN.landed(txs, asked, me);
+    }
+    /** a quote, and how much worse it is than for a very small amount */
+    async function price(amount) {
+      if (amount <= 0n) return null;
+      const [x, y] = await Promise.all([window.SWAPR.quote(NATIVE, tokenAddr, amount), window.SWAPR.quote(NATIVE, tokenAddr, amount / 50n)]);
+      return x.net > 0n ? { ...x, impact: y.net > 0n ? Math.max(0, 1 - Number(x.net) / (Number(y.net) * 50)) : null, at: Date.now() } : { none: true, amountIn: amount };
+    }
+    const kv = (rows) => `<dl class="ab-kv">${rows.map(([k, y]) => `<div><dt>${k}</dt><dd>${y}</dd></div>`).join("")}</dl>`, num = (x) => `${small(units(x, t.dec))} ${sym}`;
+    const quoteRows = (x) => [["You get", `about ${num(x.net)} <small>(after fees and tax)</small>`], ["At least", `${num(x.min)} <small>(1% slippage max)</small>`], ["Price impact", x.impact == null ? "can't be worked out" : x.impact < 0.001 ? "under 0.1%" : `${(x.impact * 100).toFixed(1)}%`]];
+    const impactNote = (x) => (x.impact > 0.03 ? `<p class="warn-line">This amount moves the price by ${(x.impact * 100).toFixed(1)}%. You get that much less.</p>` : "");
+    const pay = () => BN.spend(L.s.arrived, L.balance, L.gasPrice);
+
+    function draw() {
+      if (!alive() || busy) return;
+      const n = done ? 3 : { start: 0, wait: 0, buy: 1, unsure: 1, back: 2 }[L.step], body = $("#bnBody"), back = $("#bnBack"), main = (text, off) => { go.textContent = text; go.disabled = !!off; };
+      document.querySelectorAll("#bnSteps li").forEach((li, i) => { li.className = i < n ? "done" : i === n ? "now" : ""; });
+      back.hidden = done || L.target !== NATIVE || L.step === "back"; back.disabled = false;
+      back.textContent = L.step === "buy" ? "Keep the HYPE and switch back" : `Switch back to ${t.sym}`;
+      if (done) return main("Done");
+      if (!L.open) { body.innerHTML = `<p class="wait-line">You ended this Auto-buy. Your shares and everything in it are in your wallet.</p>`; back.hidden = true; return main("Done", (done = true, false)); }
+      if (L.step === "start") {
+        const x = L.offer;
+        if (!x?.ok) { body.innerHTML = `<p class="wait-line">Buy now is of no use at the moment. The bot can buy again by itself, or your fees can't be turned into HYPE right now.</p>`; return main("Buy now", true); }
+        body.innerHTML = `${kv([["Fees waiting", `worth about ${hype(BigInt(Math.floor(x.worth)))}`], ...(q?.net ? quoteRows(q).filter(([k]) => k !== "At least") : [])])}${q?.net ? impactNote(q) : q?.none ? `<p class="warn-line">No pool can fill this amount right now.</p>` : ""}
+          <ul class="note small xnotes"><li>The price of ${sym} is ${gapTxt(x.gap)} the slow price the bot goes by. The bot waits, so that nobody pays for a short jump in price. Buy now has no such protection: you pay today's price.</li>
+            <li>You confirm three times in your wallet. After the first one the bot turns your fees into HYPE and sends it to you, usually within a few minutes.</li>
+            <li>You see the price once more before you buy. It can change until then.</li>
+            <li>You can stop at any step and switch back here. HYPE that has arrived stays in your wallet.</li></ul>`;
+        return main("Start step 1", !q?.net);
+      }
+      if (L.step === "wait") {
+        const got = L.s?.arrived ? `<b>${hype(L.s.arrived)}</b> has arrived, the rest is on its way. ` : "";
+        body.innerHTML = `<p class="wait-line">${got}${L.late ? `The bot takes longer than usual${L.s?.arrived ? "" : ": nothing has arrived yet"}. You can wait or switch back. Your fees are not lost: what has not come to your wallet waits for the bot as before.` : "The bot is turning your fees into HYPE and sends it to your wallet. This usually takes a few minutes. You can close this window and come back."}</p>`;
+        return main("Waiting for the HYPE…", true);
+      }
+      if (L.step === "unsure") {
+        body.innerHTML = `<p class="wait-line">Your purchase was handed to your wallet, but we don't see it on the network yet. Look in your wallet: confirm it or cancel it there. If nothing shows up here within ${Math.max(1, Math.ceil((L.left || 60) / 60))} minutes, you can try again.</p>`;
+        return main("Looking for your purchase…", true);
+      }
+      if (L.step === "buy") {
+        const x = pay(), ok = q?.net && q.amountIn === x.amount;
+        body.innerHTML = `<p class="wait-line"><b>${hype(L.s.arrived)}</b> of your fees arrived in your wallet. It is yours, also if you stop here.</p>
+          ${x.amount <= 0n ? `<p class="warn-line">There is not enough HYPE left in your wallet for this purchase and the network fees.</p>` : `${kv([["You pay", `${hype(x.amount)}${x.less ? ` <small>(${hype(x.keep)} stays for network fees)</small>` : ""}`], ...(ok ? quoteRows(q) : [])])}${ok ? impactNote(q) : q?.none ? `<p class="warn-line">No pool can fill this amount right now.</p>` : ""}`}`;
+        return main(ok ? `Buy ${t.sym}` : x.amount <= 0n || q?.none ? `Buy ${t.sym}` : "Getting the price…", !ok);
+      }
+      const h = BN.get(p, me)?.bought?.hash;
+      body.innerHTML = `<p class="wait-line">You bought ${sym}${h ? ` (${window.UI.txLink(h)})` : ""}. Now switch back, so that new fees buy ${sym} again. Until then they come to you as HYPE.</p>`;
+      main(`Switch back to ${t.sym}`);
+    }
+    async function refresh() {
+      clearTimeout(timer);
+      if (!alive()) return void (gone = true);
+      if (!busy && !done) try {
+        if (W.address !== me) { st("Your wallet changed to another account. Close this window and open it again."); go.disabled = $("#bnBack").disabled = true; return; }
+        const was = L?.step, x = await look();
+        if (busy || done || !alive()) return again();
+        if (x.step === "start") {
+          const [f] = await Promise.all([dueOf(v, set, p)]), box = await balances(p.parkedBox, [...new Set([NATIVE, ...feeTokens(v)])]);
+          x.offer = BN.offer({ p: { ...p, target: x.target, due: dueList(v, f), box }, tokens: feeTokens(v), ...x, measured: !v.income, bot: a.bot });
+        }
+        L = x; draw(); if (was && was !== L.step) reload();
+        const want = L.step === "start" ? (L.offer.ok ? BigInt(Math.floor(L.offer.worth)) : 0n) : L.step === "buy" ? pay().amount : 0n;
+        if (want > 0n && (!q || q.amountIn !== want || Date.now() - q.at > 20_000)) { const y = await price(want); if (!busy && !done && alive()) { q = y; draw(); } }
+      } catch { if (!busy && !L) st("The network is busy. Trying again…"); }
+      again();
+    }
+    const again = () => { clearTimeout(timer); if (!gone && !done) timer = setTimeout(refresh, 6_000); };
+
+    /** one step at a time, whatever window it was started from */
+    async function run(fn) {
+      if (busy || NOW.has(p.key)) return st("A step is still open in your wallet. Finish or cancel it there first.");
+      busy = true; NOW.add(p.key); go.disabled = $("#bnBack").disabled = true;
+      let bad = "";
+      try { await fn(); } catch (e) { bad = e.say || autoErr(e); } finally { busy = false; NOW.delete(p.key); }
+      if (!done) st(bad || ""); if (L && alive()) draw();
+      reload(); refresh();
+    }
+    const target = (to) => autoSend(A.setTarget + enc.uint(p.id) + enc.addr(to) + enc.uint(p.seen), me, st, GAS.setTarget, p.at);      // p.seen: no newer swap setup is agreed to on the way
+    const no = (e) => /rejected|denied|4001/i.test(String(e?.message || e));
+    async function first() {
+      if (!BN.set(p, me, { begun: Math.floor(Date.now() / 1000) })) throw Object.assign(new Error(), { say: "Your browser does not keep data for this page, so Buy now could not make sure that you buy only once. Nothing was sent." });
+      try { await target(NATIVE); } catch (e) { if (no(e) || !/timed out/i.test(String(e?.message))) BN.set(p, me, null); throw e; }
+      q = null;
+    }
+    async function second() {
+      const note = BN.get(p, me), seen = q, x = pay();
+      if (!L.s || note?.start !== L.s.start) throw Object.assign(new Error(), { say: "Your browser does not keep data for this page, so we could not make sure that you buy only once. Switch back, and use the Swap page for this HYPE if you like." });
+      if (note.bought || note.asked && (await look()).step !== "buy") return;      // another window was quicker
+      if (!seen?.net || seen.amountIn !== x.amount || x.amount > L.s.arrived) throw Object.assign(new Error(), { say: "Wait for the price and try again." });
+      const block = Number(await rpc("eth_blockNumber", []));
+      let asked = false;
+      try {
+        const r = await window.SWAPR.trade(seen, { me, say: st, sym: "HYPE", button: `Buy ${t.sym}`, before: () => {
+          asked = true;
+          if (!BN.set(p, me, { start: L.s.start, asked: { at: Math.max(L.now, Math.floor(Date.now() / 1000)), block, amount: String(seen.amountIn) } })) throw new Error("Nothing was sent: this browser does not keep data for this page.");
+        } });
+        if (r.again) { q = r.again.net > 0n ? { ...(await price(x.amount)) } : { none: true, amountIn: x.amount }; throw Object.assign(new Error(), { say: r.why }); }
+        BN.set(p, me, { start: L.s.start, bought: { hash: r.hash } });
+      } catch (e) {
+        if (asked && (no(e) || /reverted|Nothing was sent/i.test(String(e?.message)))) BN.set(p, me, { start: L.s.start });      // it is certain that nothing was bought
+        throw e.say ? e : Object.assign(e, { say: `${window.SWAPR.reason(e)} ${/timed out/i.test(String(e?.message)) ? "" : `Your ${hype(L.s.arrived)} is in your wallet.`}` });
+      }
+      L.step = "back"; busy = false; draw(); busy = true; go.disabled = true;
+      await third();
+    }
+    async function third() {
+      const s = L.s, x = BN.get(p, me), was = x?.bought;
+      await target(s?.back || tokenAddr);
+      BN.set(p, me, null); done = true;
+      if (alive()) {
+        $("#bnBody").innerHTML = `<p class="wait-line">Your fees buy ${sym} again. ${was ? `Your ${sym} is in your wallet.` : x?.asked ? `If your purchase still goes through, the ${sym} comes to your wallet. If not, your HYPE stays there.` : s?.arrived ? `${hype(s.arrived)} is in your wallet and stays there.` : "They wait for the bot as before."}</p>`;
+        st("");
+      }
+    }
+    go.addEventListener("click", () => (done ? window.UI.close() : run({ start: first, buy: second, back: third }[L?.step] || (async () => {}))));
+    $("#bnBack").addEventListener("click", () => run(third));
+    refresh();
   }
 
   /** what we found out about a pasted token */
@@ -501,6 +710,7 @@
             : autoSend(A.open + enc.addr(v.addr) + enc.uint(shares) + enc.addr(to) + enc.uint(a.seen), me, st, GAS.open, spender));
           steps(n + 2);
         }
+        if (kind === "target") BN?.set(p, me, to === NATIVE ? { chosen: 1 } : null);      // HYPE for good: not a "Buy now" that was left half-way
         done = true; if (alive()) { $("#abSt").innerHTML = `<span class="ok">${kind === "start" ? "Started" : "Changed"}. ${kind === "keep" ? "Your fees now come to you as HYPE." : `Your fees now buy <bdi>${esc(t.sym)}</bdi>.`}</span>`; $("#abMove").hidden = true; dlg.textContent = "Done"; }
         reload();
       } catch (e) {

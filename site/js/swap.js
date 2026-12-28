@@ -302,41 +302,49 @@
       if (amountIn <= 0n) throw new Error("Enter an amount.");
       const seen = S.q && S.q.from === from && S.q.to === to && S.q.amountIn === amountIn ? S.q : null;
       if (!seen) { clearTimeout(S.timer); S.going = false; await requote(S.el); return say("Check the price, then press Swap again."); }
-      const have = await balanceOf(from);
-      if (amountIn > have) throw new Error("More than your wallet holds.");
-      say("Checking the latest price…");
-      const deadline = Math.floor(Date.now() / 1000) + 300, MOVED = "The price moved more than 1%. This is the new quote: press Swap again to accept it.";
-      let q = await quote(from, to, amountIn), note = "", via = "", tx = null;
-      if (q.net <= 0n) throw new Error("No pool can fill this amount right now.");
-      if (q.net < seen.min) return showNew(q, MOVED);
-      const least = () => (q.min > seen.min ? q.min : seen.min);
-      if (q.kyber) {
-        try { tx = await kyberBuild(q.kyber, { from, to, amountIn, minOut: least(), me, deadline }); via = " via KyberSwap"; }
-        catch (e) {
-          if (!e.refused) throw e;
-          refused.add(pairOf(from, to));
-          q = pickBest(q, null);
-          if (!q.best) return showNew(q, `${e.message} There is no direct pool for this swap.`);
-          if (q.net < seen.min) return showNew(q, `${e.message} This is the direct pool's price: press Swap again to use it.`);
-          note = "KyberSwap's answer didn't match your swap, so this uses a direct pool. ";
-        }
-      }
-      if (tx) await approveFor(from, tx.to, amountIn, `Approve ${tf.sym} for the KyberSwap router in your wallet (this amount only)…`, say, me);
-      else {
-        const data = encodeSwap({ tokenIn: from, tokenOut: to, amountIn, minOut: least(), recipient: me, deadline: BigInt(deadline), ref: REF, refBps: REF_BPS,
-          legs: q.best.legs.map((l) => ({ kind: 0, amountIn: l.amountIn, key: l.c.key })) });
-        tx = { to: ROUTER, data, value: from === NATIVE ? amountIn : 0n, from: me };
-        await approveFor(from, ROUTER, amountIn, `${note}Approve ${tf.sym} for the Troy Router in your wallet (this amount only)…`, say, me);
-      }
-      // dry-run the exact transaction first, so a bad quote fails here and not on-chain
-      await rpc("eth_call", [{ from: me, to: tx.to, data: tx.data, value: "0x" + tx.value.toString(16) }, "latest"]);
-      say(`${note}Confirm the swap in your wallet…`);
-      const h = await sendTx(tx);
+      const { hash: h, via, again, why } = await trade(seen, { me, say, sym: tf.sym });
+      if (again) return showNew(again, why);
       S.amt = ""; S.q = null; S.msg = ""; await refreshBal(); S.going = false; paint(S.el);
       const done = $("#swMsg");
       if (done) done.innerHTML = `<span class="ok">Swapped ${esc(tf.sym)} → ${esc(tt.sym)}${via}. ${window.UI.txLink ? window.UI.txLink(h) : ""}</span>`;
     } catch (e) { say(err(e)); const b = $("#swGo"); if (b) b.disabled = false; }
     finally { S.going = false; }
+  }
+
+  /** The swap for a quote the user has seen, never below its minimum: a fresh quote, the checked transaction, a dry run, then the wallet.
+   *  { hash, via }, or { again, why } when there is a new quote to look at first. `before(tx)` runs right before the wallet is asked. */
+  async function trade(seen, { me, say, sym, button = "Swap", before }) {
+    const { from, to, amountIn } = seen, have = BigInt(from === NATIVE ? await rpc("eth_getBalance", [me, "latest"]) : (await batchCall([{ to: from, data: "0x70a08231" + enc.addr(me) }]))[0] || 0);
+    if (amountIn > have) throw new Error("More than your wallet holds.");
+    say("Checking the latest price…");
+    const deadline = Math.floor(Date.now() / 1000) + 300;
+    let q = await quote(from, to, amountIn), note = "", via = "", tx = null;
+    if (q.net <= 0n) throw new Error("No pool can fill this amount right now.");
+    if (q.net < seen.min) return { again: q, why: `The price moved more than 1%. This is the new quote: press ${button} again to accept it.` };
+    const least = () => (q.min > seen.min ? q.min : seen.min);
+    if (q.kyber) {
+      try { tx = await kyberBuild(q.kyber, { from, to, amountIn, minOut: least(), me, deadline }); via = " via KyberSwap"; }
+      catch (e) {
+        if (!e.refused) throw e;
+        refused.add(pairOf(from, to));
+        q = pickBest(q, null);
+        if (!q.best) return { again: q, why: `${e.message} There is no direct pool for this swap.` };
+        if (q.net < seen.min) return { again: q, why: `${e.message} This is the direct pool's price: press ${button} again to use it.` };
+        note = "KyberSwap's answer didn't match your swap, so this uses a direct pool. ";
+      }
+    }
+    if (tx) await approveFor(from, tx.to, amountIn, `Approve ${sym} for the KyberSwap router in your wallet (this amount only)…`, say, me);
+    else {
+      const data = encodeSwap({ tokenIn: from, tokenOut: to, amountIn, minOut: least(), recipient: me, deadline: BigInt(deadline), ref: REF, refBps: REF_BPS,
+        legs: q.best.legs.map((l) => ({ kind: 0, amountIn: l.amountIn, key: l.c.key })) });
+      tx = { to: ROUTER, data, value: from === NATIVE ? amountIn : 0n, from: me };
+      await approveFor(from, ROUTER, amountIn, `${note}Approve ${sym} for the Troy Router in your wallet (this amount only)…`, say, me);
+    }
+    // dry-run the exact transaction first, so a bad quote fails here and not on-chain
+    await rpc("eth_call", [{ from: me, to: tx.to, data: tx.data, value: "0x" + tx.value.toString(16) }, "latest"]);
+    say(`${note}Confirm the swap in your wallet…`);
+    before?.(tx);
+    return { hash: await sendTx(tx), via };
   }
 
   async function approveFor(token, spender, amount, msg, say, me) {
@@ -374,5 +382,7 @@
 
   /** direct pools only, asked just now: { best: { legs, out } } or { none } (app.js: vaults whose own pool the router cannot use) */
   const direct = async (from, to, amountIn) => { if (!S.pools) await load(); return troyQuote(from, to, amountIn); };
-  window.SWAPR = { render, direct, encodeSwap, ROUTER, kyberIfBetter, kyberOn: !!KY };
+  /** the same quote as on the swap page: { net, min, … } to show, and to hand to trade() */
+  const ask = async (from, to, amountIn) => { if (!S.pools) await load(); return quote(lc(from), lc(to), amountIn); };
+  window.SWAPR = { render, direct, quote: ask, trade, reason: err, encodeSwap, ROUTER, kyberIfBetter, kyberOn: !!KY };
 })();
