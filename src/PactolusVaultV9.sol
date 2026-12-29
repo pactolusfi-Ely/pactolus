@@ -314,7 +314,11 @@ abstract contract PactolusVaultV9Base {
         uint256 nav = _value1(t0, t1, r);
         if (nav == 0) revert ZeroShares();
         uint256 shares = FullMath.mulDiv(_value1(e0, e1, r), totalSupply, nav);
-        if (shares > balanceOf[holder]) shares = balanceOf[holder];
+        uint256 b = balanceOf[holder];
+        if (shares > b) { // more than the holder has here: what is not paid now stays due
+            (income0[holder], income1[holder]) = (e0 - FullMath.mulDiv(e0, b, shares), e1 - FullMath.mulDiv(e1, b, shares));
+            shares = b;
+        }
         (amount0, amount1) = _withdraw(holder, shares, to);
         emit IncomePaid(holder, to, shares, amount0, amount1);
     }
@@ -371,10 +375,10 @@ abstract contract PactolusVaultV9Base {
     function _settleOne(address c, int128 amt) internal {
         if (amt < 0) {
             uint256 owe = uint256(uint128(-amt));
+            poolManager.sync(c); // for the native coin as well: it clears what an earlier call in this transaction left
             if (c == address(0)) {
                 poolManager.settle{value: owe}();
             } else {
-                poolManager.sync(c);
                 _send(c, address(poolManager), owe);
                 poolManager.settle();
             }
@@ -656,12 +660,13 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
     fallback() external payable {
         address m = module;
         assembly ("memory-safe") {
-            calldatacopy(0, 0, calldatasize())
-            let ok := delegatecall(gas(), m, 0, calldatasize(), 0, 0)
-            returndatacopy(0, 0, returndatasize())
+            let p := mload(0x40)
+            calldatacopy(p, 0, calldatasize())
+            let ok := delegatecall(gas(), m, p, calldatasize(), 0, 0)
+            returndatacopy(p, 0, returndatasize())
             switch ok
-            case 0 { revert(0, returndatasize()) }
-            default { return(0, returndatasize()) }
+            case 0 { revert(p, returndatasize()) }
+            default { return(p, returndatasize()) }
         }
     }
 
@@ -779,6 +784,15 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         nonReentrant
         returns (uint256 amount0, uint256 amount1)
     {
+        // these shares take their fees along: the income credit goes down with them
+        _settle(msg.sender);
+        uint256 b = balanceOf[msg.sender];
+        if (shares < b) {
+            income0[msg.sender] -= FullMath.mulDiv(income0[msg.sender], shares, b);
+            income1[msg.sender] -= FullMath.mulDiv(income1[msg.sender], shares, b);
+        } else {
+            (income0[msg.sender], income1[msg.sender]) = (0, 0);
+        }
         (amount0, amount1) = _withdraw(msg.sender, shares, to);
         if (amount0 < amount0Min || amount1 < amount1Min) revert Slippage();
     }
