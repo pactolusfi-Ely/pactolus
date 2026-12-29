@@ -70,7 +70,7 @@ contract DeployV9 is Script {
         vm.startBroadcast();
         require(msg.sender == owner, "run as OWNER");
         address check = address(new PactolusCheckV9(owner, signer, address(0), delay, MAX_AGE, BAND_BPS));
-        address math = address(new PactolusMathV9());
+        address math = address(new PactolusMathV9(30));
         address impl = address(new PactolusVaultV9(address(new PactolusVaultV9Module())));
         console2.log("checkV9", check);
         console2.log("mathV9", math);

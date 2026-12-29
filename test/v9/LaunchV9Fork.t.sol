@@ -55,7 +55,7 @@ contract LaunchV9ForkTest is Test {
         bool[7] memory none;
         router = new PactolusFeeRouterV3(PM, SV, STAKING, WHYPE, 0, OWNER, 3 days, dr.bounded(none));
         address impl = address(new PactolusVaultV9(address(new PactolusVaultV9Module())));
-        address math = address(new PactolusMathV9());
+        address math = address(new PactolusMathV9(30));
         (address[] memory hooks, address[] memory bases, uint256[] memory caps, address[] memory templates) =
             (new address[](1), new address[](2), new uint256[](2), new address[](1));
         (hooks[0], bases[1], caps[0], caps[1], templates[0]) = (MONTRA_HOOK, USDC, 40e18, 2_500e6, TEMPLATE);
@@ -355,7 +355,7 @@ contract LaunchV9ForkTest is Test {
         PoolKey memory key = PoolKey(address(0), USDC, 3000, 60, address(0));
         address v9 = factory.createVault(key, 3000);
         assertEq(exits.factoryOf(v9), address(factory));
-        assertEq(exits.factoryOf(address(new PactolusMathV9())), address(0));
+        assertEq(exits.factoryOf(address(new PactolusMathV9(30))), address(0));
         address[] memory onlyNest = new address[](1);
         onlyNest[0] = address(nest);
         PactolusExitsV9 other = new PactolusExitsV9(PM, SV, onlyNest, new address[](0), new uint256[](0), confirmer);

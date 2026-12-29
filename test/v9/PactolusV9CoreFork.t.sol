@@ -44,7 +44,7 @@ contract PactolusV9CoreForkTest is Test {
     function setUp() public {
         vm.createSelectFork(vm.rpcUrl("elysium"));
         PactolusVaultV9 impl = new PactolusVaultV9(address(new PactolusVaultV9Module()));
-        PactolusMathV9 math = new PactolusMathV9();
+        PactolusMathV9 math = new PactolusMathV9(30);
         factory = new PactolusFactoryV9(PM, SV, address(impl), address(math), owner, keeper, TREASURY, 1000, 2500, type(uint256).max, 1 days, new address[](0), address(new OpenCheck()));
         exits = new PactolusExits(PM, SV);
         key = PoolKey(USDC, KNTQ, 2500, 50, address(0));

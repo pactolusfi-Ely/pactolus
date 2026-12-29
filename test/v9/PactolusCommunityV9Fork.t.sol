@@ -47,7 +47,7 @@ contract PactolusCommunityV9ForkTest is Test {
         address[] memory templates = new address[](1);
         templates[0] = TEMPLATE;
         factory = new PactolusCommunityFactoryV9(
-            PM, SV, address(impl), address(new PactolusMathV9()), MONTRA_HOOK, admin, keeper, TREASURY, 1000, 2500,
+            PM, SV, address(impl), address(new PactolusMathV9(30)), MONTRA_HOOK, admin, keeper, TREASURY, 1000, 2500,
             1 days, bases, caps, templates, address(new OpenCheck())
         );
     }

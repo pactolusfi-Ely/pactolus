@@ -68,7 +68,7 @@ contract PactolusV9ForkTest is Test {
         address[] memory hooks = new address[](1);
         hooks[0] = MONTRA_HOOK;
         factory = new PactolusFactoryV9(
-            PM, SV, address(impl), address(new PactolusMathV9()), owner, keeper, TREASURY, 1000, 2500,
+            PM, SV, address(impl), address(new PactolusMathV9(30)), owner, keeper, TREASURY, 1000, 2500,
             type(uint256).max, 1 days, hooks, address(new OpenCheck())
         );
         exits = new PactolusExitsV8(PM, SV);

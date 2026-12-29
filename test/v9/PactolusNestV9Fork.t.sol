@@ -36,7 +36,7 @@ contract PactolusNestV9ForkTest is Test {
         vm.createSelectFork(vm.rpcUrl("elysium"));
         PactolusVaultV9 impl = new PactolusVaultV9(address(new PactolusVaultV9Module()));
         factory = new PactolusFactoryNestV9(
-            PM, SV, address(impl), address(new PactolusMathV9()), owner, keeper, TREASURY, 1000, 2500,
+            PM, SV, address(impl), address(new PactolusMathV9(30)), owner, keeper, TREASURY, 1000, 2500,
             type(uint256).max, 1 days, HOOK_USDC, address(new OpenCheck()), HOOK_FACTORY
         );
         key = PoolKey(USDC, WHYPE, 0x800000, 10, HOOK_USDC);

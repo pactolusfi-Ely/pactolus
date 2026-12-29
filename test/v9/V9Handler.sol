@@ -59,7 +59,7 @@ contract V9Handler is IUnlockCallback {
         now_ = block.timestamp;
         PlainToken a = new PlainToken("A"); PlainToken b = new PlainToken("B");
         (x, y) = address(a) < address(b) ? (a, b) : (b, a);
-        PactolusFactoryV9 f = new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9()),
+        PactolusFactoryV9 f = new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9(30)),
             address(this), address(this), address(0xFEE), 1000, 2500, type(uint256).max, 1 days, new address[](0), address(new OpenCheck()));
         key = PoolKey(address(x), address(y), 3000, 60, address(0));
         IPoolInit(address(PM)).initialize(key, uint160(Q96));

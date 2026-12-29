@@ -5,18 +5,18 @@ import {FullMath} from "./lib/FullMath.sol";
 import {TickMath} from "./lib/TickMath.sol";
 
 /// @title PactolusMathV9
-/// @notice Pure math of the V9 vault (deposit pricing, price bounds, swap size and limit), kept outside the vault so
-///         the vault fits the code-size limit. No state, no funds; every function is pure.
+/// @notice Maths of the V9 vault (deposit pricing, price bounds, swap size and limit), kept outside the vault so the
+///         vault fits the code-size limit. No storage, no funds, no owner; the one-sided fee is fixed at deployment.
 ///
 ///         Deposits. A deposit (a0, a1) into a vault holding (t0, t1) with `supply` shares:
 ///         - the part in the vault's own ratio is minted pro-rata: no price is needed and it is never refused here;
 ///         - the rest (the one-sided part) needs a price. The whole deposit is valued against the whole vault at four
 ///           prices, and the depositor gets the lowest result: the lower and higher of keeper reference and pool price
-///           (`low`, `high`), and the vault's slow bounds (`wideLow`, `wideHigh`). The value ratio is monotonic in the
-///           price, so the lowest of the ends is the lowest over the whole interval;
+///           (`low`, `high`), and the vault's slow bounds with the price its check holds (`wideLow`, `wideHigh`). The
+///           value ratio is monotonic in the price, so the lowest of the ends is the lowest over the whole interval;
 ///         - the one-sided part pays ONE_SIDED_FEE_BPS and may use at most ONE_SIDED_LIMIT_BPS of the supply per day,
 ///           over all deposits together (the allowance refills evenly);
-///         - if the slow bounds and the allowance cost the depositor more than MAX_COST_BPS against the market price,
+///         - if these outer prices and the allowance cost the depositor more than MAX_COST_BPS against the market price,
 ///           the deposit is refused instead of being priced badly: deposit nearer the vault's ratio, or later. So a
 ///           deposit in the vault's ratio, give or take rounding and a small move, always goes through;
 ///         - instead of that refusal, a deposit at least TAKEOVER_X times the whole vault goes through and leaves
@@ -24,9 +24,15 @@ import {TickMath} from "./lib/TickMath.sol";
 contract PactolusMathV9 {
     uint256 private constant Q96 = 1 << 96;
 
-    uint256 public constant ONE_SIDED_FEE_BPS = 30;
+    /// @notice Fee on the one-sided part of a deposit. Deposit and withdrawal together work like a swap against the vault,
+    ///         so on a pool where a swap costs much more than this the vaults need a maths contract with a higher fee.
+    uint256 public immutable ONE_SIDED_FEE_BPS;
+    uint256 public constant MIN_ONE_SIDED_FEE_BPS = 30;
+    uint256 public constant MAX_ONE_SIDED_FEE_BPS = 1000;
     uint256 public constant ONE_SIDED_LIMIT_BPS = 2000;
     uint256 public constant MAX_COST_BPS = 100;
+    /// @dev a token that is at most 1/DUST_PART of the vault does not count for the ratio
+    uint256 public constant DUST_PART = 400;
     uint256 public constant TAKEOVER_X = 50;
     uint256 public constant TAKEOVER_PREMIUM_BPS = 4000;
     /// @dev the slow bounds close in on the reference this many times faster than the anchor moves
@@ -35,6 +41,7 @@ contract PactolusMathV9 {
     uint256 public constant FOLLOW_TIME = 15 minutes;
 
     error ImbalanceTooLarge();
+    error BadConfig();
 
     struct Quote {
         uint256 a0; uint256 a1;          // deposit
@@ -46,13 +53,18 @@ contract PactolusMathV9 {
         uint256 elapsed;                 // seconds since `used` was written
     }
 
+    constructor(uint256 oneSidedFeeBps) {
+        if (oneSidedFeeBps < MIN_ONE_SIDED_FEE_BPS || oneSidedFeeBps > MAX_ONE_SIDED_FEE_BPS) revert BadConfig();
+        ONE_SIDED_FEE_BPS = oneSidedFeeBps;
+    }
+
     /// @return shares to mint
     /// @return used the one-sided allowance used after this deposit
-    function sharesFor(Quote calldata q) external pure returns (uint256 shares, uint256 used) {
-        // a token that is under 1/10,000 of the vault does not count for the ratio: out of range the vault is all in
-        // one token but for a few units, and a deposit of that token is in its ratio
+    function sharesFor(Quote calldata q) external view returns (uint256 shares, uint256 used) {
+        // a token that is at most 1/DUST_PART (0.25%) of the vault does not count for the ratio: out of range the vault is
+        // all in one token but for collected fees and leftovers, and a deposit of that token is in its ratio
         uint256 v0 = _in1(q.t0, q.low);
-        uint256 dust = (v0 + q.t1) / 10_000;
+        uint256 dust = (v0 + q.t1) / DUST_PART;
         uint256 s0 = v0 <= dust ? type(uint256).max : FullMath.mulDiv(q.a0, q.supply, q.t0);
         uint256 s1 = q.t1 <= dust ? type(uint256).max : FullMath.mulDiv(q.a1, q.supply, q.t1);
         uint256 balanced = _min(s0, s1);
@@ -62,7 +74,8 @@ contract PactolusMathV9 {
         uint256 all = _min(market, _min(_valueShares(q, q.wideLow), _valueShares(q, q.wideHigh)));
 
         // the allowance is a fraction of the supply (1e18 = all of it), so adding and removing liquidity in the
-        // vault's ratio neither uses it nor gives any of it back
+        // vault's ratio neither uses it nor gives any of it back. The part of this deposit in the vault's ratio counts
+        // as supply already, as if it had come first in a call of its own
         uint256 limit = ONE_SIDED_LIMIT_BPS * 1e14;
         uint256 refill = q.elapsed >= 1 days ? limit : limit * q.elapsed / 1 days;
         used = q.used > refill ? q.used - refill : 0;
@@ -70,7 +83,8 @@ contract PactolusMathV9 {
 
         uint256 extra = all - balanced;
         uint256 paid = all;
-        uint256 room = FullMath.mulDiv(limit - used, q.supply, 1e18);
+        uint256 base = q.supply + balanced;
+        uint256 room = FullMath.mulDiv(limit - used, base, 1e18);
         if (extra > room) { // the allowance is used up: what goes past it earns no shares
             extra = room;
             paid = balanced + extra;
@@ -79,7 +93,7 @@ contract PactolusMathV9 {
             if (all / TAKEOVER_X < q.supply) revert ImbalanceTooLarge();
             return (FullMath.mulDiv(all, 10_000, 10_000 + TAKEOVER_PREMIUM_BPS), used);
         }
-        return (paid - FullMath.mulDivRoundingUp(extra, ONE_SIDED_FEE_BPS, 10_000), used + FullMath.mulDiv(extra, 1e18, q.supply));
+        return (paid - FullMath.mulDivRoundingUp(extra, ONE_SIDED_FEE_BPS, 10_000), used + FullMath.mulDiv(extra, 1e18, base));
     }
 
     /// @dev supply * D(p) / V(p), with D and V valued in token1 at the sqrt price

@@ -30,7 +30,7 @@ contract GasV9Test is Test {
         a = PactolusVaultV9(payable(new PactolusFactoryV8(PM, SV, address(new PactolusVaultV8(address(new PactolusVaultV8Module()))),
             address(new PactolusMathV7()), address(this), keeper, address(0xFEE), 1000, 2500, type(uint256).max, 1 days, none).createVault(k, 1200)));
         b = PactolusVaultV9(payable(new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))),
-            address(new PactolusMathV9()), address(this), keeper, address(0xFEE), 1000, 2500, type(uint256).max, 1 days, none, address(new OpenCheck())).createVault(k, 1200)));
+            address(new PactolusMathV9(30)), address(this), keeper, address(0xFEE), 1000, 2500, type(uint256).max, 1 days, none, address(new OpenCheck())).createVault(k, 1200)));
         vm.deal(alice, 1000 ether);
         deal(USDC, alice, 100_000e6);
         vm.startPrank(alice);

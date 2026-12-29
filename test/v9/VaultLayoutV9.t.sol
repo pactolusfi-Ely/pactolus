@@ -33,7 +33,7 @@ contract VaultLayoutV9Test is Test {
         (p.perfFeeBps, p.creatorShareBps, p.cap, p.timelockDelay) = (1000, 2500, cap, 1 days);
         (p.name, p.symbol) = ("Vault", "V");
         p.seedSqrtPriceX96 = TickMath.getSqrtPriceAtTick(0);
-        p.pricer = address(new PactolusMathV9());
+        p.pricer = address(new PactolusMathV9(30));
         p.oracle = address(new OpenCheck());
     }
 

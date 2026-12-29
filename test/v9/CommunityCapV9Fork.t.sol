@@ -101,7 +101,7 @@ contract CommunityCapV9ForkTest is Test {
         (address[] memory bases, uint256[] memory caps, address[] memory templates) = (new address[](2), new uint256[](2), new address[](1));
         (bases[1], caps[0], caps[1], templates[0]) = (USDC, hypeCap, usdcCap, TEMPLATE);
         factory = new PactolusCommunityFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))),
-            address(new PactolusMathV9()), MONTRA_HOOK, admin, keeper, makeAddr("treasury"), 1000, 2500, 1 days, bases, caps, templates,
+            address(new PactolusMathV9(30)), MONTRA_HOOK, admin, keeper, makeAddr("treasury"), 1000, 2500, 1 days, bases, caps, templates,
             address(new OpenCheck()));
         visitor = new Visitor(factory);
         _fund(address(visitor));

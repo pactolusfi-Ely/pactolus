@@ -69,7 +69,7 @@ contract CheckV9Test is Test {
 
     // ---------------------------------------------------------------- helpers
     function _factory(address c) internal returns (PactolusFactoryV9) {
-        return new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9()),
+        return new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9(30)),
             owner, keeper, makeAddr("treasury"), 1000, 2500, type(uint256).max, 1 days, new address[](0), c);
     }
     function _one(address v, uint160 p) internal pure returns (address[] memory a, uint160[] memory q) { a = new address[](1); q = new uint160[](1); (a[0], q[0]) = (v, p); }
@@ -443,7 +443,7 @@ contract CheckV9Test is Test {
     // ---------------------------------------------------------------- factory
     function test_everyVaultHasACheck() public {
         PactolusVaultV9 impl = new PactolusVaultV9(address(new PactolusVaultV9Module()));
-        address math = address(new PactolusMathV9());
+        address math = address(new PactolusMathV9(30));
         vm.expectRevert(PactolusFactoryV9.BadConfig.selector);
         new PactolusFactoryV9(PM, SV, address(impl), math, owner, keeper, address(0xFEE), 1000, 2500, 0, 1 days, new address[](0), address(0));
         PactolusFactoryV9 f = _factory(address(chk));
@@ -476,7 +476,7 @@ contract CheckV9Test is Test {
     /// a vault opens closed; OpenVaultV9 lets deposits in only when it is the one that was meant and both keys agree
     function test_openingAVault() public {
         OpenVaultV9 s = new OpenVaultV9();
-        PactolusFactoryV9 f = new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9()),
+        PactolusFactoryV9 f = new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9(30)),
             owner, keeper, makeAddr("treasury"), 1000, 2500, 0, 1 days, new address[](0), address(chk));
         OpenVaultV9.Want memory w = OpenVaultV9.Want(key, 1200, owner, keeper, second);
         IFactoryOpen o = IFactoryOpen(address(f));

@@ -52,7 +52,8 @@ interface IPactolusOracle {
 interface IPactolusMath {
     struct Quote { uint256 a0; uint256 a1; uint256 t0; uint256 t1; uint256 supply; uint160 low; uint160 high;
         uint160 wideLow; uint160 wideHigh; uint256 used; uint256 elapsed; }
-    function sharesFor(Quote calldata) external pure returns (uint256 shares, uint256 used);
+    function ONE_SIDED_FEE_BPS() external view returns (uint256);
+    function sharesFor(Quote calldata) external view returns (uint256 shares, uint256 used);
     function swapPlan(uint256, uint256, uint256, uint256, uint160, uint16) external pure returns (bool, uint256);
     function swapLimit(uint160, uint160, uint160, uint16, bool) external pure returns (uint160);
     function follow(uint160, uint160, uint160, uint160, uint256, uint16) external pure returns (uint160, uint160, uint160);
@@ -931,10 +932,12 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
 contract PactolusVaultV9Module is PactolusVaultV9Base {
     // ------------------------------------------------------------------ views kept here to leave the vault room for its own code
     uint16 public constant MAX_PERF_FEE = _MAX_PERF_FEE;
-    uint16 public constant IMBALANCE_FEE_BPS = 30;    // on the one-sided part of a deposit (set in PactolusMathV9)
     uint16 public constant MAX_IMBALANCE_BPS = 2000;  // one-sided shares per day, at most 20% of the supply (same)
     uint32 public constant MIN_TIMELOCK = _MIN_TIMELOCK;
     uint32 public constant GRACE = _GRACE;            // a queued change can be applied this long after its delay
+
+    /// @notice Fee on the one-sided part of a deposit: that of the vault's maths contract.
+    function IMBALANCE_FEE_BPS() external view returns (uint16) { return uint16(IPactolusMath(pricer).ONE_SIDED_FEE_BPS()); }
 
     /// @notice Queued changes and the time from which each can be applied (0: nothing is queued).
     function pendingParams() external view returns (uint32, uint16, uint16, uint32, uint16, uint16, uint16, uint32) {

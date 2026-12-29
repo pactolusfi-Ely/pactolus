@@ -33,7 +33,7 @@ abstract contract V9Setup is Test {
     function setUp() public virtual {
         vm.createSelectFork(vm.rpcUrl("elysium"), 29_291_515); // pinned: the same every time
         chk = new PactolusCheckV9(owner, second, address(0), 1 days, 15 minutes, 100);
-        factory = new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9()),
+        factory = new PactolusFactoryV9(PM, SV, address(new PactolusVaultV9(address(new PactolusVaultV9Module()))), address(new PactolusMathV9(30)),
             owner, keeper, makeAddr("treasury"), 1000, 2500, type(uint256).max, 1 days, new address[](0), address(chk));
         key = PoolKey(address(0), USDC, 2600, 50, address(0));
         IPoolManagerInit(address(PM)).initialize(key, MKT);

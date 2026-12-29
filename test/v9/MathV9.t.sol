@@ -23,7 +23,7 @@ contract FeedStub {
 
 /// Rules of the V9 math contract, fuzzed. No fork needed.
 contract MathV9Test is Test {
-    PactolusMathV9 m = new PactolusMathV9();
+    PactolusMathV9 m = new PactolusMathV9(30);
     uint256 constant Q96 = 1 << 96;
 
     function _in1(uint256 a, uint160 p) internal pure returns (uint256) {
@@ -78,6 +78,67 @@ contract MathV9Test is Test {
         assertEq(u, q.used);
         (q.a0, q.a1, q.used) = (0, a0, 0); // the other token is still one-sided
         try m.sharesFor(q) returns (uint256 s2, uint256 u2) { assertTrue(u2 > 0 || a0 > 50 * t0 || s2 * 1e18 < q.supply); } catch {}
+    }
+
+    /// fees and leftovers in the other token do not change that, up to 0.25% of the vault; above it the ratio has both
+    function testFuzz_outOfRangeWithFeesWaiting(uint256 t0, uint256 part, uint256 a0, bool side) public view {
+        t0 = bound(t0, 1e15, 1e26); part = bound(part, 0, 1e18 / 400 - 1e13); a0 = bound(a0, 1e12, 100 * t0);
+        PactolusMathV9.Quote memory q = _quote(a0, 0, t0, t0 * part / 1e18, uint160(Q96));
+        if (side) (q.a0, q.a1, q.t0, q.t1) = (q.a1, q.a0, q.t1, q.t0);
+        (q.used, q.elapsed) = (0.2e18, 0); // nothing left for one-sided shares
+        (uint256 s, uint256 u) = m.sharesFor(q);
+        assertEq(u, 0.2e18);
+        assertLe(s, FullMath.mulDiv(a0, q.supply, q.t0 + q.t1), "never more than its value");
+        assertApproxEqRel(s, FullMath.mulDiv(a0, q.supply, q.t0 + q.t1), 1e12);
+    }
+
+    function test_aboveThatLineTheRatioHasBothTokens() public {
+        PactolusMathV9.Quote memory q = _quote(1e22, 0, 1e24, uint256(1e24) / 398, uint160(Q96));
+        (, uint256 u) = m.sharesFor(q);
+        assertGt(u, 0);
+        (q.used, q.elapsed) = (0.2e18, 0);
+        vm.expectRevert(PactolusMathV9.ImbalanceTooLarge.selector);
+        m.sharesFor(q);
+    }
+
+    /// one call with a part in the ratio is worth the same, and uses the same allowance, as that part first and then the rest
+    function testFuzz_oneCallLikeTwo(uint256 part, uint256 extra, uint256 used, bool side) public view {
+        (uint256 t0, uint256 t1) = (4e23, 6e23);
+        part = bound(part, 1e15, 100e18); // of the vault
+        used = bound(used, 0, 0.19e18);
+        uint256 total = 1e24 * (1e18 + part) / 1e18;
+        extra = bound(extra, 1e18, total * (0.2e18 - used) / 1e18 * 99 / 100);
+        PactolusMathV9.Quote memory q = _quote(t0 * part / 1e18, t1 * part / 1e18, t0, t1, uint160(Q96));
+        (q.used, q.elapsed) = (used, 0);
+        (uint256 s1, uint256 u1) = m.sharesFor(q);
+        assertEq(u1, used);
+        if (side) q.a1 += extra; else q.a0 += extra;
+        (uint256 s, uint256 u) = m.sharesFor(q);
+        PactolusMathV9.Quote memory r = _quote(side ? 0 : extra, side ? extra : 0, t0 + t0 * part / 1e18, t1 + t1 * part / 1e18, uint160(Q96));
+        (r.supply, r.used, r.elapsed) = (q.supply + s1, used, 0);
+        (uint256 s2, uint256 u2) = m.sharesFor(r);
+        assertApproxEqRel(s, s1 + s2, 1e11);
+        assertApproxEqAbs(u, u2, 1e9);
+    }
+
+    // ---------------------------------------------------------------- the fee
+    function testFuzz_oneSidedFee(uint256 fee, uint256 a0) public {
+        fee = bound(fee, 0, 1200);
+        if (fee < 30 || fee > 1000) {
+            vm.expectRevert(PactolusMathV9.BadConfig.selector);
+            new PactolusMathV9(fee);
+            return;
+        }
+        PactolusMathV9 c = new PactolusMathV9(fee);
+        assertEq(c.ONE_SIDED_FEE_BPS(), fee);
+        a0 = bound(a0, 1e18, 1e23);
+        PactolusMathV9.Quote memory q = _quote(a0, 0, 5e23, 5e23, uint160(Q96));
+        (uint256 s, uint256 u) = c.sharesFor(q);
+        assertApproxEqRel(s, a0 * (10_000 - fee) / 10_000, 1e10);
+        assertApproxEqRel(u, a0 * 1e18 / 1e24, 1e10); // the allowance counts the same at any fee
+        q.a1 = a0;
+        (s,) = c.sharesFor(q);
+        assertApproxEqRel(s, 2 * a0, 1e10); // in the ratio: no fee
     }
 
     /// one-sided shares over a day stay within the allowance, however the deposits are split
