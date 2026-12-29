@@ -5,7 +5,7 @@
 | Chain | Elysium, chain id 99901 (EVM; the native token is HYPE) |
 | Branch | `audit-scope-v9`. It holds only what is needed for V9 |
 | Folder | `src/`, except `src/lib` and `src/interfaces` |
-| Size | 11 files, 3,776 lines, **2,851 nSLOC** |
+| Size | 11 files, 3,975 lines, **2,966 nSLOC** |
 | Language, tools | Solidity 0.8.28, Foundry |
 | Status | Not externally audited, not deployed |
 
@@ -17,18 +17,18 @@ Pactolus runs liquidity vaults on Uniswap v4 pools. Users deposit one or both to
 
 | File (`src/`) | Lines | nSLOC | What it is |
 |---|---:|---:|---|
-| `PactolusVaultV9.sol` | 1,035 | 828 | `PactolusVaultV9Base` (storage and internals), `PactolusVaultV9` (vault, target of EIP-1167 clones), `PactolusVaultV9Module` (income mode, creator fees and owner settings, run by delegatecall) |
+| `PactolusVaultV9.sol` | 1,050 | 834 | `PactolusVaultV9Base` (storage and internals), `PactolusVaultV9` (vault, target of EIP-1167 clones), `PactolusVaultV9Module` (income mode, creator fees and owner settings, run by delegatecall) |
 | `PactolusMathV9.sol` | 175 | 119 | Pure maths: deposit pricing, price bounds, swap size and limit |
-| `PactolusCheckV9.sol` | 131 | 86 | Price check every vault gets from its factory: the second key's price per vault, and optionally an oracle behind it |
+| `PactolusCheckV9.sol` | 150 | 96 | Price check every vault gets from its factory: the second key's price per vault, and optionally an oracle behind it |
 | `PactolusOracleV9.sol` | 78 | 53 | Outside feeds behind the price check, for HYPE/USDC from the start |
 | `PactolusFactoryV9.sol` | 277 | 213 | Vaults on pools without a hook or with an allowlisted hook |
-| `PactolusFactoryNestV9.sol` | 327 | 247 | Vaults on Nest pools; also the owner of those vaults |
-| `PactolusCommunityFactoryV9.sol` | 564 | 447 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
-| `PactolusExitsV9.sol` | 525 | 383 | Stop-loss / take-profit orders on vault shares, two keys |
+| `PactolusFactoryNestV9.sol` | 352 | 261 | Vaults on Nest pools; also the owner of those vaults |
+| `PactolusCommunityFactoryV9.sol` | 614 | 477 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
+| `PactolusExitsV9.sol` | 580 | 415 | Stop-loss / take-profit orders on vault shares, two keys |
 | `PactolusFeeRouterV3.sol` | 560 | 401 | Receives performance fees, sells them on fixed routes, pays the staking contract |
 | `PactolusBase.sol` | 43 | 31 | Reentrancy lock and transfer helpers of the router |
-| `PactolusSplit.sol` | 61 | 43 | Two-way split of creator fees, one per vault opened with a partner |
-| **Total** | **3,776** | **2,851** | |
+| `PactolusSplit.sol` | 96 | 66 | Two-way split of creator fees, one per vault opened with a partner |
+| **Total** | **3,975** | **2,966** | |
 
 **What is used at launch and what comes later.** All files above are in scope.
 
@@ -116,7 +116,7 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 
 - **Exits:** `arm`, `disarm`, `fire`, for orders on vaults where it is the keeper.
 - **Nest factory:** `guardPause`; it cannot unpause.
-- **Community factory:** can stop deposits but not resume them. Only its calls can record a rise in a pool's measured liquidity.
+- **Community factory:** can stop deposits but not resume them. Its `check` and `syncCap` calls are the only ones that record a pool's liquidity. It has to make one per pool at least every 6 hours; without that, deposits into the pool's community vaults wait.
 - **Cannot:** withdraw, mint, choose the range or swap size, change settings, or send funds to an address of its choice.
 
 ### Second key
@@ -139,7 +139,7 @@ Two addresses on one machine, not the keeper's. The deployment scripts refuse on
 | Share holder | Withdraw at any time, transfer, income mode, place and cancel exit orders | Touch other holders' shares |
 | Anyone | Deposit, `compound`, claim fees to their recipients, create vaults, `check` / `open` / `syncCap`, `pauseIfHookChanged`, exits `follow`, router `collect` / `distribute` / `poke` / `dispute` / `convert` | |
 
-**Community vault rules.** Deposits open only after 8 good price checks, each 15 to 60 minutes after the last. The cap is the lower of a fixed amount per base token and 20% of the liquidity others hold near the price; all community vaults of a pool share it.
+**Community vault rules.** Deposits open only after 8 good price checks, each 15 to 60 minutes after the last. The cap is the lower of a fixed amount per base token and 20% of the liquidity others hold near the price; all community vaults of a pool share it. It is not stored: the vault asks the factory at the end of each deposit, so `maxTotalSupply()` of a community vault can change with every block. The liquidity that counts is the lowest of what is in the pool at that moment, the keeper's last reading (at most 6 hours old) and a slow record of the keeper's readings, which moves only after a day of readings on one side of it. Withdrawals ask for none of this.
 
 ## 6. External dependencies
 
@@ -169,7 +169,7 @@ These are design limits we know and accept.
 6. **Owner key.** It can pause deposits and queue the changes in section 5. After the timelock it can set a route to any pool that passes the route checks. The delay is there so that others can see it.
 7. **Nest hooks are upgradeable by a third party** and have permissions on liquidity removal. The factory reads the implementation from the hook itself, so an off-chain check is the main one. Pausing limits new deposits; it does not remove this dependency for withdrawals.
 8. **Pool prices.** The router has no outside price. It relies on slow references, disputes, size limits and an output floor. Each `maxSwap` has to stay small against the pool's liquidity.
-9. **Community tokens.** The checks cover the token template and price stability, not the quality of a token.
+9. **Community tokens.** The checks cover the token template and price stability, not the quality of a token. Liquidity that somebody keeps in a pool at every keeper reading for a day counts like any other, so the fixed amount per base token stays the hard limit.
 10. **Stablecoin.** The oracle takes it as one dollar. The price program does the same. If it leaves the band, deposits and moves pause for vaults with an oracle. RedStone's USDC feed is watched off-chain for alerts only.
 11. **Tokens that take a fee on transfer or change balances** are not supported in vaults.
 12. **Large one-sided deposits** can be refused, or receive fewer shares, when the daily allowance is used or prices moved fast.
@@ -193,7 +193,7 @@ These are design limits we know and accept.
 **Factories**
 
 11. No timelocked change takes effect early, or later than 3 days after its delay.
-12. Community vaults take no deposits before the checks are done, and none once a stop has set their cap to 0. A stop never affects withdrawals.
+12. Community vaults take no deposits before the checks are done, and none while a stop holds their cap at 0. A stop never affects withdrawals.
 
 **Exits**
 
@@ -217,7 +217,7 @@ forge install foundry-rs/forge-std --no-git
 forge build src --sizes
 ```
 
-Tests of the contracts in scope, 165 in total, including fuzz and invariant tests:
+Tests of the contracts in scope, 179 in total, including fuzz and invariant tests:
 
 ```bash
 forge test --match-path 'test/v9/*.sol'
@@ -226,7 +226,7 @@ forge test --match-path 'test/PactolusFeeRouterV3Fork.t.sol'
 forge test --match-path 'test/DeployPeripheryChecks.t.sol'
 ```
 
-All 165 passed on this code (94, 27, 35 and 9, in this order).
+All 179 passed on this code (108, 27, 35 and 9, in this order).
 
 Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exits, router and the whole launch use a fixed block and need an RPC that answers for past blocks; the others use the latest block.
 
@@ -244,16 +244,16 @@ Solidity 0.8.28, optimizer on with 200 runs, `via_ir = true`, EVM version `cancu
 
 | Contract | Runtime (bytes) | Init code (bytes) |
 |---|---:|---:|
-| `PactolusVaultV9` | 23,976 | 24,143 |
-| `PactolusVaultV9Module` | 16,683 | 16,722 |
+| `PactolusVaultV9` | 24,109 | 24,276 |
+| `PactolusVaultV9Module` | 16,687 | 16,726 |
 | `PactolusMathV9` | 4,063 | 4,089 |
 | `PactolusCheckV9` | 4,016 | 4,708 |
 | `PactolusOracleV9` | 2,016 | 3,359 |
 | `PactolusFactoryV9` | 13,857 | 15,012 |
 | `PactolusFactoryNestV9` | 16,026 | 17,548 |
-| `PactolusCommunityFactoryV9` | 20,562 | 22,171 |
-| `PactolusExitsV9` | 16,309 | 17,565 |
+| `PactolusCommunityFactoryV9` | 22,637 | 24,246 |
+| `PactolusExitsV9` | 16,427 | 17,683 |
 | `PactolusFeeRouterV3` | 14,834 | 18,419 |
 | `PactolusSplit` | 2,197 | 2,550 |
 
-The vault has 600 bytes left below the limit. Please keep that in mind when suggesting changes to it.
+The vault has 467 bytes left below the limit. Please keep that in mind when suggesting changes to it.
