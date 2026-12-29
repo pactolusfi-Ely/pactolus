@@ -289,31 +289,30 @@ contract PactolusCommunityFactoryV9 {
         return FullMath.mulDiv(supply, limit, value);
     }
 
-    /// @notice Lowest active liquidity within DEPTH_TICKS of the pool price, less what Pactolus vaults hold there.
+    /// @notice Lowest liquidity others have active within DEPTH_TICKS of the pool price. What Pactolus vaults have is taken
+    ///         off where it is active, between each two ticks, before the lowest is picked.
     function outsideLiquidity(bytes32 id, int24 ts) public view returns (uint128) {
         (, int24 tick,,) = stateView.getSlot0(id);
+        Held[] memory held = _held(id);
         int256 here = int256(uint256(stateView.getLiquidity(id)));
-        int256 low = here;
         int24 c = tick / ts * ts;
         if (tick < 0 && c != tick) c -= ts;
         int256 l = here;
+        int256 low = l - _heldAt(held, c);
         for (int24 t = c; t > tick - DEPTH_TICKS; t -= ts) {      // going down: leaving a tick subtracts its net
             (, int128 net) = IStateViewTicks(address(stateView)).getTickLiquidity(id, t);
             l -= net;
-            if (l < low) low = l;
+            int256 x = l - _heldAt(held, t - ts);
+            if (x < low) low = x;
         }
         l = here;
         for (int24 t = c + ts; t <= tick + DEPTH_TICKS; t += ts) { // going up: crossing a tick adds its net
             (, int128 net) = IStateViewTicks(address(stateView)).getTickLiquidity(id, t);
             l += net;
-            if (l < low) low = l;
+            int256 x = l - _heldAt(held, t);
+            if (x < low) low = x;
         }
-        uint256 ours;
-        address[] storage o = _openVaults[id];
-        for (uint256 i; i < o.length; i++) ours += _liquidityOf(PactolusVaultV9(payable(o[i])));
-        o = _tracked[id];
-        for (uint256 i; i < o.length; i++) ours += _liquidityOf(PactolusVaultV9(payable(o[i])));
-        return low <= int256(ours) ? 0 : uint128(uint256(low) - ours);
+        return low <= 0 ? 0 : uint128(uint256(low));
     }
 
     /// @notice The total fee of a swap in the vault's pool, in pips, from the token launched in that pool; 1e6 when it cannot
@@ -384,7 +383,7 @@ contract PactolusCommunityFactoryV9 {
     function track(address vault) external onlyAdmin {
         PactolusVaultV9 v = PactolusVaultV9(payable(vault));
         bytes32 id = v.poolId();
-        _liquidityOf(v); // must answer
+        _push(new Held[](2), 0, v); // must answer
         address[] storage o = _tracked[id];
         if (creatorOf[vault] != address(0) || o.length >= MAX_TRACKED) revert BadConfig();
         for (uint256 i; i < o.length; i++) if (o[i] == vault) revert Exists();
@@ -526,6 +525,27 @@ contract PactolusCommunityFactoryV9 {
 
     function _liquidityOf(PactolusVaultV9 v) internal view returns (uint256) {
         return uint256(v.positionLiquidity()) + v.limitLiquidity();
+    }
+
+    /// @dev one position of a Pactolus vault: liquidity from tick `lower` up to `upper`
+    struct Held { int24 lower; int24 upper; uint128 liquidity; }
+
+    function _held(bytes32 id) internal view returns (Held[] memory h) {
+        address[] storage o = _openVaults[id];
+        address[] storage t = _tracked[id];
+        h = new Held[](2 * (o.length + t.length));
+        for (uint256 i; i < o.length; i++) _push(h, 2 * i, PactolusVaultV9(payable(o[i])));
+        for (uint256 i; i < t.length; i++) _push(h, 2 * (o.length + i), PactolusVaultV9(payable(t[i])));
+    }
+
+    function _push(Held[] memory h, uint256 i, PactolusVaultV9 v) internal view {
+        h[i] = Held(v.lower(), v.upper(), v.positionLiquidity());
+        h[i + 1] = Held(v.limitLower(), v.limitUpper(), v.limitLiquidity());
+    }
+
+    /// @dev how much of it is active just above `tick`
+    function _heldAt(Held[] memory h, int24 tick) internal pure returns (int256 sum) {
+        for (uint256 i; i < h.length; i++) if (h[i].lower <= tick && tick < h[i].upper) sum += int256(uint256(h[i].liquidity));
     }
 
     function _sub(uint256 a, uint256 b) internal pure returns (uint256) { return a > b ? a - b : 0; }
