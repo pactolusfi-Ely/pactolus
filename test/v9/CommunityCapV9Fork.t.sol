@@ -211,6 +211,33 @@ contract CommunityCapV9ForkTest is Test {
         _more(vaults[1], 400, false);
     }
 
+    /// tokens that wait in one vault for its next move are taken off what the others may add
+    function test_idleTokensCountAgainstTheSharedDepth() public {
+        _start(100_000 ether, 1);
+        _open(hype, 4000, 8000, 0);
+        (PactolusVaultV9 a, PactolusVaultV9 b) = (vaults[0], vaults[1]);
+        _first(alice, a, 70);
+        uint256 p = a.refSqrtPriceX96();
+        uint256 part = _value(a) * p / (1 << 96) * p / (1 << 96) * 19 / 100;
+        vm.prank(alice);
+        a.deposit(0, part, 0, alice);
+        assertGt(IERC20(EQTR).balanceOf(address(a)), part / 2, "idle");
+        uint256 limit = _depth() / 5; // POOL_SHARE_BPS
+        uint256 cap = b.maxTotalSupply();
+        _pass(10 minutes + 1);
+        uint256 snap = vm.snapshotState();
+        vm.prank(keeper);
+        a.redeploy();
+        assertApproxEqRel(b.maxTotalSupply(), cap, 0.05e18, "nearly the same before and after the move");
+        vm.revertToState(snap);
+        _first(bob, b, 97);
+        vm.prank(keeper);
+        a.redeploy();
+        uint256 sum = uint256(a.positionLiquidity()) + a.limitLiquidity() + b.positionLiquidity() + b.limitLiquidity();
+        assertLe(sum, limit * 101 / 100);
+        assertGt(sum, limit * 9 / 10);
+    }
+
     function test_aLowerBaseLimitHoldsAtOnce() public {
         _start(40 ether, 1);
         _open(hype, 0, 4000, 0);

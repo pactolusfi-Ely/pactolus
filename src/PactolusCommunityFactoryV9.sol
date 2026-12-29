@@ -39,8 +39,10 @@ interface IMontraToken {
 ///         Cap. All community vaults of a pool together (at most one per allowed width) share one limit: the lower of
 ///         `baseCap[base]`, and POOL_SHARE_BPS of the liquidity other people have in the pool. That liquidity is the
 ///         lowest active liquidity within DEPTH_TICKS of the price, less what Pactolus vaults have at the same place.
+///         Against it counts what the pool's community vaults hold, idle tokens too, and the positions of tracked ones.
 ///         No cap is stored: a vault asks for it at the end of each deposit (`capFor`), when its holdings and those of
 ///         the others count what was just added. So nobody can leave a wrong one behind, and a lower limit holds at once.
+///         It limits deposits, not holdings: tokens that somebody gives to a vault come on top, at the giver's cost.
 ///
 ///         Depth. Liquidity can be added or removed for one transaction, so what counts is the lowest of three figures:
 ///         - what is in the pool at the moment of the deposit;
@@ -307,17 +309,18 @@ contract PactolusCommunityFactoryV9 {
                 if (o[i] == vault) continue;
                 PactolusVaultV9 x = PactolusVaultV9(payable(o[i]));
                 (uint256 y0, uint256 y1) = x.getTotalAmounts();
-                limit = _sub(limit, _inBase(y0, y1, p, side));
-                room = _sub(room, _liquidityOf(x));
+                y0 = _inBase(y0, y1, p, side);
+                limit = _sub(limit, y0);
+                // its idle tokens count as well: they go into the pool with its next move
+                (y1,,) = _unit(x, p, side);
+                y1 = FullMath.mulDiv(y0, 1e24, y1 + 1);
+                y0 = _liquidityOf(x);
+                room = _sub(room, y1 > y0 ? y1 : y0);
             }
             o = _tracked[id];
             for (uint256 i; i < o.length; i++) room = _sub(room, _liquidityOf(PactolusVaultV9(payable(o[i]))));
         }
-        // what one unit of liquidity in this vault's range is worth, in base tokens
-        (uint256 x0, uint256 x1) = LiquidityAmounts.getAmountsForLiquidity(
-            p, TickMath.getSqrtPriceAtTick(v.lower()), TickMath.getSqrtPriceAtTick(v.upper()), 1e24
-        );
-        uint256 val = _inBase(x0, x1, p, side);
+        (uint256 val, uint256 x0, uint256 x1) = _unit(v, p, side);
         if (val == 0) return 0;
         uint256 byDepth = FullMath.mulDiv(room, val, 1e24);
         if (byDepth < limit) limit = byDepth;
@@ -428,8 +431,7 @@ contract PactolusCommunityFactoryV9 {
 
     /// @notice Stop counting a tracked vault (timelocked: it can raise caps).
     function proposeUntrack(bytes32 id, address vault) external onlyAdmin {
-        pendingUntrack = Pending(vault, uint256(id), uint64(block.timestamp + timelockDelay));
-        emit ChangeQueued("untrack", vault, uint256(id), pendingUntrack.readyAt);
+        _queue(pendingUntrack, "untrack", vault, uint256(id));
     }
 
     function applyUntrack() external onlyAdmin {
@@ -448,10 +450,11 @@ contract PactolusCommunityFactoryV9 {
         revert BadConfig();
     }
 
+    /// @notice Add a base token, or change the cap of one. Never a launch token: a vault keeps the base it was created with,
+    ///         and vaults of one pool with different bases would not share one limit.
     function proposeBase(address token, uint256 cap) external onlyAdmin {
         if (cap == 0 || (token != address(0) && token.code.length == 0)) revert BadConfig();
-        pendingBase = Pending(token, cap, uint64(block.timestamp + timelockDelay));
-        emit ChangeQueued("base", token, cap, pendingBase.readyAt);
+        _queue(pendingBase, "base", token, cap);
     }
 
     function applyBase() external onlyAdmin {
@@ -463,8 +466,7 @@ contract PactolusCommunityFactoryV9 {
 
     function proposeTemplate(address template) external onlyAdmin {
         if (template.code.length == 0) revert BadConfig();
-        pendingTemplate = Pending(template, 0, uint64(block.timestamp + timelockDelay));
-        emit ChangeQueued("template", template, 0, pendingTemplate.readyAt);
+        _queue(pendingTemplate, "template", template, 0);
     }
 
     function applyTemplate() external onlyAdmin {
@@ -490,8 +492,7 @@ contract PactolusCommunityFactoryV9 {
     /// @notice New keeper for vaults created from now on (timelocked). To replace a key: apply it here first, and only
     ///         then call proposeVaultKeeper for each vault.
     function proposeKeeper(address k) external onlyAdmin {
-        pendingKeeper = Pending(k, 0, uint64(block.timestamp + timelockDelay));
-        emit ChangeQueued("keeper", k, 0, pendingKeeper.readyAt);
+        _queue(pendingKeeper, "keeper", k, 0);
     }
 
     function applyKeeper() external onlyAdmin {
@@ -514,8 +515,7 @@ contract PactolusCommunityFactoryV9 {
 
     function transferAdmin(address a) external onlyAdmin {
         if (a == address(0)) revert BadConfig();
-        pendingAdmin = Pending(a, 0, uint64(block.timestamp + timelockDelay));
-        emit ChangeQueued("admin", a, 0, pendingAdmin.readyAt);
+        _queue(pendingAdmin, "admin", a, 0);
     }
 
     function acceptAdmin() external {
@@ -527,6 +527,11 @@ contract PactolusCommunityFactoryV9 {
     }
 
     // ------------------------------------------------------------------ internals
+    function _queue(Pending storage p, bytes32 change, address what, uint256 value) internal {
+        (p.what, p.value, p.readyAt) = (what, value, uint64(block.timestamp + timelockDelay));
+        emit ChangeQueued(change, what, value, p.readyAt);
+    }
+
     function _baseSide(address c0, address c1) internal view returns (uint8) {
         // the base is the allowlisted side; the other side must be a Montra launch (or a base itself)
         if (baseCap[c1] != 0 && (isMontraToken(c0) || baseCap[c0] != 0)) return 1;
@@ -583,6 +588,14 @@ contract PactolusCommunityFactoryV9 {
         int24 edge = v.edgeTicks();
         return _near(ref, warmup[vault].startSqrtPriceX96, START_BAND_BPS)
             && ref >= TickMath.getSqrtPriceAtTick(v.lower() + edge) && ref < TickMath.getSqrtPriceAtTick(v.upper() - edge);
+    }
+
+    /// @dev 1e24 units of liquidity in a vault's range: their worth in base tokens, and the two amounts
+    function _unit(PactolusVaultV9 v, uint160 p, uint8 side) internal view returns (uint256 val, uint256 x0, uint256 x1) {
+        (x0, x1) = LiquidityAmounts.getAmountsForLiquidity(
+            p, TickMath.getSqrtPriceAtTick(v.lower()), TickMath.getSqrtPriceAtTick(v.upper()), 1e24
+        );
+        val = _inBase(x0, x1, p, side);
     }
 
     function _liquidityOf(PactolusVaultV9 v) internal view returns (uint256) {
