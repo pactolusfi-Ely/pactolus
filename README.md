@@ -60,7 +60,7 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 | Program | What it does | What the contracts trust it with |
 |---|---|---|
 | Keeper | Posts reference prices, starts rebalances and redeploys, compounds, claims fees, runs checks and cap updates of community vaults, arms and fires exit orders, runs the router | Timing, and the reference price within the on-chain step limits. It cannot send vault funds anywhere |
-| Watcher (second key, other machine) | Confirms armed exit orders after its own look at the market; disputes router references | One yes or no per armed order. Disputing needs no special right |
+| Watcher (second key, other machine) | Confirms armed exit orders after its own look at the market, with the range of prices it accepts; names the vaults that take orders; disputes router references | One yes or no per armed order, that range, and that it really has an outside price for the vaults it names. Disputing needs no special right |
 | Price program (second key, same machine as the watcher, own address) | Posts a price for each official vault to the price check | That price. It lets deposits and moves happen or wait; it moves nothing by itself |
 
 ## 4. How the contracts fit together
@@ -78,9 +78,9 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 
 - **Vault.** Each vault is a clone for one pool and one range width. It holds two v4 positions: a base range centred on a slow price (the anchor), and a one-sided limit range for what does not fit. Pool, fee tier, tick spacing and range width are fixed at creation. Calls the vault does not know go to the module by delegatecall; both share the storage layout in `PactolusVaultV9Base`. There is no upgrade path.
 - **Prices in the vault.** The keeper's reference moves only toward the pool price, in limited steps. The anchor follows the reference at a limited daily speed. A recent low and high of the reference are kept as well; the far one closes in at four times the anchor's speed. All three follow a reference only if the price check accepts it. One reference counts for 15 minutes at most, and time without an accepted one is not made up for.
-- **Price check.** `deposit`, `compound`, `rebalance` and `redeploy` ask the vault's check about the pool price and revert if it refuses. `PactolusCheckV9` accepts a price within 1% of the one the second key posted for this vault, for 15 minutes from the block time it was read at; behind it an oracle can have a veto. It refuses while the vault's keeper is also the second key. `NoFreshPrice()` means that deposits are paused. Withdrawals, income, fee claims, references and exits do not ask it. A vault's check can be replaced behind the timelock, not removed.
+- **Price check.** `deposit`, `compound`, `rebalance` and `redeploy` ask the vault's check about the pool price and revert if it refuses. `PactolusCheckV9` accepts a price within 1% of the one the second key posted for this vault, for 15 minutes from the block time it was read at; behind it an oracle can have a veto. It refuses every vault that the admin has not named as one with an outside price (`setOutsidePrice`), and while the vault's keeper is also the second key. `NoFreshPrice()` means that deposits are paused. Withdrawals, income, fee claims, references and exits do not ask it. A vault's check can be replaced behind the timelock, not removed.
 - **Deposits.** The part in the vault's own ratio is minted pro rata. The one-sided rest is valued at the worst of reference, pool, the second key's price, anchor and recent low and high. It pays 0.30% and shares a daily allowance of 20% of supply.
-- **Exits.** Accepts vaults of the factories listed at its deployment. The vault's keeper arms, the confirmer confirms, the keeper fires.
+- **Exits.** Accepts vaults of the factories listed at its deployment, once the confirmer has named them as vaults with an outside price. The vault's keeper arms, the confirmer confirms with a lowest and a highest reference, the keeper fires while the reference is between them. An order's cost limit must be above the pool's fee, the hook's included where the factory reports it (`swapFeeOf`).
 - **Fee router.** Set as `feeRecipient` of the vaults. HYPE and USDC are passed on as they are, wrapped HYPE is unwrapped, other tokens are sold on their route.
 
 ## 5. Roles
@@ -95,7 +95,7 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 | Official factory | Mark official, default cap, remove a hook; price check of a pair until there has been an official vault, whatever vaults others open | Allow a hook, price check for new vaults of a pair, defaults for new vaults, ownership | Change existing vaults through the factory |
 | Nest factory | Mark official, default cap, remove a hook implementation; price check of a pair while no vault exists, `guardPause`, and through `ownerCall` everything a vault owner can do at once | Approve a hook implementation, price check for new vaults of a pair, defaults, ownership; vault changes keep the vault's own timelock | Unpause a vault while its hook reports an implementation that is not approved |
 | Community factory (`admin`) | Stop and resume deposits, revoke a vault's keeper, count another vault against a pool's limit | Base token and its cap, token template, keeper, admin | Change fee, fee recipient, parameters, price check, pause or owner of a community vault: no function exists for it |
-| Price check (`admin`, the owner wallet) | Remove the second key (`removeSigner`): nothing it posted counts any more | Another second key | Post a price, change the band, the 15 minutes or the oracle behind it: fixed at deployment |
+| Price check (`admin`, the owner wallet) | Remove the second key (`removeSigner`): nothing it posted counts any more. Name vaults with an outside price, or take them off (`setOutsidePrice`) | Another second key | Post a price, change the band, the 15 minutes or the oracle behind it: fixed at deployment |
 | Fee router | Remove a route (selling stops, the tokens stay) | Add or replace a route, ownership | Move tokens directly, change the staking contract, the tip or the swap guards |
 | Exits, maths, oracle, split | No owner | No owner | Everything is fixed at deployment |
 
@@ -123,9 +123,9 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 
 Two addresses on one machine, not the keeper's. The deployment scripts refuse one address for both, or one that is also an owner or a keeper.
 
-- **`confirmer` of the exits contract.** Fixed at deployment; it cannot be replaced. Its only function there is `confirm`, for one numbered arm of one order. A yes counts for 5 minutes and ends when the order is armed again, updated, disarmed or cancelled. It cannot arm, fire, cancel, change an order or move anything. If it is also a vault's keeper, orders on that vault cannot be armed or fired.
+- **`confirmer` of the exits contract.** Fixed at deployment; it cannot be replaced. Its functions there are `setOutsidePrice`, which says for which vaults orders can be placed or changed, and `confirm`, for one numbered arm of one order and a range of references. A yes counts for 5 minutes and ends when the order is armed again, updated, disarmed or cancelled. It cannot arm, fire, cancel, change an order or move anything. If it is also a vault's keeper, orders on that vault cannot be armed or fired.
 - **`signer` of the price check.** Its only function is `post(vaults, prices, at)`. `at` is the block time the prices were read at; it cannot lie in the future, and an older price never replaces a later one. The admin removes it at once and names another behind a delay of its own (24 hours in the script). Prices from before a signer's first block do not count.
-- The price program takes the price from a market outside the pool. It posts nothing for a pair without one, or while that market gives none, unless it is configured to use the pool's own median.
+- The price program takes the price from a market outside the pool. It posts nothing for a pair without one, or while that market gives none. The pool's own median is no price for this purpose.
 - Stolen alone, the signer can pause deposits and moves, or agree to prices that the keeper's reference and all other limits still have to agree with. Exits, withdrawals, income and references do not depend on it.
 
 ### Others
@@ -134,7 +134,7 @@ Two addresses on one machine, not the keeper's. The deployment scripts refuse on
 |---|---|---|
 | Fee recipient | Receives the performance fee less the creator share. Anyone may trigger `claimFees`; the money always goes to the recipient | Anything else |
 | Vault creator (official and Nest factories) | Chooses pool, width and an optional partner. Receives the creator share, by `claimCreatorFees` (anyone may call) | Change or control the vault |
-| Partner | Receives 20% of the creator share through `PactolusSplit` | Change the split |
+| Partner | Receives 20% of the creator share through `PactolusSplit`, on an account of its own; may name another receiver for it, as the project may for its part | Change the split, or hold up the project's part |
 | Community vault creator | Chooses an eligible pool and one of three widths (2000, 4000 or 8000 ticks). Receives the creator share | Open deposits without the checks, set a cap, control the vault |
 | Share holder | Withdraw at any time, transfer, income mode, place and cancel exit orders | Touch other holders' shares |
 | Anyone | Deposit, `compound`, claim fees to their recipients, create vaults, `check` / `open` / `syncCap`, `pauseIfHookChanged`, exits `follow`, router `collect` / `distribute` / `poke` / `dispute` / `convert` | |
@@ -150,7 +150,7 @@ Two addresses on one machine, not the keeper's. The deployment scripts refuse on
 | Permit2, swap routers, position manager | **Not used.** Plain ERC-20 approvals; the contracts call the PoolManager directly |
 | Montra hook `0x6b1216A40B65c83e9c9e18a562C446697B8cf8EC` | Allowed in the official factory if listed at deployment or through the timelock. The community factory accepts only the one hook set at its deployment. The code hash is recorded and checked for new vaults |
 | Montra token templates | A community vault needs a token that is an EIP-1167 copy of an allowed template, or a pair of two allowed base tokens |
-| Nest pool hooks | One upgradeable proxy per pool. The factory checks code hash, permission bits, reported implementation and pool |
+| Nest pool hooks | One upgradeable proxy per pool. The factory checks that Nest's hook factory `0x24c1E5076230a496083a23D7c00482D982A06171` made the hook for this pool, and code hash, permission bits, reported implementation and pool. The hook factory's address is fixed at deployment |
 | Price feeds, Chainlink style | 3 to 6 per oracle, each with its own maximum age. More than half of all must be fresh and within the band; a silent one counts like one that disagrees. HYPE/USDC has five with a 1.5% band: three operators' own feeds (90, 150 and 90 minutes), Chainlink's from HyperEVM passed on, and RedStone's (390 minutes each: both post on a 0.5% move). Each can be changed or fed by its operator's few keys; the first three seem to take their price from Hyperliquid, as does the second key's program. Three of five are enough, so a wrong Hyperliquid price can pass without Chainlink or RedStone agreeing. A feed that went silent still counts with its last price until its maximum age is over |
 | `PactolusStaking` | Fixed destination of the router |
 | Tokens | Native HYPE, WHYPE, USDC and the tokens of each pool. Factories do not check how a token behaves, except the community factory's template check |
@@ -164,7 +164,7 @@ These are design limits we know and accept.
 1. **Keeper.** Without it no reference is posted. After `maxRefAge` (15 minutes) deposits, moves, income claims and stop orders wait. Withdrawals go on.
 2. **A stolen keeper key.** The reference must move toward the pool, but whoever has the key and enough capital can push the pool for a moment at each step and undo it. That takes the reference, and over hours the anchor and both bounds, away from the market; the thief pays the pool's fees. The on-chain limits slow this down, they do not stop it. The second key is what stops it: nothing follows such a reference while the check refuses it. If both keys are stolen, only the slower on-chain limits are left, and the outside feeds where a pair has them; holders can then lose part of their funds, more the longer it goes on. Our own estimates go to the auditor directly.
 3. **Both keys must be online for deposits and moves.** 15 minutes after the last price of the second key they revert, and funds stay where they are. The same holds while the pool is more than 1% from that price. In December 2026 that was rare for the HYPE/USDC pool, and the case 38% of the time for the HYPE/KNTQ pool.
-4. **Pairs without an outside price.** There the second key could only read the pool itself. Whoever holds such a pool still for 15 minutes then decides its price for both keys, and what is left are the limits that hold when both keys are stolen. No such vault is opened at launch: the opening script refuses it, the price program posts nothing for it, and alerts name it. The contracts do not enforce it.
+4. **Pairs without an outside price.** There the second key could only read the pool itself, and whoever moves the pool would move both keys. The price check therefore says no for every vault until the admin has named it, and the exits contract takes no orders for a vault its confirmer has not named. Deposits, moves and slow prices of other vaults wait; withdrawals and cancelling do not. The contracts cannot see where a posted price comes from: naming a vault without an outside price would bring the problem back.
 5. **Exits need two independent keys and both programs online.** Someone who holds both keys can trigger an order and sell within its cost limit against the reference of that moment. If either is offline, nothing sells; cancelling still works. An exit is not a guaranteed price.
 6. **Owner key.** It can pause deposits and queue the changes in section 5. After the timelock it can set a route to any pool that passes the route checks. The delay is there so that others can see it.
 7. **Nest hooks are upgradeable by a third party** and have permissions on liquidity removal. The factory reads the implementation from the hook itself, so an off-chain check is the main one. Pausing limits new deposits; it does not remove this dependency for withdrawals.
@@ -199,7 +199,7 @@ These are design limits we know and accept.
 
 13. Parked shares leave only to the order's owner, or in a fire that pays the order's owner.
 14. Cancelling needs no price, key, open pool or unpaused vault.
-15. No order fires without keeper and confirmer, for the same arm and the same line.
+15. No order fires without keeper and confirmer, for the same arm and the same line, or at a reference outside the confirmed range.
 16. The sold part brings at least its reference value less `maxCostBps`, and the whole exit at least the order's minimum.
 
 **Fee router**
@@ -236,7 +236,7 @@ Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exi
 2. `DeployV9`: price check with the second key's posting address (`SIGNER`), maths, module, vault implementation, official factory. The router is the fee recipient, and the default cap has to be 0. It sets the check with the five feeds for HYPE/USDC and stops if fewer than four of them agree with the pool. The factory takes such a check at once until there has been an official vault, whatever vaults others open. Nest and community factory are left out unless the script is told that this is a later deployment.
 3. `DeployExitsV9`: with every factory whose vaults may have orders, and the confirmer. Both are final.
 4. Start keeper, watcher and price program.
-5. `OpenVaultV9`, twice per vault, both times with the same description of it. First it creates the vault and makes it official in one transaction (`createOfficial`), closed. Then it finds the vault by pool and width, compares creator, owner, keeper, fee recipient, second key, price check and starting price, and sets the cap once the second key and the feeds agree with the pool. It refuses tokens that are not on its list of tokens with an outside market.
+5. `OpenVaultV9`, twice per vault, both times with the same description of it. First it creates the vault and makes it official in one transaction (`createOfficial`), closed, and names it in its price check. Then it finds the vault by pool and width, compares creator, owner, keeper, fee recipient, second key, price check and starting price, and sets the cap once the second key and the feeds agree with the pool. It refuses tokens that are not on its list of tokens with an outside market.
 
 ## 11. Compiler and sizes
 
