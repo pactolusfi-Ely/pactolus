@@ -10,6 +10,7 @@ import {PoolKey, IPoolManager, IStateView} from "../src/interfaces/IUniswapV4.so
 import {IPoolManagerInit} from "./PactolusVaultFork.t.sol";
 import {Att} from "./PactolusVaultV3Fork.t.sol";
 import {Ex} from "./PactolusV8Fork.t.sol";
+import {PlainToken} from "./v9/V9Handler.sol";
 
 interface IERC20e {
     function approve(address, uint256) external returns (bool);
@@ -663,7 +664,7 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
         trader.swapTo(_line(-1500));
         for (uint256 i; i < 30; i++) _round(); // one hour
         uint256 m1 = exits.markOf(address(vault));
-        assertGe(m1 * m1 / m0 * 1e6 / m0, 855_000, "no faster than the reference by default, 15% per hour");
+        assertGe(m1 * m1 / m0 * 1e6 / m0, 855_000, "at most 15% per hour, half of what the reference can do");
         assertLe(m1 * m1 / m0 * 1e6 / m0, 875_000);
         // hours without an update give no credit
         _fwd(9 hours);
@@ -782,6 +783,150 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
         assertGt(o0, 1 ether);
         assertEq(IERC20e(EQTR).balanceOf(address(exits)), 0);
         assertEq(address(exits).balance, 0);
+    }
+}
+
+/// exits on pools of other shapes: many ticks in the way, a token whose smallest unit is worth something, native HYPE
+contract PactolusExitsV9PoolsForkTest is ExitsV9Base {
+    /// a pool of two plain tokens at sqrt price `p`, a vault on it with alice's deposit, and `depth` of others all around.
+    /// `trader` moves it; bob gets a `part` (1e18 = all) of alice's shares
+    function _market(uint24 fee, int24 spacing, uint160 p, uint256 a0, uint256 a1, uint256 depth, uint256 part) internal {
+        PlainToken x = new PlainToken("X");
+        PlainToken y = new PlainToken("Y");
+        if (address(x) > address(y)) (x, y) = (y, x);
+        key = PoolKey(address(x), address(y), fee, spacing, address(0));
+        IPoolManagerInit(address(PM)).initialize(key, p);
+        vault = PactolusVaultV8(payable(factory.createVault(key, 1200)));
+        _outside(address(vault), true);
+        trader = new Att(PM, SV, key);
+        x.mint(address(trader), 1e36); y.mint(address(trader), 1e36); x.mint(alice, a0); y.mint(alice, a1);
+        (, int24 t) = vault.sqrtPrice();
+        t = t / spacing * spacing;
+        trader.liq(t - 6000, t + 6000, int256(depth));
+        vm.startPrank(alice);
+        x.approve(address(vault), type(uint256).max);
+        y.approve(address(vault), type(uint256).max);
+        vault.deposit(a0, a1, 0, alice);
+        vault.transfer(bob, vault.balanceOf(alice) * part / 1e18);
+        vm.stopPrank();
+        vm.prank(bob);
+        vault.approve(address(exits), type(uint256).max);
+    }
+
+    /// line at -1% (sqrt price), the price goes to `bps`, both keys are ready
+    function _ready(int256 bps, bool to1, uint16 cost) internal returns (uint256 id) {
+        (uint256 s, uint160 line, uint160 goal) = (vault.balanceOf(bob), bps < 0 ? _line(-100) : _line(100), _line(bps));
+        vm.prank(bob);
+        id = exits.place(address(vault), s, bps < 0 ? line : 0, bps < 0 ? 0 : line, to1, cost, 0, 0, 5 minutes);
+        trader.swapTo(goal);
+        _rounds(50);
+        _arm(id);
+        _fwd(181);
+        _round();
+        _confirm(id);
+    }
+
+    function _shares(uint256 id) internal view returns (uint256 s) { (,, s,,,,,,,,,,,) = exits.orders(id); }
+
+    /// What is sold must not depend on the gas the keeper gives: with too little the order stays open, it is never sold in part.
+    function test_tooLittleGasSellsNothing() public {
+        _market(500, 10, uint160(1 << 96), 100e18, 100e18, 1.5e21, 1e18);
+        trader.swapTo(_line(-50));
+        trader.swapTo(_line(1)); // both fee counters of the pool are above 0
+        uint256 id = _ready(160, false, 1000);
+        (, int24 t) = vault.sqrtPrice();
+        t = (t / 10 + 1) * 10;
+        trader.liq(t - 10, t, 1.6e23); // two thirds of the sale fit next to the price
+        for (int24 i = t + 10; i < t + 900; i += 20) trader.liq(i, i + 10, 1e6);
+        uint256 full = _soldWith(id, 30_000_000);
+        assertGt(full, 79e18, "all of it: about 80 of the 200 it began with");
+        bool sold;
+        for (uint256 g = 1_500_000; g < 7_000_000; g += 125_000) {
+            uint256 part = _soldWith(id, g);
+            assertTrue(part == 0 || part == full, "sold in part");
+            assertTrue(!sold || part == full, "more gas never sells less");
+            sold = part != 0;
+        }
+        assertTrue(sold);
+        // the order is still there after a call with too little gas, and can be taken back
+        vm.prank(keeper);
+        vm.expectRevert(PactolusExitsV9.MoreGas.selector);
+        exits.fire{gas: 4_000_000}(id);
+        vm.prank(bob);
+        exits.cancel(id);
+        assertGt(vault.balanceOf(bob), 0);
+    }
+
+    /// token1 sold by fire() with this gas; 0 when it reverted
+    function _soldWith(uint256 id, uint256 g) internal returns (uint256 sold) {
+        uint256 snap = vm.snapshotState();
+        (, uint256 t1) = vault.getTotalAmounts();
+        t1 = t1 * _shares(id) / vault.totalSupply();
+        vm.prank(keeper);
+        try exits.fire{gas: g}(id) returns (uint256, uint256 left) { sold = t1 - left; } catch {}
+        vm.revertToState(snap);
+    }
+
+    /// one unit of token1 costs 20,000,000 units of token0
+    uint160 constant DEAR = uint160((1 << 96) / uint256(4_472));
+
+    function test_partWorthLessThanOneUnitIsNotNothing() public {
+        _market(500, 10, DEAR, 4_000e6, 200, 1e12, 3e15); // bob: about 12e6 in all, half of it token0
+        uint256 id = _ready(-150, true, 500);
+        vm.prank(keeper);
+        vm.expectRevert(PactolusExitsV9.TooLittleSold.selector);
+        exits.fire(id);
+        assertGt(_shares(id), 0, "still parked");
+    }
+
+    function test_costLimitHoldsForWholeUnits() public {
+        _market(500, 10, DEAR, 4_000e6, 200, 1e12, 8e15); // bob: about 32e6
+        uint256 id = _ready(-400, true, 500); // past the range: only token0, worth more than one unit and less than two
+        vm.prank(keeper);
+        vm.expectRevert(PactolusExitsV9.TooLittleSold.selector);
+        exits.fire(id);
+        // a larger order loses less than its limit to the last unit, and sells
+        uint256 half = vault.balanceOf(alice) / 2;
+        vm.prank(alice);
+        vault.transfer(bob, half);
+        uint160 below = _line(-20);
+        vm.prank(bob);
+        id = exits.place(address(vault), half, below, 0, true, 500, 0, 0, 5 minutes);
+        trader.swapTo(_line(-40));
+        _rounds(20);
+        _arm(id);
+        _fwd(181);
+        _round();
+        (uint256 left, uint256 got) = _fire(id);
+        assertGt(got, 50);
+        assertEq(left, 0);
+    }
+
+    /// native HYPE is sold although another currency was left synced in the same transaction
+    function test_sellsNativeAfterAnUnsettledSync() public {
+        key = PoolKey(address(0), EQTR, 0x800000, 200, MONTRA_HOOK);
+        vault = PactolusVaultV8(payable(factory.createVault(key, 4000)));
+        _outside(address(vault), true);
+        Ex mover = new Ex(PM, key);
+        vm.deal(address(mover), 1e24);
+        vm.deal(bob, 20 ether);
+        deal(EQTR, bob, 10_000_000e18);
+        vm.startPrank(bob);
+        IERC20e(EQTR).approve(address(vault), type(uint256).max);
+        vault.approve(address(exits), type(uint256).max);
+        vault.deposit{value: 5 ether}(5 ether, 1_000_000e18, 0, bob);
+        uint256 id = exits.place(address(vault), vault.balanceOf(bob), _line(-50), 0, true, 400, 0, 0, 5 minutes);
+        vm.stopPrank();
+        uint160 goal = _line(-100);
+        for (uint256 i; i < 60 && _line(0) > goal; i++) mover.swap(true, 10 ether);
+        _rounds(20);
+        _arm(id);
+        _fwd(181);
+        _round();
+        PM.sync(EQTR);
+        (uint256 left, uint256 got) = _fire(id);
+        assertGt(got, 0);
+        assertLt(left, 0.01 ether);
     }
 }
 
