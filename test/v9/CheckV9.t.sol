@@ -390,6 +390,102 @@ contract CheckV9Test is Test {
         _refused(PactolusCheckV9.NoFreshPrice.selector);
     }
 
+    /// both keys at work in the second of the change, whichever comes first in it
+    function test_aPriceBelongsToTheKeyThatPostedIt() public {
+        vm.prank(owner); chk.proposeSigner(bob);
+        _wait(1 days);
+        _post(mkt);
+        _mark(_off(mkt, 90));
+        _works();
+        vm.prank(owner); chk.applySigner(); // the same second
+        _refused(PactolusCheckV9.NoFreshPrice.selector);
+        second = bob;
+        _mark(mkt); // and the new key does not have to wait for the next one
+        _works();
+        assertEq(chk.checkFor(address(vault), mkt), mkt);
+        _mark(_off(mkt, 90));
+        assertEq(chk.checkFor(address(vault), mkt), mkt, "one price a second from one key");
+    }
+
+    function test_aQueuedKeyExpires() public {
+        vm.prank(owner); chk.proposeSigner(bob);
+        uint256 id = vm.snapshotState();
+        _wait(1 days + 3 days);
+        vm.prank(owner); chk.applySigner();
+        assertEq(chk.signer(), bob);
+        vm.revertToState(id);
+        _wait(1 days + 3 days + 1);
+        vm.startPrank(owner);
+        vm.expectRevert(PactolusCheckV9.NotReady.selector); chk.applySigner();
+        chk.removeSigner();
+        vm.expectRevert(PactolusCheckV9.NotReady.selector); chk.applySigner();
+        chk.proposeSigner(bob);
+        _wait(1 days);
+        chk.applySigner();
+        vm.stopPrank();
+    }
+
+    function test_theAdminHandsOver() public {
+        address next = makeAddr("next");
+        address[3] memory no = [alice, second, keeper];
+        for (uint256 i; i < 3; i++) {
+            vm.startPrank(no[i]);
+            vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.transferAdmin(no[i]);
+            vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.cancelAdmin();
+            vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.acceptAdmin();
+            vm.stopPrank();
+        }
+        vm.prank(address(0)); vm.expectRevert(PactolusCheckV9.NotReady.selector); chk.acceptAdmin();
+        vm.startPrank(owner);
+        vm.expectRevert(PactolusCheckV9.BadConfig.selector); chk.transferAdmin(address(0));
+        vm.expectRevert(PactolusCheckV9.BadConfig.selector); chk.transferAdmin(second);
+        chk.proposeSigner(bob);
+        vm.expectRevert(PactolusCheckV9.BadConfig.selector); chk.transferAdmin(bob);
+        chk.cancelSigner();
+        chk.transferAdmin(next);
+        vm.expectRevert(PactolusCheckV9.BadConfig.selector); chk.proposeSigner(next);
+        chk.cancelAdmin();
+        vm.stopPrank();
+        _wait(1 days);
+        vm.prank(next); vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.acceptAdmin();
+        vm.prank(owner); chk.transferAdmin(next);
+        _wait(1 days - 1);
+        vm.prank(next); vm.expectRevert(PactolusCheckV9.NotReady.selector); chk.acceptAdmin();
+        uint256 id = vm.snapshotState();
+        _wait(3 days + 2);
+        vm.prank(next); vm.expectRevert(PactolusCheckV9.NotReady.selector); chk.acceptAdmin();
+        vm.revertToState(id);
+        _wait(1);
+        vm.prank(owner); vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.acceptAdmin();
+        vm.prank(next); chk.acceptAdmin();
+        assertEq(chk.admin(), next);
+        assertEq(chk.pendingAdmin(), address(0));
+        assertEq(chk.adminReadyAt(), 0);
+
+        // everything is the new one's, nothing is left with the old one
+        vm.startPrank(owner);
+        address[] memory a = new address[](1);
+        vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.removeSigner();
+        vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.proposeSigner(bob);
+        vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.setOutsidePrice(a, true);
+        vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.transferAdmin(owner);
+        vm.stopPrank();
+        _post(mkt);
+        _mark(mkt);
+        _works();
+        vm.startPrank(next);
+        chk.proposeSigner(bob);
+        chk.removeSigner();
+        vm.stopPrank();
+        _refused(PactolusCheckV9.NoFreshPrice.selector);
+        _wait(1 days);
+        vm.prank(next); chk.applySigner();
+        second = bob;
+        _post(mkt);
+        _mark(mkt);
+        _works();
+    }
+
     function test_theCheckBehindMustAgreeToo() public {
         Inner inner = new Inner();
         PactolusCheckV9 c = new PactolusCheckV9(owner, second, address(inner), 1 days, 15 minutes, 100);
