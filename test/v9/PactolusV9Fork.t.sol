@@ -191,7 +191,7 @@ contract PactolusV9ForkTest is Test {
         uint256 all = vault.balanceOf(alice);
         vm.prank(alice);
         (uint256 o0, uint256 o1) = vault.withdraw(all, 0, 0, alice);
-        assertEq(vault.totalSupply(), 1000, "everyone out (1000 locked starter shares)");
+        assertEq(vault.totalSupply(), 1_000_000, "everyone out (1,000,000 locked starter shares)");
         assertGt(o0 + o1, 0);
     }
 

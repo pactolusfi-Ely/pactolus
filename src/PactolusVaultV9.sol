@@ -138,7 +138,7 @@ abstract contract PactolusVaultV9Base {
     uint16 internal constant _MAX_PERF_FEE = 2000;
     uint32 internal constant _MIN_TIMELOCK = 1 hours;
     uint32 internal constant _GRACE = 3 days;
-    uint256 internal constant MIN_SHARES = 1000;
+    uint256 internal constant MIN_SHARES = 1_000_000; // locked at the first deposit; as in PactolusCommunityFactoryV9
     uint256 internal constant Q96 = 2 ** 96;
     bytes32 internal constant BASE = bytes32(0);
     bytes32 internal constant LIMIT = bytes32(uint256(1));

@@ -150,4 +150,43 @@ contract PricesV9ForkTest is V9Setup {
         }
         assertApproxEqRel(uint256(liq[0]), liq[1], 1e10);
     }
+
+    // ---------------------------------------------------------------- few shares
+    /// a vault with hardly any shares and much in it: a deposit loses next to nothing to rounding
+    function test_roundingAtALowSupply() public {
+        uint256 s = vault.balanceOf(alice);
+        vm.prank(alice); vault.withdraw(s, 0, 0, alice);
+        s = vault.balanceOf(bob);
+        vm.prank(bob); vault.withdraw(s - 1, 0, 0, bob);
+        uint256 supply = vault.totalSupply();
+        assertEq(supply, 1_000_001);
+        vm.deal(address(vault), 100 ether);
+        deal(USDC, address(vault), 7_000e6);
+        vault.compound();
+        (uint256 t0, uint256 t1) = vault.getTotalAmounts();
+        uint256 worth = _usd(t0, t1) / supply; // of one share: about a cent
+        for (uint256 i; i < 2; i++) {
+            uint256 id = vm.snapshotState();
+            (uint256 d0, uint256 d1) = i == 0 ? (t0 * 199 / 100_000, t1 * 199 / 100_000) : (uint256(0), uint256(42e6));
+            vm.startPrank(carol);
+            (uint256 got,,) = vault.deposit{value: d0}(d0, d1, 0, carol);
+            (uint256 a, uint256 b) = vault.withdraw(got, 0, 0, carol);
+            vm.stopPrank();
+            assertGe(_usd(a, b) + 2 * worth + 10, i == 0 ? _usd(d0, d1) : d1 * 997 / 1000);
+            assertGe(_usd(a, b), _usd(d0, d1) * 995 / 1000);
+            vm.revertToState(id);
+        }
+    }
+
+    function test_theFirstDepositLocksAMillion() public {
+        _use(_create(address(this), 2400));
+        _fund(alice);
+        _mark(MKT);
+        vm.prank(alice);
+        vm.expectRevert(PactolusVaultV9Base.ZeroShares.selector);
+        vault.deposit{value: 1e6}(1e6, 1e6, 0, alice);
+        vm.prank(alice);
+        vault.deposit{value: 1e12}(1e12, 1e6, 0, alice);
+        assertEq(vault.balanceOf(address(0xdead)), 1_000_000);
+    }
 }

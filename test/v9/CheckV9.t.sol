@@ -281,7 +281,7 @@ contract CheckV9Test is Test {
         s = vault.balanceOf(alice);
         vm.prank(alice);
         vault.withdraw(s, 0, 0, alice);
-        assertEq(vault.totalSupply(), 1000);
+        assertEq(vault.totalSupply(), 1_000_000);
     }
 
     // ---------------------------------------------------------------- who may do what
@@ -321,7 +321,7 @@ contract CheckV9Test is Test {
         uint256 all = vault.balanceOf(alice);
         vm.prank(alice);
         vault.withdraw(all, 0, 0, alice);
-        assertEq(vault.totalSupply(), 1000, "withdrawals are open");
+        assertEq(vault.totalSupply(), 1_000_000, "withdrawals are open");
     }
 
     function test_onlyTheAdminNamesVaults() public {

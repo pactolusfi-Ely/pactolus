@@ -163,7 +163,7 @@ contract V9Handler is IUnlockCallback {
     /// everyone can leave, and what stays is dust
     function everyoneLeaves() public returns (bool) {
         for (uint256 i; i < 3; i++) { uint256 b = v.balanceOf(address(h[i])); if (b > 0) h[i].withdraw(b); }
-        return v.totalSupply() == 1000;
+        return v.totalSupply() == 1_000_000;
     }
 
     // ---------------------------------------------------------------- internals

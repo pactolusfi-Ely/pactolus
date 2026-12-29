@@ -195,7 +195,7 @@ contract PactolusNestV9ForkTest is Test {
         uint256 all = vault.balanceOf(alice);
         vm.prank(alice);
         (uint256 o0, uint256 o1) = vault.withdraw(all, 0, 0, alice);
-        assertEq(vault.totalSupply(), 1000, "everyone out (1000 locked starter shares)");
+        assertEq(vault.totalSupply(), 1_000_000, "everyone out (1,000,000 locked starter shares)");
         assertGt(o0 + o1, 0);
     }
 
@@ -276,7 +276,7 @@ contract PactolusNestV9ForkTest is Test {
             (uint256 o0, uint256 o1) = vault.withdraw(s, 0, 0, us[i]);
             assertGt(o0 + o1, 0);
         }
-        assertEq(vault.totalSupply(), 1000);
+        assertEq(vault.totalSupply(), 1_000_000);
     }
 
     /// a leaver gets the same share as everyone else: the others' value per share does not move
