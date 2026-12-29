@@ -306,10 +306,10 @@ contract PactolusCommunityFactoryV9 {
             room = countedDepth(id, v.tickSpacing()) * POOL_SHARE_BPS / 10_000;
             address[] storage o = _openVaults[id];
             for (uint256 i; i < o.length; i++) {
-                if (o[i] == vault) continue;
                 PactolusVaultV9 x = PactolusVaultV9(payable(o[i]));
-                (uint256 y0, uint256 y1) = x.getTotalAmounts();
-                uint256 worth = _inBase(y0, y1, p, side);
+                // one without holders does not count: nobody could take out again what somebody gave to it
+                if (o[i] == vault || x.totalSupply() <= MIN_SHARES) continue;
+                uint256 worth = _worth(x, p, side);
                 limit = _sub(limit, worth);
                 // in liquidity: what all of it would be in its range, idle tokens too, since those go in with its next move
                 (uint256 unit,,) = _unit(x, p, side);
@@ -326,8 +326,7 @@ contract PactolusCommunityFactoryV9 {
         if (byDepth < limit) limit = byDepth;
 
         uint256 supply = v.totalSupply();
-        (uint256 t0, uint256 t1) = v.getTotalAmounts();
-        uint256 value = _inBase(t0, t1, p, side);
+        uint256 value = _worth(v, p, side);
         // empty: a first deposit mints max(amount0, amount1) shares, size the cap for one worth `limit`
         if (supply <= MIN_SHARES || value == 0) return FullMath.mulDiv(x0 > x1 ? x0 : x1, limit, val);
         return FullMath.mulDiv(supply, limit, value);
@@ -588,6 +587,12 @@ contract PactolusCommunityFactoryV9 {
         int24 edge = v.edgeTicks();
         return _near(ref, warmup[vault].startSqrtPriceX96, START_BAND_BPS)
             && ref >= TickMath.getSqrtPriceAtTick(v.lower() + edge) && ref < TickMath.getSqrtPriceAtTick(v.upper() - edge);
+    }
+
+    /// @dev all a vault holds, in base tokens
+    function _worth(PactolusVaultV9 v, uint160 p, uint8 side) internal view returns (uint256) {
+        (uint256 t0, uint256 t1) = v.getTotalAmounts();
+        return _inBase(t0, t1, p, side);
     }
 
     /// @dev 1e24 units of liquidity in a vault's range: their worth in base tokens, and the two amounts

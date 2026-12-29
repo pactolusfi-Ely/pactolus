@@ -377,4 +377,21 @@ contract PactolusNestV9ForkTest is Test {
             assertApproxEqRel((vault.owed1() + vault.creatorOwed1() - before1) * 10, f1, 1e15);
         }
     }
+
+    /// queued defaults do not bring a key back that was revoked in between; those with another key stay
+    function test_revokedKeeperStaysAway() public {
+        address next = makeAddr("next keeper");
+        vm.startPrank(owner);
+        factory.proposeDefaults(PactolusFactoryNestV9.Defaults(keeper, TREASURY, 800, 2500));
+        factory.revokeKeeper();
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        vm.expectRevert(PactolusFactoryNestV9.NotReady.selector);
+        factory.applyDefaults();
+        factory.proposeDefaults(PactolusFactoryNestV9.Defaults(next, TREASURY, 800, 2500));
+        factory.revokeKeeper();
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        factory.applyDefaults();
+        vm.stopPrank();
+        assertEq(factory.keeper(), next);
+    }
 }

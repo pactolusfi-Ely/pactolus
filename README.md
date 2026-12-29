@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | Chain | Elysium, chain id 99901 (EVM; the native token is HYPE) |
-| Branch | `audit-scope-v9`. It holds only what is needed for V9 |
+| Branch | `v9-fixes`: the audited code (`audit-scope-v9`) with the fixes on top |
 | Folder | `src/`, except `src/lib` and `src/interfaces` |
-| Size | 11 files, 4,301 lines, **3,174 nSLOC** |
+| Size | 11 files, 4,308 lines, **3,177 nSLOC** |
 | Language, tools | Solidity 0.8.28, Foundry |
-| Status | Not externally audited, not deployed |
+| Status | Version for the fix review of the first external audit. Not deployed |
 
 ## 1. What the product does
 
@@ -22,13 +22,13 @@ Pactolus runs liquidity vaults on Uniswap v4 pools. Users deposit one or both to
 | `PactolusCheckV9.sol` | 197 | 128 | Price check every vault gets from its factory: the second key's price per vault, and optionally an oracle behind it |
 | `PactolusOracleV9.sol` | 79 | 53 | Outside feeds behind the price check, for HYPE/USDC from the start |
 | `PactolusFactoryV9.sol` | 292 | 222 | Vaults on pools without a hook or with an allowlisted hook |
-| `PactolusFactoryNestV9.sol` | 378 | 276 | Vaults on Nest pools; also the owner of those vaults |
-| `PactolusCommunityFactoryV9.sol` | 681 | 521 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
+| `PactolusFactoryNestV9.sol` | 380 | 277 | Vaults on Nest pools; also the owner of those vaults |
+| `PactolusCommunityFactoryV9.sol` | 686 | 523 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
 | `PactolusExitsV9.sol` | 600 | 425 | Stop-loss / take-profit orders on vault shares, two keys |
 | `PactolusFeeRouterV3.sol` | 572 | 405 | Receives performance fees, sells them on fixed routes, pays the staking contract |
 | `PactolusBase.sol` | 43 | 31 | Reentrancy lock and transfer helpers of the router |
 | `PactolusSplit.sol` | 97 | 66 | Two-way split of creator fees, one per vault opened with a partner |
-| **Total** | **4,301** | **3,174** | |
+| **Total** | **4,308** | **3,177** | |
 
 **What is used at launch and what comes later.** All files above are in scope.
 
@@ -221,7 +221,7 @@ forge install foundry-rs/forge-std --no-git
 forge build src --sizes
 ```
 
-Tests of the contracts in scope, 205 in total, including fuzz and invariant tests:
+Tests of the contracts in scope, 244 in total, including fuzz and invariant tests:
 
 ```bash
 forge test --match-path 'test/v9/*.sol'
@@ -230,14 +230,14 @@ forge test --match-path 'test/PactolusFeeRouterV3Fork.t.sol'
 forge test --match-path 'test/DeployPeripheryChecks.t.sol'
 ```
 
-All 205 passed on this code (127, 31, 37 and 10, in this order).
+All 244 passed on this code (165, 31, 37 and 11, in this order).
 
 Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exits, router and the whole launch use a fixed block and need an RPC that answers for past blocks; the others use the latest block.
 
 ## 10. Deployment order
 
 1. `DeployFeeRouterV3`: the router, with its routes and the existing staking contract. Its script compares pool prices with given prices first; its `check(address)` is run again right after.
-2. `DeployV9`: price check with the second key's posting address (`SIGNER`), maths, module, vault implementation, official factory. The router is the fee recipient, and the default cap has to be 0. It sets the check with the five feeds for HYPE/USDC and stops if fewer than four of them agree with the pool. The factory takes such a check at once until there has been an official vault, whatever vaults others open. Nest and community factory are left out unless the script is told that this is a later deployment.
+2. `DeployV9`: price check with the second key's posting address (`SIGNER`), maths, module, vault implementation, official factory. The router is the fee recipient, and the default cap has to be 0. It sets the check with the five feeds for HYPE/USDC and stops if fewer than four of them agree with the pool. The factory takes such a check at once until there has been an official vault, whatever vaults others open. Nest and community factory are left out unless the script is told that this is a later deployment. They then get a maths contract of their own, with the one-sided fee in `LATER_FEE_BPS`.
 3. `DeployExitsV9`: with every factory whose vaults may have orders, and the confirmer. Both are final.
 4. Start keeper, watcher and price program.
 5. `OpenVaultV9`, three times per vault, each time with the same description of it. First it creates the vault and makes it official in one transaction (`createOfficial`), closed, and names it in its price check. Then it finds the vault by pool and width, compares creator, owner, keeper, fee recipient, second key, price check and starting price, and, once the second key and the feeds agree with the pool, sets a cap with room for one first deposit of at most 2,000 dollars, which the team makes and leaves there. The third time it checks that this wallet holds at least 80% of the shares and sets the cap for everybody from what a share is worth by then, at most 50 times what the vault holds. It refuses tokens that are not on its list of tokens with an outside market, a supply Uniswap v4 cannot count, and a pool fee near the band of the price check.
@@ -248,16 +248,16 @@ Solidity 0.8.28, optimizer on with 200 runs, `via_ir = true`, EVM version `cancu
 
 | Contract | Runtime (bytes) | Init code (bytes) |
 |---|---:|---:|
-| `PactolusVaultV9` | 24,188 | 24,355 |
-| `PactolusVaultV9Module` | 17,591 | 17,630 |
+| `PactolusVaultV9` | 24,198 | 24,365 |
+| `PactolusVaultV9Module` | 17,683 | 17,722 |
 | `PactolusMathV9` | 4,651 | 4,808 |
 | `PactolusCheckV9` | 4,631 | 5,337 |
 | `PactolusOracleV9` | 2,016 | 3,359 |
 | `PactolusFactoryV9` | 14,178 | 15,333 |
-| `PactolusFactoryNestV9` | 16,563 | 18,085 |
-| `PactolusCommunityFactoryV9` | 24,497 | 26,120 |
+| `PactolusFactoryNestV9` | 16,607 | 18,129 |
+| `PactolusCommunityFactoryV9` | 24,567 | 26,190 |
 | `PactolusExitsV9` | 16,614 | 17,863 |
 | `PactolusFeeRouterV3` | 15,102 | 18,657 |
 | `PactolusSplit` | 2,197 | 2,550 |
 
-The vault has 467 bytes left below the limit, the community factory 79. Please keep that in mind when suggesting changes to them.
+The vault has 378 bytes left below the limit, the community factory 9. Please keep that in mind when suggesting changes to them.

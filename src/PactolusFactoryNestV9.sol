@@ -312,8 +312,10 @@ contract PactolusFactoryNestV9 {
     }
 
     /// @notice Safety: take the keeper's role in this factory away at once (`guardPause`, and the keeper of new vaults). The
-    ///         vaults keep theirs: revoke it there too, through `ownerCall`. A new one comes with proposeDefaults.
+    ///         vaults keep theirs: revoke it there too, through `ownerCall`. A new one comes with proposeDefaults; queued
+    ///         defaults that name the same key are dropped, or they would bring it back.
     function revokeKeeper() external onlyOwner {
+        if (pending.keeper == keeper) defaultsReadyAt = 0;
         keeper = address(0);
         emit KeeperRevoked();
     }

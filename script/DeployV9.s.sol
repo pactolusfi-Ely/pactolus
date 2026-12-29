@@ -22,7 +22,7 @@ import {IPoolManager, IStateView} from "../src/interfaces/IUniswapV4.sol";
 /// Order of a launch: DeployFeeRouterV3 first (its address is FEE_RECIPIENT here), then this, then DeployExitsV9 with all
 /// factories whose vaults may have stop orders: its list is fixed.
 ///   OWNER KEEPER SIGNER FEE_RECIPIENT [HOOKS=0x..,0x..] TIMELOCK=86400 DEFAULT_CAP=0 CREATOR_SHARE=2500
-///   [LATER=1 REF_HOOK=0x.. COMMUNITY_KEEPER MONTRA_HOOK TEMPLATES=0x.. BASES=0x..,0x.. BASE_CAPS=..,..]
+///   [LATER=1 LATER_FEE_BPS=<one-sided fee of Nest and community vaults: what a swap in their pools costs> REF_HOOK=0x.. COMMUNITY_KEEPER MONTRA_HOOK TEMPLATES=0x.. BASES=0x..,0x.. BASE_CAPS=..,..]
 ///   forge script script/DeployV9.s.sol --rpc-url elysium --broadcast
 contract DeployV9 is Script {
     IPoolManager constant PM = IPoolManager(0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1);
@@ -74,17 +74,20 @@ contract DeployV9 is Script {
         address impl = address(new PactolusVaultV9(address(new PactolusVaultV9Module())));
         console2.log("checkV9", check);
         console2.log("mathV9", math);
+        // pools where a swap costs more need a higher one-sided fee: depositing and leaving again would be the cheaper swap
+        address mathLater = later ? address(new PactolusMathV9(vm.envUint("LATER_FEE_BPS"))) : address(0);
+        if (later) console2.log("mathV9 of Nest and community vaults", mathLater);
         console2.log("implementationV9", impl);
         PactolusFactoryV9 f = new PactolusFactoryV9(
             PM, SV, impl, math, owner, keeper, feeTo, 1000, share, cap, delay, vm.envOr("HOOKS", ",", new address[](0)), check);
         console2.log("factoryV9", address(f));
         if (refHook != address(0)) {
             console2.log("factoryNestV9", address(new PactolusFactoryNestV9(
-                PM, SV, impl, math, owner, keeper, feeTo, 1000, share, cap, delay, refHook, check, NEST_HOOK_FACTORY)));
+                PM, SV, impl, mathLater, owner, keeper, feeTo, 1000, share, cap, delay, refHook, check, NEST_HOOK_FACTORY)));
         }
         if (communityKeeper != address(0)) {
             console2.log("communityFactoryV9", address(new PactolusCommunityFactoryV9(
-                PM, SV, impl, math, vm.envAddress("MONTRA_HOOK"), owner, communityKeeper, feeTo, 1000, share, delay,
+                PM, SV, impl, mathLater, vm.envAddress("MONTRA_HOOK"), owner, communityKeeper, feeTo, 1000, share, delay,
                 vm.envAddress("BASES", ","), vm.envUint("BASE_CAPS", ","), vm.envAddress("TEMPLATES", ","), check)));
         }
         PactolusOracleV9 oracle = hypeOracle();

@@ -503,4 +503,21 @@ contract CommunityCapV9ForkTest is Test {
         vaults[0].withdraw(all, 0, 0, alice);
         assertEq(vaults[0].balanceOf(alice), 0);
     }
+
+    /// tokens given to an open vault without holders do not close the others of the pool
+    function test_aGiftToAnEmptyVaultLeavesTheOthersOpen() public {
+        _start(10 ether, 1);
+        _open(hype, 2000, 4000, 8000);
+        _first(alice, vaults[0], 50);
+        uint256 room = 10 ether - _value(vaults[0]);
+        vm.deal(address(this), room);
+        (bool ok,) = address(vaults[1]).call{value: room}("");
+        assertTrue(ok);
+        _readings(3);
+        _more(vaults[0], 1, true);
+        // the one that got them stays closed: they count in its own limit once it has holders
+        vm.prank(bob);
+        vm.expectRevert(PactolusVaultV9Base.CapExceeded.selector);
+        vaults[1].deposit{value: 1 ether}(1 ether, 1e30, 0, bob);
+    }
 }
