@@ -34,7 +34,8 @@ interface IVaultCheck {
 /// the V9 factories.
 /// CONFIRMER is the address of the second key. It is fixed for good too: make the key on the machine that will run
 /// keeper/watch.js, never on the keeper's or the owner's, and start watch.js before the first order is placed: no
-/// order sells while it is off.
+/// order sells while it is off. No vault takes orders until CONFIRMER has named it in setOutsidePrice: only vaults whose
+/// pair it can price without looking at their pool.
 ///   FACTORIES=0x..,0x.. FACTORY_OWNER=0x.. CONFIRMER=0x.. forge script script/DeployExitsV9.s.sol --rpc-url elysium
 contract DeployExitsV9 is Script {
     IPoolManager constant PM = IPoolManager(0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1);

@@ -70,6 +70,7 @@ abstract contract ExitsV9Base is Test {
         (uint160 mkt,,,) = SV.getSlot0(HOOKED_ID);
         IPoolManagerInit(address(PM)).initialize(key, mkt);
         vault = PactolusVaultV8(payable(factory.createVault(key, 1200)));
+        _outside(address(vault), true);
         trader = new Att(PM, SV, key);
         deal(USDC, address(trader), 10_000_000e6);
         deal(KNTQ, address(trader), 1_000_000_000e18);
@@ -91,6 +92,14 @@ abstract contract ExitsV9Base is Test {
         (, int24 t) = vault.sqrtPrice(); // a deep pool around the vault
         t = t / 50 * 50;
         trader.liq(t - 6000, t + 6000, int256(uint256(vault.positionLiquidity()) * 20));
+    }
+
+    /// the confirmer says whether it has a price for this vault from outside the pool
+    function _outside(address v, bool on) internal {
+        address[] memory list = new address[](1);
+        list[0] = v;
+        vm.prank(confirmer);
+        exits.setOutsidePrice(list, on);
     }
 
     function _fwd(uint256 s) internal { clock += s; vm.warp(clock); }
@@ -461,6 +470,32 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
         assertEq(vault.balanceOf(bob), s);
     }
 
+    /// orders only where the confirmer has a price of its own; what is parked already can always be taken back
+    function test_ordersNeedAnOutsidePrice() public {
+        address[] memory list = new address[](1);
+        list[0] = address(vault);
+        address[3] memory no = [owner, keeper, bob];
+        for (uint256 i; i < 3; i++) {
+            vm.prank(no[i]);
+            vm.expectRevert(PactolusExitsV9.NotConfirmer.selector);
+            exits.setOutsidePrice(list, true);
+        }
+        uint256 s = vault.balanceOf(bob);
+        uint256 id = _place(bob, s / 2, -100, 0, false, 0, 0, 5 minutes);
+        _outside(address(vault), false);
+        (uint160 lo, uint160 hi) = (_line(-100), _line(100));
+        vm.startPrank(bob);
+        vm.expectRevert(PactolusExitsV9.NoOutsidePrice.selector);
+        exits.place(address(vault), s / 4, lo, hi, true, 100, 0, 0, 5 minutes);
+        vm.expectRevert(PactolusExitsV9.NoOutsidePrice.selector);
+        exits.update(id, lo, hi, true, 100, 0, 0, 5 minutes);
+        exits.cancel(id);
+        vm.stopPrank();
+        assertEq(vault.balanceOf(bob), s);
+        _outside(address(vault), true);
+        _place(bob, s / 2, -100, 0, false, 0, 0, 5 minutes);
+    }
+
     /// with the confirmer gone nothing is sold, and cancelling works
     function test_withoutConfirmerNothingSells_cancelWorks() public {
         uint256 s = vault.balanceOf(bob);
@@ -722,6 +757,7 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
     function test_exitOnHookedNativePool() public {
         PoolKey memory k = PoolKey(address(0), EQTR, 0x800000, 200, MONTRA_HOOK);
         vault = PactolusVaultV8(payable(factory.createVault(k, 4000)));
+        _outside(address(vault), true);
         Ex mover = new Ex(PM, k);
         deal(EQTR, address(mover), 1e30);
         vm.deal(bob, 20 ether);

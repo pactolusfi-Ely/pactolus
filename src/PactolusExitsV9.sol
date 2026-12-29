@@ -48,6 +48,10 @@ interface IPactolusVaultFactory {
 ///         particular arm, for a range of prices around that market; that is all it can do. It cannot arm, fire, cancel
 ///         or change an order, or move anything.
 ///
+///         Which vaults. Only those for which the confirmer has said, once per vault, that it has a price from outside
+///         the vault's pool (setOutsidePrice). Elsewhere both keys could only look at the pool itself, and whoever holds
+///         that pool would decide the sale. Cancelling never asks for this.
+///
 ///         When an order triggers
 ///         - The vault's keeper reference price must be past the line. It can only step toward the pool price by a
 ///           small amount per interval, so one push of the pool decides nothing.
@@ -128,6 +132,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     Order[] public orders;
     mapping(address => uint256[]) internal _ordersOf;
     mapping(uint256 => Range) public confirmedRange;   // order => where its present confirmation holds
+    mapping(address => bool) public outsidePrice;      // vault => the confirmer has a price from outside its pool
     mapping(address => Mark) public marks;             // vault => slow price
     mapping(address => uint256) public openOrders;     // vault => orders not cancelled or fired
 
@@ -153,6 +158,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     event Cancelled(uint256 indexed id);
     event Armed(uint256 indexed id, uint32 arm, bool lower);
     event Confirmed(uint256 indexed id, uint32 arm, uint160 lowest, uint160 highest);
+    event OutsidePrice(address indexed vault, bool on);
     event Disarmed(uint256 indexed id);
     event Fired(uint256 indexed id, address indexed owner, bool lower, uint256 amount0, uint256 amount1);
     event Marked(address indexed vault, uint160 sqrtPriceX96);
@@ -162,6 +168,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     error BadConfig();
     error BadOrder();
     error UnknownVault();
+    error NoOutsidePrice();
     error TooSmall();
     error AlreadyPast();
     error StaleReference();
@@ -208,8 +215,8 @@ contract PactolusExitsV9 is IUnlockCallback {
     receive() external payable {}
 
     // ------------------------------------------------------------------ owner of an order
-    /// @notice Park `shares` of `vault` (approve them first). Needs a current reference near the pool price, and both
-    ///         lines still ahead of the price.
+    /// @notice Park `shares` of `vault` (approve them first). Needs a vault the confirmer has an outside price for, a
+    ///         current reference near the pool price, and both lines still ahead of the price.
     function place(
         address vault, uint256 shares, uint160 lowerSqrtP, uint160 upperSqrtP, bool toToken1, uint16 maxCostBps,
         uint112 minOutLower, uint112 minOutUpper, uint32 delay
@@ -292,6 +299,17 @@ contract PactolusExitsV9 is IUnlockCallback {
     }
 
     // ------------------------------------------------------------------ the confirmer
+    /// @notice Say for which vaults the confirmer has a price from outside the pool. Only there orders can be placed or
+    ///         changed. Taking it back leaves placed orders as they are: they sell only with a confirmation, and can be
+    ///         cancelled.
+    function setOutsidePrice(address[] calldata vaults, bool on) external {
+        if (msg.sender != confirmer) revert NotConfirmer();
+        for (uint256 i; i < vaults.length; i++) {
+            outsidePrice[vaults[i]] = on;
+            emit OutsidePrice(vaults[i], on);
+        }
+    }
+
     /// @notice Say yes to arm number `arms[i]` of order `ids[i]`: the market really is past the line it was armed for.
     ///         It may sell while the vault's reference is from `lowest[i]` to `highest[i]`: the confirmer takes them from
     ///         its own market, with room for what that can move within CONFIRM_TTL, never from the vault or its pool.
@@ -484,6 +502,7 @@ contract PactolusExitsV9 is IUnlockCallback {
 
     /// @dev order settings, a trustworthy price to start from, and lines not reached yet by reference or mark
     function _check(IPactolusVault v, uint160 lo, uint160 hi, bool toToken1, uint16 costBps, uint32 delay) internal {
+        if (!outsidePrice[address(v)]) revert NoOutsidePrice();
         if ((lo == 0 && hi == 0) || (lo != 0 && hi != 0 && lo >= hi) || costBps > MAX_COST_BPS
             || delay < MIN_DELAY || delay > MAX_DELAY) revert BadOrder();
         if (_stale(v)) revert StaleReference();

@@ -150,6 +150,10 @@ contract LaunchV9ForkTest is Test {
         uint256 rest = v.balanceOf(bob) - 2 * half;
         (uint160 p,) = v.sqrtPrice();
         uint160 line = uint160(uint256(p) * 9_900 / 10_000);
+        address[] memory list = new address[](1);
+        list[0] = address(v);
+        vm.prank(confirmer);
+        exits.setOutsidePrice(list, true);
         vm.startPrank(bob);
         uint256 a = exits.place(address(v), half, line, 0, true, costBps, 0, 0, 5 minutes);
         uint256 b = exits.place(address(v), half, line, 0, true, costBps, 0, 0, 5 minutes);
