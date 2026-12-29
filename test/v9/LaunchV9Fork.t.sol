@@ -110,12 +110,15 @@ contract LaunchV9ForkTest is Test {
         chk.post(a, q, uint64(vm.getBlockTimestamp()));
     }
 
-    function _confirm(uint256 id) internal {
+    function _confirm(PactolusVaultV9 v, uint256 id) internal {
         (uint256[] memory ids, uint32[] memory arms) = (new uint256[](1), new uint32[](1));
         ids[0] = id;
         (,,,,,,,,,,, arms[0],,) = exits.orders(id);
+        (uint160[] memory lo, uint160[] memory hi) = (new uint160[](1), new uint160[](1));
+        (uint160 p,) = v.sqrtPrice();
+        (lo[0], hi[0]) = (uint160(uint256(p) * 98 / 100), uint160(uint256(p) * 102 / 100));
         vm.prank(confirmer);
-        exits.confirm(ids, arms);
+        exits.confirm(ids, arms, lo, hi);
     }
 
     /// sells currency0 in small steps until the sqrt price is `bps` of what it was
@@ -168,7 +171,7 @@ contract LaunchV9ForkTest is Test {
         vm.prank(k);
         vm.expectRevert(PactolusExitsV9.NotConfirmed.selector);
         exits.fire(b);
-        _confirm(b);
+        _confirm(v, b);
         uint256 had = IERC20y(v.currency1()).balanceOf(bob);
         (t0, t1) = v.getTotalAmounts();
         (uint160 now_,) = v.sqrtPrice();

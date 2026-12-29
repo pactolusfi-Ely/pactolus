@@ -45,7 +45,8 @@ interface IPactolusVaultFactory {
 ///
 ///         TWO KEYS. Selling needs the vault's keeper and the confirmer, two keys that must be kept on different
 ///         machines. The keeper arms and fires. The confirmer watches the market on its own and says yes to one
-///         particular arm; that is all it can do. It cannot arm, fire, cancel or change an order, or move anything.
+///         particular arm, for a range of prices around that market; that is all it can do. It cannot arm, fire, cancel
+///         or change an order, or move anything.
 ///
 ///         When an order triggers
 ///         - The vault's keeper reference price must be past the line. It can only step toward the pool price by a
@@ -57,8 +58,9 @@ interface IPactolusVaultFactory {
 ///         - The vault is not paused and, for Nest vaults, its hook still runs an approved implementation.
 ///         - Only the vault's keeper can arm, disarm and fire.
 ///           Fire needs the order's own `delay` since arm; an arm not fired within FIRE_WINDOW after that expires.
-///         - Fire needs the confirmer's yes to this arm and this line, not older than CONFIRM_TTL. A new arm, an update,
-///           a disarm or a cancel makes an earlier yes worthless.
+///         - Fire needs the confirmer's yes to this arm and this line, not older than CONFIRM_TTL, and a reference within
+///           the lowest and highest price the confirmer gave with it. A new arm, an update, a disarm or a cancel makes an
+///           earlier yes worthless.
 ///         - At fire the pool must be within the vault's deviation band of the reference and not worse than it by
 ///           more than FIRE_BAND_BPS in the exit's direction.
 ///
@@ -73,7 +75,8 @@ interface IPactolusVaultFactory {
 ///
 ///         WHAT YOU TRUST. Please read this before parking shares.
 ///         - One of the two keys being honest. The keeper key alone, stolen or not, can walk the vault's reference price
-///           to your line although the market never went there and arm your order, but not sell. The confirmer key alone
+///           to your line although the market never went there and arm your order, but not sell. After the market did go
+///           there it can sell only at a reference inside the confirmer's range. The confirmer key alone
 ///           can do nothing. Whoever holds both can trigger your order at any time and sell for up to maxCostBps less
 ///           than a wrong price.
 ///         - The confirmer being online. While it is not, NO order sells, however far the price falls. The same is true
@@ -82,7 +85,8 @@ interface IPactolusVaultFactory {
 ///           Pactolus vaults they spend a limited amount per day, shared by all such vaults. When it is used up, or the
 ///           keeper's balance is down to its reserve, orders there wait and do not sell until there is room again.
 ///         - After a true trigger the keeper chooses the moment within CONFIRM_TTL, and what is sold can cost up to
-///           maxCostBps against a reference that is up to about 1% (and what it can move in that time) from the market.
+///           maxCostBps against a reference anywhere in the range the confirmer gave: how far that may be from the
+///           market is up to the confirmer's program, not to this contract.
 ///         - The vault's owner key. It can name another keeper, pause the vault (orders wait, cancel still works) and
 ///           change how fast the reference may move. It cannot take parked shares or change an order.
 ///         - The minimum payout is the only protection that does not depend on any price, key or program. With both
@@ -113,6 +117,9 @@ contract PactolusExitsV9 is IUnlockCallback {
     /// @dev this contract's own slow price of a vault
     struct Mark { uint160 sqrtPriceX96; uint64 at; }
 
+    /// @dev the references a confirmation holds for, both ends included (sqrt prices of the vault's pool)
+    struct Range { uint160 lowest; uint160 highest; }
+
     IPoolManager public immutable poolManager;
     IStateView public immutable stateView;
     address public immutable confirmer;               // the second key, fixed at deployment
@@ -120,6 +127,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     mapping(address => uint256) public minOrderValue;  // currency => smallest order, fixed at deployment
     Order[] public orders;
     mapping(address => uint256[]) internal _ordersOf;
+    mapping(uint256 => Range) public confirmedRange;   // order => where its present confirmation holds
     mapping(address => Mark) public marks;             // vault => slow price
     mapping(address => uint256) public openOrders;     // vault => orders not cancelled or fired
 
@@ -144,7 +152,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     event Updated(uint256 indexed id);
     event Cancelled(uint256 indexed id);
     event Armed(uint256 indexed id, uint32 arm, bool lower);
-    event Confirmed(uint256 indexed id, uint32 arm);
+    event Confirmed(uint256 indexed id, uint32 arm, uint160 lowest, uint160 highest);
     event Disarmed(uint256 indexed id);
     event Fired(uint256 indexed id, address indexed owner, bool lower, uint256 amount0, uint256 amount1);
     event Marked(address indexed vault, uint160 sqrtPriceX96);
@@ -163,6 +171,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     error NotKeeper();
     error NotConfirmer();
     error NotConfirmed();
+    error OutsideConfirmed();
     error TooSoon();
     error PriceDeviation();
     error CostTooHigh();
@@ -227,7 +236,7 @@ contract PactolusExitsV9 is IUnlockCallback {
         Order storage o = _own(id);
         _check(IPactolusVault(o.vault), lowerSqrtP, upperSqrtP, toToken1, maxCostBps, delay);
         (o.lowerSqrtPriceX96, o.upperSqrtPriceX96, o.toToken1, o.maxCostBps) = (lowerSqrtP, upperSqrtP, toToken1, maxCostBps);
-        _disarm(o);
+        _disarm(id);
         (o.delay, o.minOutLower, o.minOutUpper) = (delay, minOutLower, minOutUpper);
         emit Updated(id);
     }
@@ -237,7 +246,7 @@ contract PactolusExitsV9 is IUnlockCallback {
         Order storage o = _own(id);
         uint256 s = o.shares;
         o.shares = 0;
-        _disarm(o);
+        _disarm(id);
         openOrders[o.vault]--;
         if (!IPactolusVault(o.vault).transfer(o.owner, s)) revert TransferFailed();
         emit Cancelled(id);
@@ -284,16 +293,21 @@ contract PactolusExitsV9 is IUnlockCallback {
 
     // ------------------------------------------------------------------ the confirmer
     /// @notice Say yes to arm number `arms[i]` of order `ids[i]`: the market really is past the line it was armed for.
-    ///         Entries that are not that very arm any more are skipped. Calls no other contract. May be repeated.
-    function confirm(uint256[] calldata ids, uint32[] calldata arms) external {
+    ///         It may sell while the vault's reference is from `lowest[i]` to `highest[i]`: the confirmer takes them from
+    ///         its own market, with room for what that can move within CONFIRM_TTL, never from the vault or its pool.
+    ///         Entries that are not that very arm any more are skipped. Calls no other contract. May be repeated: the
+    ///         last range counts.
+    function confirm(uint256[] calldata ids, uint32[] calldata arms, uint160[] calldata lowest, uint160[] calldata highest) external {
         if (msg.sender != confirmer) revert NotConfirmer();
-        if (ids.length != arms.length) revert BadConfig();
+        if (ids.length != arms.length || ids.length != lowest.length || ids.length != highest.length) revert BadConfig();
         for (uint256 i; i < ids.length; i++) {
+            if (lowest[i] == 0 || lowest[i] > highest[i]) revert BadConfig();
             if (ids[i] >= orders.length) continue;
             Order storage o = orders[ids[i]];
             if (!_live(o) || o.arms != arms[i]) continue;
             o.confirmedAt = uint64(block.timestamp);
-            emit Confirmed(ids[i], arms[i]);
+            confirmedRange[ids[i]] = Range(lowest[i], highest[i]);
+            emit Confirmed(ids[i], arms[i], lowest[i], highest[i]);
         }
     }
 
@@ -304,7 +318,8 @@ contract PactolusExitsV9 is IUnlockCallback {
         _follow(IPactolusVault(o.vault));
         uint8 side = triggered(id);
         if (side == 0 || (side == o.armedSide && _live(o))) revert NotTriggered();
-        (o.armedAt, o.armedSide, o.confirmedAt) = (uint64(block.timestamp), side, 0);
+        _disarm(id); // what was confirmed before does not count
+        (o.armedAt, o.armedSide) = (uint64(block.timestamp), side);
         emit Armed(id, ++o.arms, side == 1);
     }
 
@@ -313,7 +328,7 @@ contract PactolusExitsV9 is IUnlockCallback {
         _onlyKeeper(o);
         if (o.armedAt == 0) revert NotArmed();
         if (triggered(id) == o.armedSide && _live(o)) revert StillTriggered();
-        _disarm(o);
+        _disarm(id);
         emit Disarmed(id);
     }
 
@@ -328,6 +343,8 @@ contract PactolusExitsV9 is IUnlockCallback {
         Order memory o = s;
         IPactolusVault v = IPactolusVault(o.vault);
         uint160 ref = v.refSqrtPriceX96();
+        Range memory ok = confirmedRange[id];
+        if (ref < ok.lowest || ref > ok.highest) revert OutsideConfirmed();
         PoolKey memory key = PoolKey(v.currency0(), v.currency1(), v.fee(), v.tickSpacing(), v.hooks());
         bytes32 pid = keccak256(abi.encode(key));
         if (pid != v.poolId()) revert BadCallback();
@@ -339,7 +356,7 @@ contract PactolusExitsV9 is IUnlockCallback {
                        : uint256(pool) * 10_000 > uint256(ref) * (10_000 + FIRE_BAND_BPS)) revert PriceDeviation();
 
         s.shares = 0;
-        _disarm(s);
+        _disarm(id);
         openOrders[o.vault]--;
         uint256 b0 = _bal(key.currency0);
         uint256 b1 = _bal(key.currency1);
@@ -436,7 +453,11 @@ contract PactolusExitsV9 is IUnlockCallback {
         return o.armedAt != 0 && block.timestamp <= uint256(o.armedAt) + o.delay + FIRE_WINDOW;
     }
 
-    function _disarm(Order storage o) internal { (o.armedAt, o.armedSide, o.confirmedAt) = (0, 0, 0); }
+    function _disarm(uint256 id) internal {
+        Order storage o = orders[id];
+        (o.armedAt, o.armedSide, o.confirmedAt) = (0, 0, 0);
+        delete confirmedRange[id];
+    }
 
     function _stale(IPactolusVault v) internal view returns (bool) {
         return block.timestamp > uint256(v.refUpdatedAt()) + v.maxRefAge();

@@ -125,11 +125,15 @@ abstract contract ExitsV9Base is Test {
 
     function _armNo(uint256 id) internal view returns (uint32 n) { (,,,,,,,,,,, n,,) = exits.orders(id); }
 
-    function _sayYes(uint256 id, uint32 armNo) internal {
+    /// the confirmer's own market is the pool here; its range is 3% each way in sqrt price
+    function _sayYes(uint256 id, uint32 armNo) internal { _sayYesFor(id, armNo, _line(-300), _line(300)); }
+
+    function _sayYesFor(uint256 id, uint32 armNo, uint160 lowest, uint160 highest) internal {
         (uint256[] memory ids, uint32[] memory arms) = (new uint256[](1), new uint32[](1));
-        (ids[0], arms[0]) = (id, armNo);
+        (uint160[] memory lo, uint160[] memory hi) = (new uint160[](1), new uint160[](1));
+        (ids[0], arms[0], lo[0], hi[0]) = (id, armNo, lowest, highest);
         vm.prank(confirmer);
-        exits.confirm(ids, arms);
+        exits.confirm(ids, arms, lo, hi);
     }
 
     function _confirm(uint256 id) internal { _sayYes(id, _armNo(id)); }
@@ -348,7 +352,37 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
         line;
     }
 
-    function _checkVoid(uint256 id) internal view { (,,,,,,,,,,,,, uint64 c) = exits.orders(id); assertEq(c, 0); }
+    function _checkVoid(uint256 id) internal view {
+        (,,,,,,,,,,,,, uint64 c) = exits.orders(id);
+        (uint160 lo, uint160 hi) = exits.confirmedRange(id);
+        assertEq(uint256(c) + lo + hi, 0);
+    }
+
+    /// a yes holds only while the reference is inside the range that came with it, both ends included
+    function test_confirmationHoldsForItsRangeOnly() public {
+        uint256 id = _readyStop(0);
+        uint32 n = _armNo(id);
+        uint160 ref = vault.refSqrtPriceX96();
+        uint160[2][2] memory off = [[ref + 1, ref * 2], [ref / 2, ref - 1]];
+        for (uint256 i; i < 2; i++) {
+            _sayYesFor(id, n, off[i][0], off[i][1]);
+            vm.prank(keeper);
+            vm.expectRevert(PactolusExitsV9.OutsideConfirmed.selector);
+            exits.fire(id);
+        }
+        // the reference moves out of the range after the yes
+        _sayYesFor(id, n, ref, ref);
+        uint256 snap = vm.snapshotState();
+        trader.swapTo(_line(20));
+        _round();
+        vm.prank(keeper);
+        vm.expectRevert(PactolusExitsV9.OutsideConfirmed.selector);
+        exits.fire(id);
+        vm.revertToState(snap);
+        vm.prank(keeper);
+        exits.fire(id);
+        _checkVoid(id); // over: the range is gone too
+    }
 
     /// a yes to one line is no yes to the other
     function test_confirmationIsForOneLine() public {
@@ -378,15 +412,25 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
         (uint256[] memory ids, uint32[] memory arms) = (new uint256[](3), new uint32[](3));
         (ids[0], ids[1], ids[2]) = (type(uint256).max, id, 99);
         (arms[0], arms[1], arms[2]) = (1, _armNo(id), 0);
+        uint160[] memory p = new uint160[](3);
+        (p[0], p[1], p[2]) = (1, 1, 1);
         vm.expectRevert(PactolusExitsV9.NotConfirmer.selector);
-        exits.confirm(ids, arms);
+        exits.confirm(ids, arms, p, p);
         vm.prank(keeper);
         vm.expectRevert(PactolusExitsV9.NotConfirmer.selector);
-        exits.confirm(ids, arms);
+        exits.confirm(ids, arms, p, p);
         vm.startPrank(confirmer);
-        exits.confirm(ids, arms); // unknown orders are skipped
+        exits.confirm(ids, arms, p, p); // unknown orders are skipped
         vm.expectRevert(PactolusExitsV9.BadConfig.selector);
-        exits.confirm(ids, new uint32[](2));
+        exits.confirm(ids, new uint32[](2), p, p);
+        vm.expectRevert(PactolusExitsV9.BadConfig.selector);
+        exits.confirm(ids, arms, new uint160[](2), p);
+        vm.expectRevert(PactolusExitsV9.BadConfig.selector);
+        exits.confirm(ids, arms, p, new uint160[](2));
+        vm.expectRevert(PactolusExitsV9.BadConfig.selector); // no lowest price
+        exits.confirm(ids, arms, new uint160[](3), p);
+        vm.expectRevert(PactolusExitsV9.BadConfig.selector); // the wrong way round
+        exits.confirm(ids, arms, p, new uint160[](3));
         vm.expectRevert(PactolusExitsV9.NotKeeper.selector);
         exits.arm(id);
         vm.expectRevert(PactolusExitsV9.NotKeeper.selector);
@@ -786,6 +830,8 @@ contract ExitsV9Handler is Test {
         }
     }
 
+    function _all(uint160 p) internal pure returns (uint160[] memory a) { a = new uint160[](1); a[0] = p; }
+
     function _act() internal {
         for (uint256 id; id < exits.orderCount(); id++) {
             if (parked[id] == 0) continue;
@@ -798,7 +844,7 @@ contract ExitsV9Handler is Test {
             (ids[0], arms[0]) = (id, n);
             address yesKey = exits.confirmer();
             vm.prank(yesKey);
-            exits.confirm(ids, arms);
+            exits.confirm(ids, arms, _all(1), _all(type(uint160).max));
             vm.prank(keeper);
             try exits.fire(id) { fired++; parked[id] = 0; } catch {}
         }
