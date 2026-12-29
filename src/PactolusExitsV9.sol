@@ -57,9 +57,9 @@ interface IPactolusVaultFactory {
 ///         - The vault's keeper reference price must be past the line. It can only step toward the pool price by a
 ///           small amount per interval, so one push of the pool decides nothing.
 ///         - This contract's own slow price for the vault (`marks`) must be past the line too. It follows the
-///           reference by at most MARK_RATE per hour, the speed of a reference with the default vault settings, also
-///           if the vault's owner allows faster steps. Time without updates earns at most MARK_CREDIT of movement.
-///           Anyone may update it (follow).
+///           reference by at most MARK_RATE per hour. That is half of what a reference can do with the default vault
+///           settings (0.5% a minute), so in a fast move, up or down, an order also waits for this price. Time
+///           without updates earns at most MARK_CREDIT of movement. Anyone may update it (follow).
 ///         - The vault is not paused and, for Nest vaults, its hook still runs an approved implementation.
 ///         - Only the vault's keeper can arm, disarm and fire.
 ///           Fire needs the order's own `delay` since arm; an arm not fired within FIRE_WINDOW after that expires.
@@ -77,6 +77,9 @@ interface IPactolusVaultFactory {
 ///         - What the pool cannot take within maxCostBps is sent to you unsold, in the same transaction, provided the
 ///           minimum above is met and at least MIN_SOLD_BPS of what had to be sold was sold. If less can be sold,
 ///           nothing happens and the shares stay parked, unless the unsold part is at most UNSOLD_BPS of the exit.
+///         - On a pool whose hook takes a fee or refuses to stop at a price limit, the whole amount is tried, then a half,
+///           then a quarter. The first that fits ends the order, although a little more might have fitted too. A minimum
+///           keeps such an order open instead.
 ///
 ///         WHAT YOU TRUST. Please read this before parking shares.
 ///         - One of the two keys being honest. The keeper key alone, stolen or not, can walk the vault's reference price
@@ -91,7 +94,9 @@ interface IPactolusVaultFactory {
 ///           keeper's balance is down to its reserve, orders there wait and do not sell until there is room again.
 ///         - After a true trigger the keeper chooses the moment within CONFIRM_TTL, and what is sold can cost up to
 ///           maxCostBps against a reference anywhere in the range the confirmer gave: how far that may be from the
-///           market is up to the confirmer's program, not to this contract.
+///           market is up to the confirmer's program, not to this contract. When the market has gone on in the order's
+///           favour and the reference is late, somebody can push the pool back to it for the moment of the sale: only a
+///           narrow range from the confirmer, or a minimum, keeps the order from selling at that old price.
 ///         - The vault's owner key. It can name another keeper, pause the vault (orders wait, cancel still works) and
 ///           change how fast the reference may move. It cannot take parked shares or change an order.
 ///         - The minimum payout is the only protection that does not depend on any price, key or program. With both
@@ -149,6 +154,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     uint256 public constant MARK_RATE = 0.15e18;     // price movement of a mark per hour: 15%, 0.5% in 2 minutes
     uint32 public constant MARK_CREDIT = 10 minutes; // most time one update can use: 2.5%
     uint256 private constant NATIVE_GAS = 100_000;   // for the owner's receive(): enough for wallets, no more
+    uint256 private constant FULL_GAS = 15_000_000; // a sale that needs more than this may be made smaller
     uint256 private constant Q96 = 1 << 96;
 
     uint256 private _lock = 1;
@@ -186,6 +192,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     error CostTooHigh();
     error TooLittleSold();
     error BelowMinimum();
+    error MoreGas();
     error BadCallback();
     error TransferFailed();
 
@@ -390,7 +397,7 @@ contract PactolusExitsV9 is IUnlockCallback {
             // a real part of it was sold, or what is left is small next to the whole exit
             if (left * 10_000 > amountIn * (10_000 - MIN_SOLD_BPS)) {
                 uint256 have = o.toToken1 ? _bal(key.currency1) - b1 : _bal(key.currency0) - b0;
-                if (_value(left, ref, o.toToken1) * (10_000 - UNSOLD_BPS) > have * UNSOLD_BPS) revert TooLittleSold();
+                if (_valueUp(left, ref, o.toToken1, 1) * (10_000 - UNSOLD_BPS) > have * UNSOLD_BPS) revert TooLittleSold();
             }
         }
         out0 = _bal(key.currency0) - b0;
@@ -409,7 +416,8 @@ contract PactolusExitsV9 is IUnlockCallback {
     // ------------------------------------------------------------------ swap
     /// @dev Sell up to `amountIn`. The price limit leaves room for the pool fee, so what fills up to it still meets
     ///      the cost limit; a hook that charges more, or refuses to stop at the limit, makes an attempt fail, and
-    ///      half and a quarter are tried next (less would not be enough, see MIN_SOLD_BPS).
+    ///      half and a quarter are tried next (less would not be enough, see MIN_SOLD_BPS). An attempt that ran out of gas
+    ///      says nothing about the pool: the order stays open for a call with more.
     function _sell(PoolKey memory key, bool zeroForOne, uint256 amountIn, uint160 ref, uint16 costBps, uint256 poolFee)
         internal
     {
@@ -420,9 +428,13 @@ contract PactolusExitsV9 is IUnlockCallback {
         if (lim >= TickMath.MAX_SQRT_PRICE) lim = TickMath.MAX_SQRT_PRICE - 1;
         _inUnlock = true;
         for (uint256 i; i < 3; i++) {
+            uint256 gas = gasleft();
             try poolManager.unlock(abi.encode(key, zeroForOne, amountIn, uint160(lim), ref, costBps)) {
                 break;
-            } catch { amountIn = (amountIn + 1) / 2; }
+            } catch {
+                if (gas < FULL_GAS && gasleft() < gas / 8) revert MoreGas(); // each call inside keeps 1/64 back
+                amountIn = (amountIn + 1) / 2;
+            }
         }
         _inUnlock = false;
     }
@@ -437,7 +449,7 @@ contract PactolusExitsV9 is IUnlockCallback {
         uint256 sold = dIn < 0 ? uint256(uint128(-dIn)) : 0;
         uint256 got = dOut > 0 ? uint256(uint128(dOut)) : 0;
         // whatever the pool and the hook did: the sold part brought at least its reference value minus the cost limit
-        if (sold == 0 || got == 0 || sold > amountIn || got < _value(sold, ref, zeroForOne) * (10_000 - costBps) / 10_000) revert CostTooHigh();
+        if (sold == 0 || got == 0 || sold > amountIn || got < _valueUp(sold * (10_000 - costBps), ref, zeroForOne, 10_000)) revert CostTooHigh();
         _settle(key.currency0, d0);
         _settle(key.currency1, d1);
         return "";
@@ -446,10 +458,10 @@ contract PactolusExitsV9 is IUnlockCallback {
     function _settle(address c, int128 amt) internal {
         if (amt < 0) {
             uint256 owe = uint256(uint128(-amt));
+            poolManager.sync(c); // also for HYPE: somebody may have left another currency synced in this transaction
             if (c == address(0)) {
                 poolManager.settle{value: owe}();
             } else {
-                poolManager.sync(c);
                 _send(c, address(poolManager), owe);
                 poolManager.settle();
             }
@@ -525,6 +537,8 @@ contract PactolusExitsV9 is IUnlockCallback {
         if (_side(ref, lo, hi) != 0 || _side(_follow(v), lo, hi) != 0) revert AlreadyPast();
     }
 
+    /// @dev By the vault's own view of its holdings. On Nest pools its fees not yet collected are an estimate there, 0 before the
+    ///      first collection, so an order close to the minimum can fall on either side of it.
     function _checkSize(IPactolusVault v, uint256 shares) internal view {
         (address c0, address c1) = (v.currency0(), v.currency1());
         (uint256 m0, uint256 m1) = (minOrderValue[c0], minOrderValue[c1]);
@@ -557,6 +571,12 @@ contract PactolusExitsV9 is IUnlockCallback {
     /// @dev `a` of one currency in the other, at sqrt price `p`: token0 in token1 if `zero`, else token1 in token0
     function _value(uint256 a, uint160 p, bool zero) internal pure returns (uint256) {
         return zero ? FullMath.mulDiv(FullMath.mulDiv(a, p, Q96), p, Q96) : FullMath.mulDiv(FullMath.mulDiv(a, Q96, p), Q96, p);
+    }
+
+    /// @dev same, divided by `d` and rounded up: a part of a unit counts as a whole one
+    function _valueUp(uint256 a, uint160 p, bool zero, uint256 d) internal pure returns (uint256) {
+        return zero ? FullMath.mulDivRoundingUp(FullMath.mulDivRoundingUp(a, p, Q96), p, Q96 * d)
+                    : FullMath.mulDivRoundingUp(FullMath.mulDivRoundingUp(a, Q96, p), Q96, uint256(p) * d);
     }
 
     function _isqrt(uint256 y) internal pure returns (uint256 z) {

@@ -116,6 +116,11 @@ contract DeployPeripheryChecksTest is Test {
         );
     }
 
+    function test_routesLeaveRoomForAProtocolFee() public {
+        PactolusFeeRouterV3.RouteInit[] memory r = new DeployFeeRouterV3().routes();
+        for (uint256 i; i < r.length; i++) if (r[i].key.fee != 0x800000) assertGe(r[i].maxFee, r[i].key.fee + 1_000);
+    }
+
     /// every first route gets a range around its price from outside, or around its own last half hour
     function test_firstRoutesAreBounded() public {
         string[7] memory p = ["0.1962437131", "0.0001936716", "0.0136038105", "0.0005581315", "0.0007510808", "383.2401509458", "725.6104207191"];

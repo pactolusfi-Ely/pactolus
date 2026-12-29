@@ -13,7 +13,8 @@ import {PoolKey, IPoolManager, IStateView} from "./interfaces/IUniswapV4.sol";
 ///         unchanged since it was allowlisted. Each vault is a cheap EIP-1167 clone of one implementation.
 ///
 ///         Community vaults get the same safety settings as official ones: the Pactolus keeper runs them, the
-///         factory owner can pause / cap / revoke the keeper, and the performance fee goes to the treasury, with
+///         factory owner at that time becomes the vault's owner and can pause / cap / revoke the keeper (handing the
+///         factory on does not hand on its vaults: each one is transferred on its own), and the performance fee goes to the treasury, with
 ///         `creatorShareBps` of it to the creator. The creator picks only the pool and the range width; the range
 ///         starts centred on the current pool price, and the anchor starts at that price.
 ///         One vault per (pool, width). `official` marks the vaults Pactolus itself vouches for (UI badge only).
@@ -41,6 +42,7 @@ contract PactolusFactoryV9 {
     mapping(address => bytes32) public hookCodeHash;
     address public pendingHook;
     uint64 public hookReadyAt;
+    bytes32 public pendingHookCodeHash;     // its code when it was proposed
 
     struct Defaults { address keeper; address feeRecipient; uint16 performanceFeeBps; uint16 creatorShareBps; }
     Defaults public pending;
@@ -57,6 +59,7 @@ contract PactolusFactoryV9 {
     PendingOracle public pendingOracle;
 
     uint16 public constant MAX_PERF_FEE = 2000;
+    int24 internal constant SWAP_REACH = 50; // ticks: maxSwapImpactBps of a new vault
     /// @dev hook permission bits (low 14 address bits) that could block or tax withdrawals / liquidity
     uint160 public constant FORBIDDEN_HOOK_FLAGS = (1 << 9) | (1 << 8) | (1 << 1) | (1 << 0);
 
@@ -93,7 +96,8 @@ contract PactolusFactoryV9 {
         _;
     }
 
-    /// @notice Open a vault. `width` = total range width in ticks (a multiple of 2 * tickSpacing, at least 4x).
+    /// @notice Open a vault. `width` = total range width in ticks (a multiple of 2 * tickSpacing, at least 4x and above
+    ///         (50 + tickSpacing) / 0.35).
     function createVault(PoolKey calldata key, int24 width) external returns (address vault) {
         return createVaultFor(key, width, address(0));
     }
@@ -107,7 +111,10 @@ contract PactolusFactoryV9 {
         // one per (pool, width) for everyone else; the owner may add another (so nobody can squat an official slot)
         if (vaultFor[id][width] != address(0) && msg.sender != owner) revert Exists();
         int24 ts = key.tickSpacing;
-        if (ts <= 0 || width < 4 * ts || width > 20_000 || (width / 2) % ts != 0) revert BadConfig();
+        if (ts <= 0 || width < 4 * ts || width > 20_000 || width % (2 * ts) != 0) revert BadConfig();
+        // the edges, where a rebalance is allowed, lie further from the centre than its swap may reach (vault default). In a
+        // narrower range two moves at almost the same price could undo each other, at the holders' cost
+        if (width * 35 / 100 <= SWAP_REACH + ts) revert BadConfig();
 
         int24 c = tick / ts * ts;
         if (tick < 0 && c != tick) c -= ts;
@@ -165,7 +172,10 @@ contract PactolusFactoryV9 {
     function setOfficial(address vault, bool on) public onlyOwner {
         if (creatorOf[vault] == address(0)) revert BadConfig();
         official[vault] = on;
-        if (on) opened = true;
+        if (on && !opened) {
+            opened = true;
+            delete pendingOracle; // it was queued without the timelock, which counts from here on
+        }
         emit OfficialSet(vault, on);
     }
 
@@ -184,16 +194,18 @@ contract PactolusFactoryV9 {
         emit HookAllowed(hook, false);
     }
 
+    /// @notice Allow a hook with the code it has now: `applyHook` refuses it when that has changed in between.
     function proposeHook(address hook) external onlyOwner {
         if (hook == address(0) || hook.code.length == 0 || !hookPermissionsOk(hook)) revert HookNotAllowed();
-        (pendingHook, hookReadyAt) = (hook, uint64(block.timestamp + timelockDelay));
+        (pendingHook, pendingHookCodeHash, hookReadyAt) = (hook, hook.codehash, uint64(block.timestamp + timelockDelay));
         emit ChangeQueued("hook", hookReadyAt);
     }
 
     function applyHook() external onlyOwner {
         _ready(hookReadyAt);
+        if (pendingHook.codehash != pendingHookCodeHash) revert HookNotAllowed();
         _allowHook(pendingHook);
-        (pendingHook, hookReadyAt) = (address(0), 0);
+        (pendingHook, pendingHookCodeHash, hookReadyAt) = (address(0), 0, 0);
     }
 
     function _allowHook(address hook) internal {
@@ -204,7 +216,8 @@ contract PactolusFactoryV9 {
     }
 
     /// @notice Another price check for new vaults on a pair (0 = back to `priceCheck`): timelocked once there has been an
-    ///         official vault (one opened by somebody else does not count, so nobody can hold up a launch).
+    ///         official vault (one opened by somebody else does not count, so nobody can hold up a launch). A change
+    ///         still waiting when the first one is marked is dropped.
     ///         Existing vaults keep theirs; a vault's own check changes only through the vault's timelock.
     function proposeOracle(address c0, address c1, address oracle) external onlyOwner {
         if (c0 >= c1 || (oracle != address(0) && oracle.code.length == 0)) revert BadConfig();
@@ -265,6 +278,8 @@ contract PactolusFactoryV9 {
         if (t == address(0)) return "HYPE";
         (bool ok, bytes memory r) = t.staticcall{gas: 50_000}(abi.encodeWithSignature("symbol()"));
         if (!ok || r.length < 64) return "?";
+        (uint256 at, uint256 len) = abi.decode(r, (uint256, uint256));
+        if (at != 32 || len > r.length - 64) return "?"; // no string: the decoder would revert
         string memory s = abi.decode(r, (string));
         bytes memory b = bytes(s);
         if (b.length == 0 || b.length > 12) return "?";

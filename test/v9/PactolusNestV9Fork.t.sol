@@ -155,6 +155,69 @@ contract PactolusNestV9ForkTest is Test {
         new PactolusFactoryNestV9(PM, SV, impl, math, owner, keeper, TREASURY, 1000, 2500, 0, 1 days, HOOK_USDC, chk, address(0));
     }
 
+    function test_ownerCreatesOfficialInOneStep() public {
+        vm.prank(alice);
+        vm.expectRevert(PactolusFactoryNestV9.NotOwner.selector);
+        factory.createOfficial(key, 800);
+        vm.prank(alice);
+        address strangers = factory.createVault(key, 800);
+        vm.prank(owner);
+        address v = factory.createOfficial(key, 800); // the place is taken by somebody else's: still possible
+        assertTrue(factory.official(v) && !factory.official(strangers) && v != strangers);
+        assertEq(factory.creatorOf(v), owner);
+    }
+
+    function test_vaultsStayWithTheFactory() public {
+        vm.startPrank(owner);
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector);
+        factory.ownerCall(address(vault), abi.encodeCall(PactolusVaultV9Module.transferOwnership, (owner)));
+        factory.ownerCall(address(vault), abi.encodeCall(PactolusVaultV9Module.revokeKeeper, ()));
+        vm.stopPrank();
+        assertEq(vault.owner(), address(factory));
+        assertEq(vault.keeper(), address(0));
+    }
+
+    function test_firstVaultDropsAQueuedCheck() public {
+        address other = address(new OpenCheck());
+        PactolusFactoryNestV9 f = new PactolusFactoryNestV9(PM, SV, factory.implementation(), factory.pricer(), owner, keeper, TREASURY,
+            1000, 2500, 0, 1 days, HOOK_USDC, factory.priceCheck(), HOOK_FACTORY);
+        vm.startPrank(owner);
+        f.proposeOracle(USDC, WHYPE, other);
+        f.createOfficial(key, 400);
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+        vm.expectRevert(PactolusFactoryNestV9.NotReady.selector);
+        f.applyOracle();
+        f.proposeOracle(USDC, WHYPE, other);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        f.createOfficial(key, 800);
+        f.applyOracle();
+        assertEq(f.oracleFor(USDC, WHYPE), other);
+        vm.stopPrank();
+    }
+
+    function test_keeperRoleOfTheFactoryEndsAtOnce() public {
+        vm.prank(alice);
+        vm.expectRevert(PactolusFactoryNestV9.NotOwner.selector);
+        factory.revokeKeeper();
+        vm.prank(owner);
+        factory.revokeKeeper();
+        assertEq(factory.keeper(), address(0));
+        vm.prank(keeper);
+        vm.expectRevert(PactolusFactoryNestV9.NotOwner.selector);
+        factory.guardPause(address(vault));
+        vm.prank(owner);
+        factory.guardPause(address(vault));
+        assertTrue(vault.paused());
+        // the vault's own keeper is another matter
+        assertEq(vault.keeper(), keeper);
+    }
+
+    function test_narrowWidthsAreRefused() public {
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 160);
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 410);
+        factory.createVault(key, 180);
+    }
+
     function test_feesCompoundAndWithdraw() public {
         (uint256 t0, uint256 t1) = vault.getTotalAmounts();
         vm.prank(bob);

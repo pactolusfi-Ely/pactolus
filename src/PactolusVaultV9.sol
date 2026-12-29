@@ -705,7 +705,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         if (p.perfFeeBps > _MAX_PERF_FEE || p.creatorShareBps > 10_000 || p.key.currency0 >= p.key.currency1
             || p.cap == CAP_FROM_OWNER || p.owner == address(0) || p.feeRecipient == address(0)
             || p.timelockDelay < _MIN_TIMELOCK || p.timelockDelay > 30 days
-            || w < 4 * p.key.tickSpacing || w > 20_000 || (w / 2) % p.key.tickSpacing != 0) revert BadConfig();
+            || w < 4 * p.key.tickSpacing || w > 20_000 || w % (2 * p.key.tickSpacing) != 0) revert BadConfig();
         _lock = 1;
         poolManager = p.poolManager;
         stateView = p.stateView;
@@ -1116,7 +1116,8 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
             || p.maxDailyDriftBps < 50 || p.maxDailyDriftBps > 2000
             || p.maxSwapImpactBps < 4 || p.maxSwapImpactBps > 200
             || p.maxSwapShareBps < 100 || p.maxSwapShareBps > 9_000
-            || p.minRebalanceInterval < 5 minutes || p.minRebalanceInterval > 1 days) revert BadConfig();
+            || p.minRebalanceInterval < 5 minutes || p.minRebalanceInterval > 1 days
+            || rangeWidth * 35 / 100 <= int24(uint24(p.maxSwapImpactBps)) + tickSpacing) revert BadConfig();
         _pendingParams = p;
         _paramsReadyAt = _readyAt();
         emit ChangeQueued("params", 0, _paramsReadyAt);

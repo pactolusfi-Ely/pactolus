@@ -7,6 +7,7 @@ import {PactolusVaultV9, PactolusVaultV9Base, PactolusVaultV9Module} from "../..
 import {PactolusCommunityFactoryV9} from "../../src/PactolusCommunityFactoryV9.sol";
 import {PactolusFactoryV9} from "../../src/PactolusFactoryV9.sol";
 import {PactolusMathV9} from "../../src/PactolusMathV9.sol";
+import {TickMath} from "../../src/lib/TickMath.sol";
 import {PoolKey, IPoolManager, IStateView} from "../../src/interfaces/IUniswapV4.sol";
 import {Ex, IERC20y} from "./PactolusV9Fork.t.sol";
 
@@ -66,6 +67,8 @@ contract PactolusCommunityV9ForkTest is Test {
             if (next == pool) return;
         }
     }
+
+    function _one(address a) internal pure returns (address[] memory l) { l = new address[](1); l[0] = a; }
 
     /// the checks before opening, with a fresh keeper reference each time (production: posted every few minutes)
     function _warm(PactolusVaultV9 v) internal {
@@ -474,6 +477,151 @@ contract PactolusCommunityV9ForkTest is Test {
         vm.prank(alice);
         v.withdraw(rest, 0, 0, alice);
         assertEq(v.balanceOf(alice), 0);
+    }
+
+    /// the post that a vault starts with is the pool's own price, not the keeper's
+    function test_checksNeedAPostOfTheKeeper() public {
+        PactolusVaultV9 v = _create(eqtrKey, alice);
+        vm.warp(vm.getBlockTimestamp() + factory.CHECK_INTERVAL());
+        vm.expectRevert(PactolusCommunityFactoryV9.StaleReference.selector);
+        factory.check(address(v));
+        _follow(v, 1);
+        factory.check(address(v));
+        (,, uint8 good,) = factory.warmup(address(v));
+        assertEq(good, 1);
+    }
+
+    /// without the second key's price at the reference nothing counts and nothing opens
+    function test_checksNeedTheSecondKey() public {
+        PactolusVaultV9 v = _create(eqtrKey, alice);
+        vm.warp(vm.getBlockTimestamp() + factory.CHECK_INTERVAL() + 1);
+        _follow(v, 1);
+        bytes memory ask = abi.encodeCall(OpenCheck.checkFor, (address(v), v.refSqrtPriceX96()));
+        vm.mockCallRevert(factory.priceCheck(), ask, "no");
+        vm.expectRevert(bytes("no"));
+        factory.check(address(v));
+        vm.clearMockedCalls();
+        _warm(v);
+        ask = abi.encodeCall(OpenCheck.checkFor, (address(v), v.refSqrtPriceX96()));
+        vm.mockCallRevert(factory.priceCheck(), ask, "no");
+        vm.expectRevert(bytes("no"));
+        factory.open(address(v));
+        vm.clearMockedCalls();
+        factory.open(address(v));
+        assertTrue(factory.opened(address(v)));
+    }
+
+    /// more good checks than needed do not run over
+    function test_manyChecksStayGood() public {
+        PactolusVaultV9 v = _create(eqtrKey, alice);
+        for (uint256 i; i < 300; i++) {
+            vm.warp(vm.getBlockTimestamp() + factory.CHECK_INTERVAL() + 1);
+            _follow(v, 1);
+            if (block.timestamp > factory.createdAt(address(v)) + factory.STALE_AFTER()) break;
+            factory.check(address(v));
+        }
+        (,, uint8 good,) = factory.warmup(address(v));
+        assertEq(good, factory.CHECKS());
+        assertEq(factory.vaultFor(v.poolId(), 4000), address(v));
+    }
+
+    /// a reference outside the band is recorded at once, also while the pool is away from it
+    function test_leftBandIsRecordedWhilePoolMoves() public {
+        PactolusVaultV9 v = _create(eqtrKey, alice);
+        Ex t = new Ex(PM, eqtrKey);
+        vm.deal(address(t), 1_000_000 ether);
+        t.swap(true, 300 ether);
+        _follow(v, 400);
+        assertTrue(factory.replaceable(address(v)));
+        t.swap(true, 300 ether);
+        factory.check(address(v));
+        (,,, bool rejected) = factory.warmup(address(v));
+        assertTrue(rejected);
+    }
+
+    /// near its edges a vault cannot place its liquidity: it neither counts nor opens there, and can be replaced
+    function test_referenceMustLieInsideTheRange() public {
+        vm.prank(alice);
+        PactolusVaultV9 v = PactolusVaultV9(payable(factory.createVault(eqtrKey, 2000)));
+        _warm(v);
+        assertFalse(factory.replaceable(address(v)));
+        (, int24 at) = v.sqrtPrice();
+        int24 edge = v.lower() + v.edgeTicks();
+        for (uint256 i; i < 2; i++) {
+            // the keeper's price a tick to either side of the edge; the band around the start is wider than this range
+            uint160 p = TickMath.getSqrtPriceAtTick(i == 0 ? edge : edge - 1);
+            vm.mockCall(address(v), abi.encodeWithSelector(v.refSqrtPriceX96.selector), abi.encode(p));
+            assertEq(factory.replaceable(address(v)), i == 1);
+        }
+        vm.expectRevert(PactolusCommunityFactoryV9.NotSettled.selector);
+        factory.open(address(v));
+        factory.check(address(v));
+        vm.clearMockedCalls();
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector);
+        factory.open(address(v));
+        assertGt(at, edge);
+        vm.prank(bob);
+        assertTrue(factory.createVault(eqtrKey, 2000) != address(v));
+    }
+
+    function test_trackedVaultCanBeTakenOff() public {
+        PactolusVaultV9 v = _create(eqtrKey, alice);
+        PactolusFactoryV9 f = new PactolusFactoryV9(PM, SV, factory.implementation(), factory.pricer(), admin, keeper, TREASURY, 1000, 2500, 0,
+            1 days, _one(MONTRA_HOOK), factory.priceCheck());
+        address w = f.createVault(eqtrKey, 4000);
+        bytes32 id = v.poolId();
+        vm.prank(alice);
+        vm.expectRevert(PactolusCommunityFactoryV9.NotAdmin.selector);
+        factory.proposeUntrack(id, address(v));
+        vm.startPrank(admin);
+        factory.track(w);
+        assertEq(factory.trackedVaults(id).length, 1);
+        factory.proposeUntrack(id, w);
+        vm.expectRevert(PactolusCommunityFactoryV9.NotReady.selector);
+        factory.applyUntrack();
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        factory.applyUntrack();
+        assertEq(factory.trackedVaults(id).length, 0);
+        vm.expectRevert(PactolusCommunityFactoryV9.NotReady.selector);
+        factory.applyUntrack();
+        factory.proposeUntrack(id, w);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector); // not on the list any more
+        factory.applyUntrack();
+        vm.stopPrank();
+    }
+
+    function test_keeperOfTheFactoryIsReplacedInOrder() public {
+        PactolusVaultV9 v = _create(eqtrKey, alice);
+        vm.prank(bob);
+        vm.expectRevert(PactolusCommunityFactoryV9.NotAdmin.selector);
+        factory.removeKeeper();
+        vm.prank(admin);
+        factory.proposeVaultKeeper(address(v)); // the old one, before anything was noticed
+        vm.prank(admin);
+        factory.removeKeeper();
+        vm.prank(keeper);
+        vm.expectRevert(PactolusCommunityFactoryV9.NotAdmin.selector);
+        factory.stopAll(true);
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector);
+        factory.createVault(eqtrKey, 8000);
+        address next = makeAddr("next keeper");
+        vm.startPrank(admin);
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector);
+        factory.proposeVaultKeeper(address(v));
+        factory.proposeKeeper(next);
+        vm.warp(vm.getBlockTimestamp() + 1 days + 1);
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector); // it would bring the old one back
+        factory.applyVaultKeeper(address(v));
+        factory.applyKeeper();
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector);
+        factory.applyVaultKeeper(address(v));
+        factory.proposeVaultKeeper(address(v));
+        vm.warp(vm.getBlockTimestamp() + 1 days + 1);
+        factory.applyVaultKeeper(address(v));
+        vm.stopPrank();
+        assertEq(v.keeper(), next);
+        assertEq(PactolusVaultV9(payable(factory.createVault(eqtrKey, 8000))).keeper(), next);
     }
 
     function test_adminIsTimelockedAndLimited() public {

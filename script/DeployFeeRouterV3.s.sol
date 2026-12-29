@@ -227,14 +227,15 @@ contract DeployFeeRouterV3 is Script {
     function routes() public pure returns (PactolusFeeRouterV3.RouteInit[] memory r) {
         // last number: the pace (stepBps). Chosen from two weeks of pool prices: tokens that move about 3% a day 50,
         // 10% a day 100, around 50% a day 200. At 50 the last ones would hardly ever have sold.
+        // The number before it, maxFee, is the pool's fee and 1,000 more: Uniswap can add that much as a protocol fee at any time.
         // The two sqrt prices at the end stay 0 here, which the constructor refuses: bounded() fills them in.
         r = new PactolusFeeRouterV3.RouteInit[](7);
-        r[0] = PactolusFeeRouterV3.RouteInit(KNTQ, PoolKey(address(0), KNTQ, 3000, 60, address(0)), 1_500e18, 3000, 50, 0, 0);
-        r[1] = PactolusFeeRouterV3.RouteInit(ICE, PoolKey(ICE, USDC, 10_000, 100, address(0)), 25_000e18, 10_000, 200, 0, 0);
-        r[2] = PactolusFeeRouterV3.RouteInit(MONTRA, PoolKey(MONTRA, USDC, 20_000, 200, address(0)), 150e18, 20_000, 100, 0, 0);
-        r[3] = PactolusFeeRouterV3.RouteInit(HERMES, PoolKey(HERMES, USDC, 40_000, 400, address(0)), 750_000e18, 40_000, 200, 0, 0);
+        r[0] = PactolusFeeRouterV3.RouteInit(KNTQ, PoolKey(address(0), KNTQ, 3000, 60, address(0)), 1_500e18, 4000, 50, 0, 0);
+        r[1] = PactolusFeeRouterV3.RouteInit(ICE, PoolKey(ICE, USDC, 10_000, 100, address(0)), 25_000e18, 11_000, 200, 0, 0);
+        r[2] = PactolusFeeRouterV3.RouteInit(MONTRA, PoolKey(MONTRA, USDC, 20_000, 200, address(0)), 150e18, 21_000, 100, 0, 0);
+        r[3] = PactolusFeeRouterV3.RouteInit(HERMES, PoolKey(HERMES, USDC, 40_000, 400, address(0)), 750_000e18, 41_000, 200, 0, 0);
         r[4] = PactolusFeeRouterV3.RouteInit(EQTR, PoolKey(address(0), EQTR, 0x800000, 200, MONTRA_HOOK), 50_000e18, 25_000, 200, 0, 0);
-        r[5] = PactolusFeeRouterV3.RouteInit(EQTSLA, PoolKey(address(0), EQTSLA, 3000, 60, address(0)), 0.1e8, 3000, 50, 0, 0);
-        r[6] = PactolusFeeRouterV3.RouteInit(WSPYX, PoolKey(address(0), WSPYX, 3000, 60, address(0)), 0.1e18, 3000, 50, 0, 0);
+        r[5] = PactolusFeeRouterV3.RouteInit(EQTSLA, PoolKey(address(0), EQTSLA, 3000, 60, address(0)), 0.1e8, 4000, 50, 0, 0);
+        r[6] = PactolusFeeRouterV3.RouteInit(WSPYX, PoolKey(address(0), WSPYX, 3000, 60, address(0)), 0.1e18, 4000, 50, 0, 0);
     }
 }
