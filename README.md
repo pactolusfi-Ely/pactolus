@@ -125,7 +125,7 @@ Two addresses on one machine, not the keeper's. The deployment scripts refuse on
 
 - **`confirmer` of the exits contract.** Fixed at deployment; it cannot be replaced. Its functions there are `setOutsidePrice`, which says for which vaults orders can be placed or changed, and `confirm`, for one numbered arm of one order and a range of references. A yes counts for 5 minutes and ends when the order is armed again, updated, disarmed or cancelled. It cannot arm, fire, cancel, change an order or move anything. If it is also a vault's keeper, orders on that vault cannot be armed or fired.
 - **`signer` of the price check.** Its only function is `post(vaults, prices, at)`. `at` is the block time the prices were read at; it cannot lie in the future, and an older price never replaces a later one. The admin removes it at once and names another behind a delay of its own (24 hours in the script). Prices from before a signer's first block do not count.
-- The price program takes the price from a market outside the pool. It posts nothing for a pair without one, or while that market gives none. The pool's own median is no price for this purpose.
+- The price program takes the price from a market outside the pool. It posts nothing for a pair without one, or while that market gives none, unless it is configured to use the pool's own median. A vault served that way must not be named in the price check.
 - Stolen alone, the signer can pause deposits and moves, or agree to prices that the keeper's reference and all other limits still have to agree with. Exits, withdrawals, income and references do not depend on it.
 
 ### Others
@@ -217,7 +217,7 @@ forge install foundry-rs/forge-std --no-git
 forge build src --sizes
 ```
 
-Tests of the contracts in scope, 148 in total, including fuzz and invariant tests:
+Tests of the contracts in scope, 165 in total, including fuzz and invariant tests:
 
 ```bash
 forge test --match-path 'test/v9/*.sol'
@@ -226,7 +226,7 @@ forge test --match-path 'test/PactolusFeeRouterV3Fork.t.sol'
 forge test --match-path 'test/DeployPeripheryChecks.t.sol'
 ```
 
-All 148 passed on this code (79, 25, 35 and 9, in this order).
+All 165 passed on this code (94, 27, 35 and 9, in this order).
 
 Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exits, router and the whole launch use a fixed block and need an RPC that answers for past blocks; the others use the latest block.
 
@@ -247,13 +247,13 @@ Solidity 0.8.28, optimizer on with 200 runs, `via_ir = true`, EVM version `cancu
 | `PactolusVaultV9` | 23,976 | 24,143 |
 | `PactolusVaultV9Module` | 16,683 | 16,722 |
 | `PactolusMathV9` | 4,063 | 4,089 |
-| `PactolusCheckV9` | 3,652 | 4,336 |
+| `PactolusCheckV9` | 4,016 | 4,708 |
 | `PactolusOracleV9` | 2,016 | 3,359 |
-| `PactolusFactoryV9` | 12,844 | 13,999 |
-| `PactolusFactoryNestV9` | 14,462 | 15,690 |
-| `PactolusCommunityFactoryV9` | 19,881 | 21,490 |
-| `PactolusExitsV9` | 15,185 | 16,434 |
+| `PactolusFactoryV9` | 13,857 | 15,012 |
+| `PactolusFactoryNestV9` | 16,026 | 17,548 |
+| `PactolusCommunityFactoryV9` | 20,562 | 22,171 |
+| `PactolusExitsV9` | 16,309 | 17,565 |
 | `PactolusFeeRouterV3` | 14,834 | 18,419 |
-| `PactolusSplit` | 1,246 | 1,537 |
+| `PactolusSplit` | 2,197 | 2,550 |
 
 The vault has 600 bytes left below the limit. Please keep that in mind when suggesting changes to it.
