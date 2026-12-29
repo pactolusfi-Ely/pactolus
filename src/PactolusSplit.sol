@@ -13,7 +13,8 @@ interface ICreatorFees {
 ///         Each payee has an account of its own for each token: `releaseTo` pays one of them, whatever the other one does,
 ///         and what a payee cannot receive waits for it alone. Anyone may call it; the money goes to the payee, or to the
 ///         receiver that payee chose for itself. `claim` and `release` pay both at once, each if it can be paid.
-/// @dev Tokens that take a fee on transfer or change balances are not supported, as in the vaults.
+/// @dev Tokens that take a fee on transfer or change balances are not supported, as in the vaults. Rewards that a token pays
+///      its holders only when they ask for them are not collected here.
 contract PactolusSplit {
     address public immutable project;
     address public immutable partner;

@@ -309,13 +309,13 @@ contract PactolusCommunityFactoryV9 {
                 if (o[i] == vault) continue;
                 PactolusVaultV9 x = PactolusVaultV9(payable(o[i]));
                 (uint256 y0, uint256 y1) = x.getTotalAmounts();
-                y0 = _inBase(y0, y1, p, side);
-                limit = _sub(limit, y0);
-                // its idle tokens count as well: they go into the pool with its next move
-                (y1,,) = _unit(x, p, side);
-                y1 = FullMath.mulDiv(y0, 1e24, y1 + 1);
-                y0 = _liquidityOf(x);
-                room = _sub(room, y1 > y0 ? y1 : y0);
+                uint256 worth = _inBase(y0, y1, p, side);
+                limit = _sub(limit, worth);
+                // in liquidity: what all of it would be in its range, idle tokens too, since those go in with its next move
+                (uint256 unit,,) = _unit(x, p, side);
+                uint256 all = FullMath.mulDiv(worth, 1e24, unit + 1);
+                uint256 placed = _liquidityOf(x);
+                room = _sub(room, all > placed ? all : placed);
             }
             o = _tracked[id];
             for (uint256 i; i < o.length; i++) room = _sub(room, _liquidityOf(PactolusVaultV9(payable(o[i]))));

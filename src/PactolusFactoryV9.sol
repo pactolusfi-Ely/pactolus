@@ -13,7 +13,8 @@ import {PoolKey, IPoolManager, IStateView} from "./interfaces/IUniswapV4.sol";
 ///         unchanged since it was allowlisted. Each vault is a cheap EIP-1167 clone of one implementation.
 ///
 ///         Community vaults get the same safety settings as official ones: the Pactolus keeper runs them, the
-///         factory owner can pause / cap / revoke the keeper, and the performance fee goes to the treasury, with
+///         factory owner at that time becomes the vault's owner and can pause / cap / revoke the keeper (handing the
+///         factory on does not hand on its vaults: each one is transferred on its own), and the performance fee goes to the treasury, with
 ///         `creatorShareBps` of it to the creator. The creator picks only the pool and the range width; the range
 ///         starts centred on the current pool price, and the anchor starts at that price.
 ///         One vault per (pool, width). `official` marks the vaults Pactolus itself vouches for (UI badge only).

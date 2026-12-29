@@ -537,6 +537,8 @@ contract PactolusExitsV9 is IUnlockCallback {
         if (_side(ref, lo, hi) != 0 || _side(_follow(v), lo, hi) != 0) revert AlreadyPast();
     }
 
+    /// @dev By the vault's own view of its holdings. On Nest pools its fees not yet collected are an estimate there, 0 before the
+    ///      first collection, so an order close to the minimum can fall on either side of it.
     function _checkSize(IPactolusVault v, uint256 shares) internal view {
         (address c0, address c1) = (v.currency0(), v.currency1());
         (uint256 m0, uint256 m1) = (minOrderValue[c0], minOrderValue[c1]);
