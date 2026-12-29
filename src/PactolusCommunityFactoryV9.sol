@@ -85,7 +85,7 @@ contract PactolusCommunityFactoryV9 {
     uint32 public constant DEPTH_MAX_AGE = 6 hours; // an older reading counts for nothing, and readings further apart are no series
     uint256 public constant MAX_TRACKED = 8;
     uint32 public constant GRACE = 3 days;
-    uint256 internal constant MIN_SHARES = 1000; // as in the vault
+    uint256 internal constant MIN_SHARES = 1_000_000; // as in the vault
 
     address public admin;
     address public keeper;
