@@ -77,6 +77,7 @@ contract PactolusFactoryNestV9 {
 
     uint32 public constant GRACE = 3 days;
     uint16 public constant MAX_PERF_FEE = 2000;
+    int24 internal constant SWAP_REACH = 50; // ticks: maxSwapImpactBps of a new vault
 
     /// @notice price check of a pair, given to vaults opened from then on, in place of `priceCheck`
     address public immutable priceCheck; // the check every other vault gets (PactolusCheckV9)
@@ -90,6 +91,7 @@ contract PactolusFactoryNestV9 {
     event OwnershipTransferred(address indexed from, address indexed to);
     event HookImplApproved(address indexed impl);
     event HookImplRemoved(address indexed impl);
+    event KeeperRevoked();
     event PausedForHookChange(address indexed vault, address indexed hookImpl);
 
     error NotOwner();
@@ -131,6 +133,8 @@ contract PactolusFactoryNestV9 {
     }
 
     // ------------------------------------------------------------------ create
+    /// @notice Open a vault. `width` = total range width in ticks (a multiple of 2 * tickSpacing, at least 4x and above
+    ///         (50 + tickSpacing) / 0.35).
     function createVault(PoolKey calldata key, int24 width) external returns (address vault) {
         return createVaultFor(key, width, address(0));
     }
@@ -143,7 +147,10 @@ contract PactolusFactoryNestV9 {
         if (sqrtP == 0) revert PoolNotInitialized();
         if (vaultFor[id][width] != address(0) && msg.sender != owner) revert Exists();
         int24 ts = key.tickSpacing;
-        if (ts <= 0 || width < 4 * ts || width > 20_000 || (width / 2) % ts != 0) revert BadConfig();
+        if (ts <= 0 || width < 4 * ts || width > 20_000 || width % (2 * ts) != 0) revert BadConfig();
+        // the edges, where a rebalance is allowed, lie further from the centre than its swap may reach (vault default). In a
+        // narrower range two moves at almost the same price could undo each other, at the holders' cost
+        if (width * 35 / 100 <= SWAP_REACH + ts) revert BadConfig();
 
         int24 c = tick / ts * ts;
         if (tick < 0 && c != tick) c -= ts;
@@ -155,6 +162,7 @@ contract PactolusFactoryNestV9 {
         vaultFor[id][width] = vault;
         creatorOf[vault] = msg.sender;
         partnerOf[vault] = partner;
+        if (vaults.length == 0) delete pendingOracle; // it was queued without the timelock, which counts from here on
         address creatorPayee = partner == address(0) ? msg.sender : address(new PactolusSplit(msg.sender, partner, partnerShareBps));
         vaults.push(vault);
         string memory label = string.concat(_sym(key.currency0), "-", _sym(key.currency1));
@@ -238,21 +246,29 @@ contract PactolusFactoryNestV9 {
 
     // ------------------------------------------------------------------ owner
     /// @notice Manage a vault as its owner (cap, pause, keeper, fee recipient, params, ...). Same powers a V8 vault
-    ///         owner has; unpausing a vault whose hook changed is refused until that implementation is approved.
+    ///         owner has, but for two: unpausing a vault whose hook changed is refused until that implementation is
+    ///         approved, and a vault cannot be handed to another owner, where nothing here could pause it any more.
     function ownerCall(address vault, bytes calldata data) external onlyOwner returns (bytes memory) {
         if (creatorOf[vault] == address(0)) revert BadConfig();
         if (bytes4(data) == PactolusVaultV9Module.setPaused.selector && !abi.decode(data[4:], (bool)) && hookChanged(vault)) {
             revert HookNotAllowed();
         }
+        if (bytes4(data) == PactolusVaultV9Module.transferOwnership.selector) revert BadConfig();
         (bool ok, bytes memory r) = vault.call(data);
         if (!ok) revert CallFailed(r);
         return r;
     }
 
-    function setOfficial(address vault, bool on) external onlyOwner {
+    function setOfficial(address vault, bool on) public onlyOwner {
         if (creatorOf[vault] == address(0)) revert BadConfig();
         official[vault] = on;
         emit OfficialSet(vault, on);
+    }
+
+    /// @notice Open a vault and make it official in one step, so that it can be no other one.
+    function createOfficial(PoolKey calldata key, int24 width) external returns (address vault) {
+        vault = createVaultFor(key, width, address(0));
+        setOfficial(vault, true);
     }
 
     function setDefaultCap(uint256 cap) external onlyOwner { defaultCap = cap; }
@@ -280,6 +296,7 @@ contract PactolusFactoryNestV9 {
     }
 
     /// @notice Another price check for new vaults on a pair (0 = back to `priceCheck`): timelocked once a vault exists.
+    ///         A change still waiting when the first one is created is dropped.
     ///         Existing vaults keep theirs; a vault's own check changes only through the vault's timelock.
     function proposeOracle(address c0, address c1, address oracle) external onlyOwner {
         if (c0 >= c1 || (oracle != address(0) && oracle.code.length == 0)) revert BadConfig();
@@ -292,6 +309,13 @@ contract PactolusFactoryNestV9 {
         _ready(p.readyAt);
         delete pendingOracle;
         oracleFor[p.currency0][p.currency1] = p.oracle;
+    }
+
+    /// @notice Safety: take the keeper's role in this factory away at once (`guardPause`, and the keeper of new vaults). The
+    ///         vaults keep theirs: revoke it there too, through `ownerCall`. A new one comes with proposeDefaults.
+    function revokeKeeper() external onlyOwner {
+        keeper = address(0);
+        emit KeeperRevoked();
     }
 
     function proposeDefaults(Defaults calldata d) external onlyOwner {
@@ -340,6 +364,8 @@ contract PactolusFactoryNestV9 {
         if (t == address(0)) return "HYPE";
         (bool ok, bytes memory r) = t.staticcall{gas: 50_000}(abi.encodeWithSignature("symbol()"));
         if (!ok || r.length < 64) return "?";
+        (uint256 at, uint256 len) = abi.decode(r, (uint256, uint256));
+        if (at != 32 || len > r.length - 64) return "?"; // no string: the decoder would revert
         string memory s = abi.decode(r, (string));
         bytes memory b = bytes(s);
         if (b.length == 0 || b.length > 12) return "?";
