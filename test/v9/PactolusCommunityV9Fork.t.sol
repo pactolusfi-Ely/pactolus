@@ -209,7 +209,7 @@ contract PactolusCommunityV9ForkTest is Test {
         // more than the limit is refused, a part of it is not
         vm.prank(alice);
         vm.expectRevert(PactolusVaultV9Base.CapExceeded.selector);
-        v.deposit{value: 100 ether}(100 ether, 1e30, 0, alice);
+        v.deposit{value: 100 ether}(100 ether, 1e29, 0, alice);
 
         // withdrawals always work
         uint256 bal = v.balanceOf(alice);
@@ -370,24 +370,23 @@ contract PactolusCommunityV9ForkTest is Test {
         _warm(v);
         factory.open(address(v));
         (uint128 d0,,) = factory.depthOf(v.poolId());
+        uint256 cap = v.maxTotalSupply();
         // ten times the liquidity appears
         vm.mockCall(address(SV), abi.encodeWithSelector(IStateView.getLiquidity.selector, v.poolId()), abi.encode(uint128(d0) * 20));
         vm.warp(vm.getBlockTimestamp() + 10 minutes);
         _follow(v, 1);
         factory.syncCap(address(v));
         (uint128 d1,,) = factory.depthOf(v.poolId());
-        assertEq(d1, d0, "only the keeper's calls record a rise");
+        assertEq(d1, d0);
+        assertApproxEqRel(v.maxTotalSupply(), cap, 0.02e18);
         vm.prank(keeper);
         factory.syncCap(address(v));
         (d1,,) = factory.depthOf(v.poolId());
-        assertGt(d1, d0, "and no other call holds it up");
-        assertApproxEqRel(d1, d0, 0.02e18, "a rise counts slowly");
+        assertEq(d1, d0, "the keeper's first look at it neither");
+        assertApproxEqRel(v.maxTotalSupply(), cap, 0.02e18);
         vm.clearMockedCalls();
         // liquidity that leaves counts at once
         vm.mockCall(address(SV), abi.encodeWithSelector(IStateView.getLiquidity.selector, v.poolId()), abi.encode(uint128(0)));
-        factory.syncCap(address(v));
-        (uint128 d2,,) = factory.depthOf(v.poolId());
-        assertEq(d2, 0);
         assertEq(v.maxTotalSupply(), 0);
     }
 
@@ -439,7 +438,7 @@ contract PactolusCommunityV9ForkTest is Test {
         _warm(v);
         factory.open(address(v));
         vm.prank(alice);
-        v.deposit{value: 1 ether}(1 ether, 1e30, 0, alice);
+        v.deposit{value: 1 ether}(1 ether, 1e29, 0, alice);
         address[] memory list = new address[](1);
         list[0] = address(v);
         vm.prank(bob);
@@ -452,7 +451,7 @@ contract PactolusCommunityV9ForkTest is Test {
         assertEq(v.maxTotalSupply(), 0);
         vm.prank(alice);
         vm.expectRevert(PactolusVaultV9Base.CapExceeded.selector);
-        v.deposit{value: 1 ether}(1 ether, 1e30, 0, alice);
+        v.deposit{value: 1 ether}(1 ether, 1e29, 0, alice);
         // half out while stopped
         uint256 half = v.balanceOf(alice) / 2;
         vm.prank(alice);
@@ -467,7 +466,7 @@ contract PactolusCommunityV9ForkTest is Test {
         assertGt(v.maxTotalSupply(), 0);
         // everything
         vm.prank(keeper);
-        factory.stopAll(true, list);
+        factory.stopAll(true);
         assertEq(v.maxTotalSupply(), 0);
         vm.expectRevert(PactolusCommunityFactoryV9.IsStopped.selector);
         factory.createVault(eqtrKey, 8000);

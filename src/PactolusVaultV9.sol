@@ -9,6 +9,11 @@ import {
     PoolKey, ModifyLiquidityParams, SwapParams, IPoolManager, IUnlockCallback, IStateView
 } from "./interfaces/IUniswapV4.sol";
 
+/// @dev as a vault's cap: its owner is a contract that knows the present one
+uint256 constant CAP_FROM_OWNER = type(uint256).max - 1;
+
+interface ICapSource { function capFor(address vault) external view returns (uint256); }
+
 /// @title PactolusVaultV9
 /// @notice Auto-ranging liquidity vault for one Uniswap v4 pool, deployed as an EIP-1167 clone by a Pactolus factory.
 ///         Holders deposit the pool's two tokens in any ratio and get ERC-20 shares; fees compound.
@@ -90,7 +95,7 @@ abstract contract PactolusVaultV9Base {
     address public keeper;
     address public feeRecipient;
     uint16 public performanceFeeBps;
-    uint256 public maxTotalSupply;
+    uint256 internal _cap; // see maxTotalSupply()
     bool public paused;
 
     uint160 public refSqrtPriceX96;
@@ -682,7 +687,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         (owner, keeper, feeRecipient) = (p.owner, p.keeper, p.feeRecipient);
         (creator, creatorShareBps) = (p.creator, p.creator == address(0) ? 0 : p.creatorShareBps);
         performanceFeeBps = p.perfFeeBps;
-        maxTotalSupply = p.cap;
+        _cap = p.cap;
         (name, symbol) = (p.name, p.symbol);
         (maxRefAge, maxDeviationBps, maxRefStepBps, minRefInterval) = (15 minutes, 150, 50, 1 minutes);
         (maxDailyDriftBps, maxSwapImpactBps, maxSwapShareBps, minRebalanceInterval) = (500, 50, 6000, 10 minutes);
@@ -695,6 +700,11 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
     }
 
     receive() external payable {}
+
+    /// @notice The most shares there may be after a deposit. Community vaults ask their factory for it at each deposit.
+    function maxTotalSupply() public view returns (uint256) {
+        return _cap == CAP_FROM_OWNER ? ICapSource(owner).capFor(address(this)) : _cap;
+    }
 
     function deposit(uint256 amount0Max, uint256 amount1Max, uint256 minShares, address to)
         external
@@ -730,7 +740,6 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         }
         if (shares == 0) revert ZeroShares();
         if (shares < minShares) revert Slippage();
-        if (totalSupply + shares > maxTotalSupply) revert CapExceeded();
 
         if (currency0 != address(0) && amount0 > 0) _pull(currency0, amount0);
         if (amount1 > 0) _pull(currency1, amount1);
@@ -741,6 +750,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         if (sqrtP1 != sqrtP0) revert PriceMoved();
 
         _addAllLiquidity();
+        if (totalSupply > maxTotalSupply()) revert CapExceeded(); // last: only now holdings and supply both count this deposit
         emit Deposit(msg.sender, to, shares, amount0, amount1);
     }
 
@@ -958,7 +968,7 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
         emit ConfigChanged();
     }
 
-    function setCap(uint256 cap) external onlyOwner { maxTotalSupply = cap; emit ConfigChanged(); }
+    function setCap(uint256 cap) external onlyOwner { _cap = cap; emit ConfigChanged(); }
 
     function setPaused(bool p) external onlyOwner { paused = p; emit ConfigChanged(); }
 

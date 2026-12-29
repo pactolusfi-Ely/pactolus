@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {PactolusVaultV9, PactolusVaultV9Base, PactolusVaultV9Module, IPactolusMath} from "./PactolusVaultV9.sol";
+import {PactolusVaultV9, PactolusVaultV9Base, PactolusVaultV9Module, IPactolusMath, CAP_FROM_OWNER} from "./PactolusVaultV9.sol";
 import {TickMath} from "./lib/TickMath.sol";
 import {FullMath} from "./lib/FullMath.sol";
 import {LiquidityAmounts} from "./lib/LiquidityAmounts.sol";
@@ -32,13 +32,22 @@ interface IMontraToken {
 ///
 ///         Cap. All community vaults of a pool together (at most one per allowed width) share one limit: the lower of
 ///         `baseCap[base]`, and POOL_SHARE_BPS of the liquidity other people have in the pool. That liquidity is the
-///         lowest active liquidity within DEPTH_TICKS of the price, less what Pactolus vaults hold. Anyone may record a
-///         drop, which counts at once; only the keeper's own calls may record a rise, at most a doubling per day, because
-///         liquidity can be added and removed within one transaction. What the keeper sees is still only what is in the
-///         pool at that moment, so `baseCap` stays the hard limit.
+///         lowest active liquidity within DEPTH_TICKS of the price, less what Pactolus vaults have at the same place.
+///         No cap is stored: a vault asks for it at the end of each deposit (`capFor`), when its holdings and those of
+///         the others count what was just added. So nobody can leave a wrong one behind, and a lower limit holds at once.
+///
+///         Depth. Liquidity can be added or removed for one transaction, so what counts is the lowest of three figures:
+///         - what is in the pool at the moment of the deposit;
+///         - the keeper's last reading, not older than DEPTH_MAX_AGE;
+///         - a slow record of the keeper's readings. It rises to the lowest reading of a DEPTH_HOLD in which all were
+///           above it, and falls to the highest of one in which all were below it. A single odd reading does not move
+///           it, and it does not matter how small or large it was before. For a pool's first record, or after a
+///           DEPTH_HOLD without any liquidity, DEPTH_SETTLE is enough.
+///         Only the keeper's own readings, at a settled price, are kept; nobody else can raise or lower them. What the
+///         keeper sees is still only what is in the pool at those moments, so `baseCap` stays the hard limit.
 ///
 ///         Stop. The admin or the keeper can stop deposits, per vault or everywhere, at once; only the admin resumes.
-///         A stop only sets deposit caps to 0: rebalancing goes on and withdrawals are never touched.
+///         A stop only makes deposit caps 0: rebalancing goes on and withdrawals are never touched.
 ///         The factory has no other power over a vault than its cap and its keeper.
 ///
 ///         These checks cannot tell a good token from a bad one: whoever holds most of a launch token can sell it into
@@ -66,6 +75,8 @@ contract PactolusCommunityFactoryV9 {
     uint16 public constant POOL_SHARE_BPS = 2000;
     int24 public constant DEPTH_TICKS = 1000;       // ~10% in price, each way
     uint32 public constant DEPTH_SETTLE = 1 hours;  // liquidity seen for the first time counts only when seen again after this
+    uint32 public constant DEPTH_HOLD = 1 days;     // how long readings must stay above (below) the record to raise (lower) it
+    uint32 public constant DEPTH_MAX_AGE = 6 hours; // an older reading counts for nothing, and readings further apart are no series
     uint256 public constant MAX_TRACKED = 8;
     uint32 public constant GRACE = 3 days;
     uint256 internal constant MIN_SHARES = 1000;
@@ -82,8 +93,10 @@ contract PactolusCommunityFactoryV9 {
 
     struct Warmup { uint160 startSqrtPriceX96; uint64 lastCheck; uint8 good; bool rejected; }
     mapping(address => Warmup) public warmup;
-    struct Depth { uint128 liquidity; uint64 at; uint64 since; }  // since: when it was first seen (or seen again after 0)
+    struct Depth { uint128 liquidity; uint64 at; uint64 since; }  // the slow record; last reading; start of the series
     mapping(bytes32 => Depth) public depthOf;
+    struct Series { uint128 last; uint128 nearest; } // the last reading; the one nearest to the record in the present series
+    mapping(bytes32 => Series) public seriesOf;
     mapping(bytes32 => address[]) internal _openVaults;  // community vaults open on a pool
     mapping(bytes32 => address[]) internal _tracked;     // other Pactolus vaults on the pool, counted against the share
 
@@ -226,7 +239,7 @@ contract PactolusCommunityFactoryV9 {
         emit Checked(vault, w.good);
     }
 
-    /// @notice After enough good checks, while the price is still settled and in the band: deposits open (cap set).
+    /// @notice After enough good checks, while the price is still settled and in the band: deposits open.
     function open(address vault) external {
         Warmup storage w = _unopened(vault);
         if (allStopped || stopped[vault]) revert IsStopped();
@@ -237,17 +250,34 @@ contract PactolusCommunityFactoryV9 {
         if (!_inStartBand(vault)) revert PriceOffAnchor();
         opened[vault] = true;
         _openVaults[v.poolId()].push(vault);
+        PactolusVaultV9Module(payable(vault)).setCap(CAP_FROM_OWNER); // from here on the vault asks capFor
         emit VaultOpened(vault);
-        _syncCap(v);
     }
 
-    /// @notice Re-measure the pool's liquidity and re-set an open vault's share cap from it (0 while stopped).
+    /// @notice The keeper reads the pool's liquidity, also while deposits are stopped. From anybody else it changes nothing:
+    ///         the cap is always the present one.
     function syncCap(address vault) external {
         if (!opened[vault]) revert NotOpen();
-        _syncCap(PactolusVaultV9(payable(vault)));
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        if (!_fresh(v)) revert StaleReference();
+        (uint160 pool,) = v.sqrtPrice();
+        if (!IPactolusMath(pricer).within(v.refSqrtPriceX96(), pool, v.maxDeviationBps())) revert NotSettled();
+        _measureDepth(v);
+        emit CapSynced(vault, capFor(vault));
     }
 
-    /// @notice The share cap for a vault at the last measured pool liquidity. 0: not open, stopped, or stale reference.
+    /// @notice The liquidity of others that counts for a pool's vaults now (see the top): the lowest of record, last reading
+    ///         and present state.
+    function countedDepth(bytes32 id, int24 ts) public view returns (uint256 d) {
+        d = depthOf[id].liquidity;
+        if (d == 0 || block.timestamp > uint256(depthOf[id].at) + DEPTH_MAX_AGE) return 0;
+        uint256 x = seriesOf[id].last;
+        if (x < d) d = x;
+        x = outsideLiquidity(id, ts);
+        if (x < d) d = x;
+    }
+
+    /// @notice The share cap of a vault at this moment. 0: not open, stopped, stale reference, or no recent reading.
     function capFor(address vault) public view returns (uint256) {
         if (!opened[vault] || stopped[vault] || allStopped) return 0;
         PactolusVaultV9 v = PactolusVaultV9(payable(vault));
@@ -258,9 +288,7 @@ contract PactolusCommunityFactoryV9 {
         uint256 room; // liquidity units left for this vault
         {
             bytes32 id = v.poolId();
-            Depth memory d = depthOf[id];
-            // liquidity seen for the first time must be measured again after DEPTH_SETTLE before it counts
-            room = d.at < d.since + DEPTH_SETTLE ? 0 : FullMath.mulDiv(d.liquidity, POOL_SHARE_BPS, 10_000);
+            room = countedDepth(id, v.tickSpacing()) * POOL_SHARE_BPS / 10_000;
             address[] storage o = _openVaults[id];
             for (uint256 i; i < o.length; i++) {
                 if (o[i] == vault) continue;
@@ -284,8 +312,8 @@ contract PactolusCommunityFactoryV9 {
         uint256 supply = v.totalSupply();
         (uint256 t0, uint256 t1) = v.getTotalAmounts();
         uint256 value = _inBase(t0, t1, p, side);
-        // empty or nearly so: a first deposit mints max(amount0, amount1) shares, size the cap for one worth `limit`
-        if (supply <= MIN_SHARES || value < limit / 1000) return FullMath.mulDiv(x0 > x1 ? x0 : x1, limit, val);
+        // empty: a first deposit mints max(amount0, amount1) shares, size the cap for one worth `limit`
+        if (supply <= MIN_SHARES || value == 0) return FullMath.mulDiv(x0 > x1 ? x0 : x1, limit, val);
         return FullMath.mulDiv(supply, limit, value);
     }
 
@@ -353,28 +381,21 @@ contract PactolusCommunityFactoryV9 {
     }
 
     // ------------------------------------------------------------------ stop (deposits only)
-    /// @notice Stop (admin or keeper) or resume (admin) deposits into some vaults. After resuming, `syncCap` reopens.
+    /// @notice Stop (admin or keeper) or resume (admin) deposits into some vaults, at once.
     function stop(address[] calldata list, bool on) external {
         if (msg.sender != admin && (!on || msg.sender != keeper)) revert NotAdmin();
         for (uint256 i; i < list.length; i++) {
             if (creatorOf[list[i]] == address(0)) revert BadConfig();
             stopped[list[i]] = on;
-            if (on) PactolusVaultV9Module(payable(list[i])).setCap(0);
             emit Stopped(list[i], on);
         }
     }
 
-    /// @notice Stop (admin or keeper) or resume (admin) the whole factory: no new vaults, no openings, every cap is 0
-    ///         from its next `syncCap` (anyone); `open_` lists vaults to close in this same transaction.
-    function stopAll(bool on, address[] calldata open_) external {
+    /// @notice Stop (admin or keeper) or resume (admin) the whole factory: no new vaults, no openings, every cap is 0.
+    function stopAll(bool on) external {
         if (msg.sender != admin && (!on || msg.sender != keeper)) revert NotAdmin();
         allStopped = on;
         emit Stopped(address(0), on);
-        if (!on) return;
-        for (uint256 i; i < open_.length; i++) {
-            if (creatorOf[open_[i]] == address(0)) revert BadConfig();
-            PactolusVaultV9Module(payable(open_[i])).setCap(0);
-        }
     }
 
     // ------------------------------------------------------------------ admin (adds only, timelocked)
@@ -468,36 +489,25 @@ contract PactolusCommunityFactoryV9 {
         revert NotMontraToken();
     }
 
-    function _syncCap(PactolusVaultV9 v) internal {
-        uint256 cap;
-        if (!stopped[address(v)] && !allStopped) {
-            // wherever the vault takes deposits, its cap can be brought up to date
-            if (!_fresh(v)) revert StaleReference();
-            (uint160 pool,) = v.sqrtPrice();
-            if (!IPactolusMath(pricer).within(v.refSqrtPriceX96(), pool, v.maxDeviationBps())) revert NotSettled();
-            _measureDepth(v);
-            cap = capFor(address(v));
-        }
-        PactolusVaultV9Module(payable(address(v))).setCap(cap);
-        emit CapSynced(address(v), cap);
-    }
-
-    /// @dev A drop counts at once, whoever calls. A rise counts only in the keeper's calls, at a settled price, and at
-    ///      most doubles the figure per day; other calls leave the figure and its time alone.
+    /// @dev Keep a reading: only the keeper's, at a settled price. The record moves as described at the top.
     function _measureDepth(PactolusVaultV9 v) internal {
-        bytes32 id = v.poolId();
-        Depth storage d = depthOf[id];
-        uint256 seen = outsideLiquidity(id, v.tickSpacing());
         (uint160 pool,) = v.sqrtPrice();
-        if ((msg.sender != keeper || !_near(pool, v.refSqrtPriceX96(), SETTLED_BPS)) && seen >= d.liquidity) return;
-        if (d.liquidity == 0) {
-            d.since = uint64(block.timestamp);
+        if (msg.sender != keeper || !_near(pool, v.refSqrtPriceX96(), SETTLED_BPS)) return;
+        bytes32 id = v.poolId();
+        (Depth storage d, Series storage s) = (depthOf[id], seriesOf[id]);
+        uint128 seen = outsideLiquidity(id, v.tickSpacing());
+        (uint128 was, uint128 near) = (d.liquidity, s.nearest);
+        bool goesOn = block.timestamp <= uint256(d.at) + DEPTH_MAX_AGE
+            && (seen > was ? near > was : seen < was && near < was); // on the same side of the record as the ones before
+        if (!goesOn) {
+            (s.nearest, d.since) = (seen, uint64(block.timestamp));
         } else {
-            uint256 dt = block.timestamp - d.at;
-            uint256 most = uint256(d.liquidity) + uint256(d.liquidity) * (dt > 1 days ? 1 days : dt) / 1 days;
-            if (seen > most) seen = most;
+            if (seen > was ? seen < near : seen > near) s.nearest = near = seen;
+            if (block.timestamp >= uint256(d.since) + (was == 0 ? DEPTH_SETTLE : DEPTH_HOLD)) {
+                (d.liquidity, s.nearest, d.since) = (near, seen, uint64(block.timestamp));
+            }
         }
-        (d.liquidity, d.at) = (uint128(seen), uint64(block.timestamp));
+        (s.last, d.at) = (seen, uint64(block.timestamp));
     }
 
     /// @dev a vault this factory made, still holding its (pool, width) place, not opened and not rejected
