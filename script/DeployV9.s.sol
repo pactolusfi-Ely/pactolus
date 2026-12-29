@@ -30,6 +30,7 @@ contract DeployV9 is Script {
     uint32 public constant MAX_AGE = 15 minutes; // of a price of the second key
     uint16 public constant BAND_BPS = 100;       // how far the pool may be from it
     uint16 public constant FEED_BAND_BPS = 150;  // how far the pool may be from a feed
+    address public constant NEST_HOOK_FACTORY = 0x24c1E5076230a496083a23D7c00482D982A06171; // Nest's AVRHookFactory
     address public constant USDC = 0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65;
     bytes32 constant HYPE_USDC = 0xb3032695ffb0a66e6342876dd2386835471466cb2bb70f341947d98a69e265cc; // v4, 0.30%
 
@@ -78,7 +79,7 @@ contract DeployV9 is Script {
         console2.log("factoryV9", address(f));
         if (refHook != address(0)) {
             console2.log("factoryNestV9", address(new PactolusFactoryNestV9(
-                PM, SV, impl, math, owner, keeper, feeTo, 1000, share, cap, delay, refHook, check)));
+                PM, SV, impl, math, owner, keeper, feeTo, 1000, share, cap, delay, refHook, check, NEST_HOOK_FACTORY)));
         }
         if (communityKeeper != address(0)) {
             console2.log("communityFactoryV9", address(new PactolusCommunityFactoryV9(

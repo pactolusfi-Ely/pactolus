@@ -29,6 +29,7 @@ contract LaunchV9ForkTest is Test {
     address constant MONTRA_HOOK = 0x6b1216A40B65c83e9c9e18a562C446697B8cf8EC;
     address constant TEMPLATE = 0x10B0292Fb853966d3039D80BbEF98B1A9507F55F;
     address constant NEST_HOOK = 0xBA9D1F542E82289aA658049Aaa8C575340D43DE3;
+    address constant NEST_HOOK_FACTORY = 0x24c1E5076230a496083a23D7c00482D982A06171;
     address constant STAKING = 0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40;
     address constant OWNER = 0x597FB5287704F05Fe9A658382E06C75233483054;
 
@@ -60,7 +61,7 @@ contract LaunchV9ForkTest is Test {
         (hooks[0], bases[1], caps[0], caps[1], templates[0]) = (MONTRA_HOOK, USDC, 40e18, 2_500e6, TEMPLATE);
         chk = new PactolusCheckV9(OWNER, signer, address(0), 1 days, 15 minutes, 100);
         factory = new PactolusFactoryV9(PM, SV, impl, math, OWNER, keeper, address(router), 1000, 2500, type(uint256).max, 1 days, hooks, address(chk));
-        nest = new PactolusFactoryNestV9(PM, SV, impl, math, OWNER, keeper, address(router), 1000, 2500, type(uint256).max, 1 days, NEST_HOOK, address(chk));
+        nest = new PactolusFactoryNestV9(PM, SV, impl, math, OWNER, keeper, address(router), 1000, 2500, type(uint256).max, 1 days, NEST_HOOK, address(chk), NEST_HOOK_FACTORY);
         community = new PactolusCommunityFactoryV9(
             PM, SV, impl, math, MONTRA_HOOK, OWNER, communityKeeper, address(router), 1000, 2500, 1 days, bases, caps, templates, address(chk));
 

@@ -12,10 +12,15 @@ interface INestHook {
     function extsload(bytes32 slot) external view returns (bytes32);
 }
 
+/// @dev Nest's AVRHookFactory: the pool of every hook it made, 0 for any other address
+interface INestHookFactory { function poolIdOf(address hook) external view returns (bytes32); }
+
 /// @notice PactolusVaultV9 vaults on Nest's Uniswap v4 pools on Elysium.
 ///
 ///         Every Nest pool has its own hook: an upgradeable ERC-1967 proxy bound to that one pool, whose permissions
 ///         include afterRemoveLiquidity and the liquidity return deltas. This factory accepts a hook only when:
+///           - Nest's own hook factory made it for exactly the pool the vault is opened on (that factory is pinned at
+///             deploy; for pools of a later one, deploy this factory again),
 ///           - its code is Nest's hook proxy (code hash pinned at deploy),
 ///           - its permission bits are the Nest ones (pinned at deploy),
 ///           - it reports a hook implementation Pactolus tested (approved through the timelock),
@@ -39,6 +44,7 @@ contract PactolusFactoryNestV9 {
     uint32 public immutable timelockDelay;
     bytes32 public immutable hookProxyCodeHash;
     uint160 public immutable hookFlags;
+    INestHookFactory public immutable hookFactory;   // Nest's record of the hooks it made
 
     bytes32 internal constant IMPL_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     uint160 internal constant FLAG_MASK = (1 << 14) - 1;
@@ -94,9 +100,11 @@ contract PactolusFactoryNestV9 {
     error CallFailed(bytes reason);
 
     /// @param _refHook any live Nest pool hook: pins the proxy code hash, the permission bits and the implementation
+    /// @param _hookFactory Nest's AVRHookFactory; it must know `_refHook`
     constructor(
         IPoolManager _pm, IStateView _sv, address _impl, address _pricer, address _owner, address _keeper, address _feeRecipient,
-        uint16 _perfFeeBps, uint16 _creatorShareBps, uint256 _defaultCap, uint32 _timelockDelay, address _refHook, address _priceCheck
+        uint16 _perfFeeBps, uint16 _creatorShareBps, uint256 _defaultCap, uint32 _timelockDelay, address _refHook, address _priceCheck,
+        address _hookFactory
     ) {
         if (_owner == address(0) || _feeRecipient == address(0) || _impl.code.length == 0 || _pricer.code.length == 0
             || _refHook.code.length == 0 || _perfFeeBps > MAX_PERF_FEE || _creatorShareBps > 10_000
@@ -104,6 +112,9 @@ contract PactolusFactoryNestV9 {
         priceCheck = _priceCheck;
         address hi = hookImplOf(_refHook);
         if (hi.code.length == 0) revert BadConfig();
+        bytes32 refId = INestHookFactory(_hookFactory).poolIdOf(_refHook);
+        if (refId == 0 || refId != INestHook(_refHook).poolId()) revert BadConfig();
+        hookFactory = INestHookFactory(_hookFactory);
         (poolManager, stateView, implementation, pricer, timelockDelay) = (_pm, _sv, _impl, _pricer, _timelockDelay);
         (hookProxyCodeHash, hookFlags, hookImpl) = (_refHook.codehash, uint160(_refHook) & FLAG_MASK, hi);
         (owner, keeper, feeRecipient) = (_owner, _keeper, _feeRecipient);
@@ -179,9 +190,11 @@ contract PactolusFactoryNestV9 {
         return address(uint160(uint256(abi.decode(r, (bytes32)))));
     }
 
-    /// @notice True when `hook` is a genuine Nest hook for pool `id`, running the tested implementation.
+    /// @notice True when `hook` was made by Nest's hook factory for pool `id` and runs the tested implementation. Only the
+    ///         factory's record proves where a hook comes from: everything else here anybody can copy.
     function hookUsable(address hook, bytes32 id) public view returns (bool) {
         if (hook == address(0) || hook.codehash != hookProxyCodeHash || uint160(hook) & FLAG_MASK != hookFlags) return false;
+        if (hookFactory.poolIdOf(hook) != id) return false;
         if (!approvedHookImpl[hookImplOf(hook)]) return false;
         (bool ok, bytes memory r) = hook.staticcall{gas: 50_000}(abi.encodeCall(INestHook.poolId, ()));
         return ok && r.length == 32 && abi.decode(r, (bytes32)) == id;

@@ -19,6 +19,7 @@ contract PactolusNestV9ForkTest is Test {
     address constant KNTQ = 0xe45a355d9e9cAd2aD85F2d03E3eE3102A036acF0;
     address constant HOOK_USDC = 0xBA9D1F542E82289aA658049Aaa8C575340D43DE3;
     address constant HOOK_KNTQ = 0xd47020285b80Bb3f4a4BcbDf4f4D2891ba24BDe3;
+    address constant HOOK_FACTORY = 0x24c1E5076230a496083a23D7c00482D982A06171; // Nest's
     address constant TREASURY = 0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639;
     bytes32 constant IMPL_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
@@ -36,7 +37,7 @@ contract PactolusNestV9ForkTest is Test {
         PactolusVaultV9 impl = new PactolusVaultV9(address(new PactolusVaultV9Module()));
         factory = new PactolusFactoryNestV9(
             PM, SV, address(impl), address(new PactolusMathV9()), owner, keeper, TREASURY, 1000, 2500,
-            type(uint256).max, 1 days, HOOK_USDC, address(new OpenCheck())
+            type(uint256).max, 1 days, HOOK_USDC, address(new OpenCheck()), HOOK_FACTORY
         );
         key = PoolKey(USDC, WHYPE, 0x800000, 10, HOOK_USDC);
         vm.prank(alice);
@@ -90,7 +91,7 @@ contract PactolusNestV9ForkTest is Test {
         address other = address(new OpenCheck());
         address impl = factory.implementation(); address math = factory.pricer();
         vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector);
-        new PactolusFactoryNestV9(PM, SV, impl, math, owner, keeper, TREASURY, 1000, 2500, 0, 1 days, HOOK_USDC, address(0));
+        new PactolusFactoryNestV9(PM, SV, impl, math, owner, keeper, TREASURY, 1000, 2500, 0, 1 days, HOOK_USDC, address(0), HOOK_FACTORY);
         assertEq(vault.oracle(), factory.priceCheck());
         vm.startPrank(owner);
         factory.proposeOracle(USDC, WHYPE, other);
@@ -124,6 +125,34 @@ contract PactolusNestV9ForkTest is Test {
         vm.prank(owner);
         factory.ownerCall(address(vault), abi.encodeCall(PactolusVaultV9Module.setCap, (1)));
         assertEq(vault.maxTotalSupply(), 1);
+    }
+
+    /// a hook that looks right in every way counts only if Nest's factory made it, and for this pool
+    function test_hookNeedsNestsRecord() public {
+        PoolKey memory k = PoolKey(WHYPE, KNTQ, 0x800000, 50, address(uint160(0x1234) << 16 | uint160(HOOK_KNTQ) & 0x3fff));
+        bytes32 id = keccak256(abi.encode(k));
+        vm.etch(k.hooks, HOOK_KNTQ.code);
+        vm.store(k.hooks, IMPL_SLOT, vm.load(HOOK_KNTQ, IMPL_SLOT));
+        vm.mockCall(k.hooks, abi.encodeWithSignature("poolId()"), abi.encode(id));
+        assertEq(k.hooks.codehash, factory.hookProxyCodeHash());
+        assertTrue(factory.approvedHookImpl(factory.hookImplOf(k.hooks)));
+        assertFalse(factory.hookUsable(k.hooks, id));
+        vm.expectRevert(PactolusFactoryNestV9.HookNotAllowed.selector);
+        factory.createVault(k, 2000);
+        // with the record, and nothing else changed, it is one
+        vm.mockCall(HOOK_FACTORY, abi.encodeWithSignature("poolIdOf(address)", k.hooks), abi.encode(id));
+        assertTrue(factory.hookUsable(k.hooks, id));
+        vm.mockCall(HOOK_FACTORY, abi.encodeWithSignature("poolIdOf(address)", k.hooks), abi.encode(bytes32(uint256(1))));
+        assertFalse(factory.hookUsable(k.hooks, id));
+    }
+
+    function test_constructorAsksTheHookFactory() public {
+        (address impl, address math, address chk) = (factory.implementation(), factory.pricer(), factory.priceCheck());
+        vm.mockCall(HOOK_FACTORY, abi.encodeWithSignature("poolIdOf(address)", HOOK_USDC), abi.encode(bytes32(0)));
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector);
+        new PactolusFactoryNestV9(PM, SV, impl, math, owner, keeper, TREASURY, 1000, 2500, 0, 1 days, HOOK_USDC, chk, HOOK_FACTORY);
+        vm.expectRevert(); // no such factory
+        new PactolusFactoryNestV9(PM, SV, impl, math, owner, keeper, TREASURY, 1000, 2500, 0, 1 days, HOOK_USDC, chk, address(0));
     }
 
     function test_feesCompoundAndWithdraw() public {
