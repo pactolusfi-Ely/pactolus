@@ -291,6 +291,64 @@ contract LaunchV9ForkTest is Test {
         _lifeOfAnOrder(v, 0.05 ether, 25_000e18, 500);
     }
 
+    /// the hook's fee counts when an order is accepted: `least` bps is the lowest limit above it
+    function _limits(PactolusVaultV9 v, uint256 a0, uint256 a1, uint16 least) internal {
+        _fund(bob, v);
+        _post(v);
+        bool native = v.currency0() == address(0);
+        vm.prank(bob);
+        v.deposit{value: native ? a0 : 0}(a0, a1, 0, bob);
+        uint256 s = v.balanceOf(bob);
+        address[] memory list = new address[](1);
+        list[0] = address(v);
+        vm.prank(confirmer);
+        exits.setOutsidePrice(list, true);
+        (uint160 p,) = v.sqrtPrice();
+        (uint160 lo, uint160 hi) = (uint160(uint256(p) * 99 / 100), uint160(uint256(p) * 101 / 100));
+        vm.startPrank(bob);
+        for (uint256 i; i < 2; i++) { // out of either token
+            vm.expectRevert(PactolusExitsV9.CostTooHigh.selector);
+            exits.place(address(v), s, lo, hi, i == 0, least - 1, 0, 0, 5 minutes);
+        }
+        uint256 id = exits.place(address(v), s, lo, hi, true, least, 0, 0, 5 minutes);
+        vm.expectRevert(PactolusExitsV9.CostTooHigh.selector);
+        exits.update(id, lo, hi, true, least - 1, 0, 0, 5 minutes);
+        exits.update(id, lo, hi, false, least, 0, 0, 5 minutes);
+        exits.cancel(id);
+        vm.stopPrank();
+        assertEq(v.balanceOf(bob), s);
+    }
+
+    function test_nestOrdersLeaveRoomForTheHookFee() public {
+        PoolKey memory k = PoolKey(USDC, WHYPE, 0x800000, 10, NEST_HOOK);
+        PactolusVaultV9 v = PactolusVaultV9(payable(nest.createVault(k, 400)));
+        assertEq(nest.swapFeeOf(address(v)), 10_000, "the hook's highest fee");
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector);
+        nest.swapFeeOf(address(1));
+        _limits(v, 1_300e6, 20 ether, 101);
+        vm.mockCallRevert(NEST_HOOK, abi.encodeWithSignature("extsload(bytes32)", bytes32(uint256(keccak256("nest.avr.elysium-hook.storage.v4")) + 5)), "");
+        assertEq(nest.swapFeeOf(address(v)), 1e6, "unknown: no new orders");
+    }
+
+    function test_communityOrdersLeaveRoomForTheHookFee() public {
+        PoolKey memory key = PoolKey(address(0), EQTR, 0x800000, 200, MONTRA_HOOK);
+        _drop(key, 9_400);
+        PactolusVaultV9 v = PactolusVaultV9(payable(community.createVault(key, 4000)));
+        assertEq(community.swapFeeOf(address(v)), 20_000, "2% in all, 0.3% of it the pool's own");
+        vm.expectRevert(PactolusCommunityFactoryV9.BadConfig.selector);
+        community.swapFeeOf(address(1));
+        for (uint256 i; i < community.CHECKS(); i++) {
+            vm.warp(vm.getBlockTimestamp() + community.CHECK_INTERVAL() + 1);
+            _post(v);
+            vm.prank(communityKeeper);
+            community.check(address(v));
+        }
+        community.open(address(v));
+        _limits(v, 0.05 ether, 25_000e18, 201);
+        vm.mockCallRevert(EQTR, abi.encodeWithSignature("taxRatePips()"), "");
+        assertEq(community.swapFeeOf(address(v)), 1e6, "unknown: no new orders");
+    }
+
     /// an exits contract takes the vaults of exactly the factories it was made with
     function test_factoryList() public {
         PoolKey memory key = PoolKey(address(0), USDC, 3000, 60, address(0));

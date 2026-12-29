@@ -32,6 +32,7 @@ interface IPactolusVaultFactory {
     function creatorOf(address vault) external view returns (address);
     function keeper() external view returns (address);
     function hookChanged(address vault) external view returns (bool); // Nest factories only
+    function swapFeeOf(address vault) external view returns (uint256); // Nest and community factories: hooks that charge
 }
 
 /// @title PactolusExitsV9
@@ -217,6 +218,8 @@ contract PactolusExitsV9 is IUnlockCallback {
     // ------------------------------------------------------------------ owner of an order
     /// @notice Park `shares` of `vault` (approve them first). Needs a vault the confirmer has an outside price for, a
     ///         current reference near the pool price, and both lines still ahead of the price.
+    ///         `maxCostBps` must be above the pool's fee, the hook's included where the factory reports it (on Nest pools
+    ///         the most the hook may charge).
     function place(
         address vault, uint256 shares, uint160 lowerSqrtP, uint160 upperSqrtP, bool toToken1, uint16 maxCostBps,
         uint112 minOutLower, uint112 minOutUpper, uint32 delay
@@ -487,6 +490,13 @@ contract PactolusExitsV9 is IUnlockCallback {
         return ok && r.length == 32 && abi.decode(r, (bool));
     }
 
+    /// @dev what a swap in the vault's pool may cost in fees where its hook sets or takes them, in pips; 0 where the
+    ///      vault's factory does not say
+    function _hookFee(address vault) internal view returns (uint256) {
+        (bool ok, bytes memory r) = factoryOf(vault).staticcall(abi.encodeCall(IPactolusVaultFactory.swapFeeOf, (vault)));
+        return ok && r.length == 32 ? abi.decode(r, (uint256)) : 0;
+    }
+
     function _follow(IPactolusVault v) internal returns (uint160 p) {
         p = markOf(address(v));
         if (_stale(v)) return p;
@@ -509,7 +519,8 @@ contract PactolusExitsV9 is IUnlockCallback {
         uint160 ref = v.refSqrtPriceX96();
         (uint160 pool,, uint24 protocolFee, uint24 lpFee) = stateView.getSlot0(v.poolId());
         if (!_within(ref, pool, v.maxDeviationBps())) revert PriceDeviation();
-        if (uint256(costBps) * 100 <= _poolFee(protocolFee, lpFee, toToken1)) revert CostTooHigh(); // could never sell
+        uint256 hookFee = _hookFee(address(v));
+        if (uint256(costBps) * 100 <= _poolFee(protocolFee, hookFee > lpFee ? hookFee : lpFee, toToken1)) revert CostTooHigh(); // could never sell
         if (_side(ref, lo, hi) != 0 || _side(_follow(v), lo, hi) != 0) revert AlreadyPast();
     }
 
@@ -527,8 +538,8 @@ contract PactolusExitsV9 is IUnlockCallback {
     }
 
     /// @dev swap fee in pips for one direction: LP fee plus v4's protocol fee (12 bits per direction)
-    function _poolFee(uint24 protocolFee, uint24 lpFee, bool zeroForOne) internal pure returns (uint256) {
-        return uint256(lpFee) + (zeroForOne ? protocolFee & 0xfff : protocolFee >> 12);
+    function _poolFee(uint24 protocolFee, uint256 lpFee, bool zeroForOne) internal pure returns (uint256) {
+        return lpFee + (zeroForOne ? protocolFee & 0xfff : protocolFee >> 12);
     }
 
     function _within(uint160 a, uint160 b, uint16 bps) internal pure returns (bool) {

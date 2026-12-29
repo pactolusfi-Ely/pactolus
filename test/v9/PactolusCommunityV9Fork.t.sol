@@ -133,6 +133,9 @@ contract PactolusCommunityV9ForkTest is Test {
         assertEq(factory.baseSideOf(address(b)), 1, "USDC side");
         assertEq(factory.baseSideOf(address(c)), 1, "KNTQ side");
         assertEq(factory.creatorOf(address(b)), bob);
+        assertEq(factory.swapFeeOf(address(a)), 20_000);
+        assertEq(factory.swapFeeOf(address(b)), 10_000);
+        assertEq(factory.swapFeeOf(address(c)), 10_000, "both are base tokens: the one launched in this pool counts");
         assertEq(a.symbol(), "pcHYPE-EQTR");
         assertEq(b.name(), "Pactolus Community KORILA-USDC");
         assertEq(a.owner(), address(factory));

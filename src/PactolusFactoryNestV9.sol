@@ -47,6 +47,8 @@ contract PactolusFactoryNestV9 {
     INestHookFactory public immutable hookFactory;   // Nest's record of the hooks it made
 
     bytes32 internal constant IMPL_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+    /// @dev where the tested hook implementation keeps its fees: base fee in bits 0-23, highest fee in bits 24-47, in pips
+    bytes32 internal constant FEE_SLOT = bytes32(uint256(keccak256("nest.avr.elysium-hook.storage.v4")) + 5);
     uint160 internal constant FLAG_MASK = (1 << 14) - 1;
 
     address public owner;
@@ -206,6 +208,15 @@ contract PactolusFactoryNestV9 {
         return !approvedHookImpl[hookImplOf(PactolusVaultV9(payable(vault)).hooks())];
     }
 
+    /// @notice The highest fee the vault's hook may take from a swap, in pips (it charges more the faster the price moves);
+    ///         1e6 when it cannot be read. PactolusExitsV9 asks this before it accepts an order.
+    function swapFeeOf(address vault) external view returns (uint256 pips) {
+        if (creatorOf[vault] == address(0)) revert BadConfig();
+        (bool ok, bytes memory r) = PactolusVaultV9(payable(vault)).hooks().staticcall{gas: 50_000}(abi.encodeCall(INestHook.extsload, (FEE_SLOT)));
+        if (ok && r.length == 32) pips = uint24(abi.decode(r, (uint256)) >> 24);
+        if (pips == 0) pips = 1e6;
+    }
+
     /// @notice Anyone: pause a vault whose Nest hook was upgraded to an untested implementation. Withdrawals stay open.
     function pauseIfHookChanged(address vault) external {
         if (!hookChanged(vault)) revert HookUnchanged();
@@ -246,7 +257,8 @@ contract PactolusFactoryNestV9 {
 
     function setDefaultCap(uint256 cap) external onlyOwner { defaultCap = cap; }
 
-    /// @notice After Nest upgrades its hook and Pactolus re-tests it: approve the new implementation (timelocked).
+    /// @notice After Nest upgrades its hook and Pactolus re-tests it: approve the new implementation (timelocked). The tests
+    ///         include that it keeps its fees where `swapFeeOf` reads them.
     function proposeHookImpl(address impl) external onlyOwner {
         if (impl.code.length == 0) revert BadConfig();
         (pendingHookImpl, hookImplReadyAt) = (impl, uint64(block.timestamp + timelockDelay));

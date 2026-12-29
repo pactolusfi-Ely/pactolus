@@ -12,6 +12,12 @@ interface IStateViewTicks {
     function getTickLiquidity(bytes32 poolId, int24 tick) external view returns (uint128 gross, int128 net);
 }
 
+/// @dev the parts of a Montra launch token this factory reads
+interface IMontraToken {
+    function poolId() external view returns (bytes32);      // the pool it was launched in
+    function taxRatePips() external view returns (uint256); // what a swap there costs in all, LP fee included
+}
+
 /// @notice Permissionless COMMUNITY vaults for Montra launches. Anyone opens a vault on a Uniswap v4 pool that uses
 ///         the Montra hook and pairs a Montra-launched token (an EIP-1167 copy of an allowlisted Montra token
 ///         template) with an allowlisted base token. No approval by Pactolus: after the checks below, `open()` (anyone)
@@ -308,6 +314,20 @@ contract PactolusCommunityFactoryV9 {
         o = _tracked[id];
         for (uint256 i; i < o.length; i++) ours += _liquidityOf(PactolusVaultV9(payable(o[i])));
         return low <= int256(ours) ? 0 : uint128(uint256(low) - ours);
+    }
+
+    /// @notice The total fee of a swap in the vault's pool, in pips, from the token launched in that pool; 1e6 when it cannot
+    ///         be read. PactolusExitsV9 asks this before it accepts an order.
+    function swapFeeOf(address vault) external view returns (uint256) {
+        if (creatorOf[vault] == address(0)) revert BadConfig();
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        address[2] memory c = [v.currency0(), v.currency1()];
+        for (uint256 i; i < 2; i++) {
+            if (!isMontraToken(c[i])) continue;
+            try IMontraToken(c[i]).poolId() returns (bytes32 id) { if (id != v.poolId()) continue; } catch { continue; }
+            try IMontraToken(c[i]).taxRatePips() returns (uint256 pips) { return pips; } catch {}
+        }
+        return 1e6;
     }
 
     function openVaults(bytes32 id) external view returns (address[] memory) { return _openVaults[id]; }
