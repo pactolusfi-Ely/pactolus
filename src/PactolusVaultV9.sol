@@ -91,7 +91,7 @@ abstract contract PactolusVaultV9Base {
 
     // ------------------------------------------------------------------ mutable config
     address public owner;
-    address public pendingOwner;
+    address internal _pendingOwner;
     address public keeper;
     address public feeRecipient;
     uint16 public performanceFeeBps;
@@ -124,21 +124,20 @@ abstract contract PactolusVaultV9Base {
 
     struct Params { uint32 maxRefAge; uint16 maxDeviationBps; uint16 maxRefStepBps; uint32 minRefInterval;
         uint16 maxDailyDriftBps; uint16 maxSwapImpactBps; uint16 maxSwapShareBps; uint32 minRebalanceInterval; }
-    Params public pendingParams;
-    uint64 public paramsReadyAt;
-    address public pendingKeeper;
-    uint64 public keeperReadyAt;
-    uint16 public pendingPerformanceFeeBps;
-    uint64 public perfFeeReadyAt;
-    uint64 public ownerReadyAt;
-    address public pendingFeeRecipient;
-    uint64 public feeRecipientReadyAt;
+    // queued changes: read through the module's views of the same names (without the underscore)
+    Params internal _pendingParams;
+    uint64 internal _paramsReadyAt;
+    address internal _pendingKeeper;
+    uint64 internal _keeperReadyAt;
+    uint16 internal _pendingPerformanceFeeBps;
+    uint64 internal _perfFeeReadyAt;
+    uint64 internal _ownerReadyAt;
+    address internal _pendingFeeRecipient;
+    uint64 internal _feeRecipientReadyAt;
 
-    uint16 public constant MAX_PERF_FEE = 2000;
-    uint16 public constant IMBALANCE_FEE_BPS = 30;    // on the one-sided part of a deposit (set in PactolusMathV9)
-    uint16 public constant MAX_IMBALANCE_BPS = 2000;  // one-sided shares per day, at most 20% of the supply (same)
-    uint32 public constant MIN_TIMELOCK = 1 hours;
-    uint32 public constant GRACE = 3 days;
+    uint16 internal constant _MAX_PERF_FEE = 2000;
+    uint32 internal constant _MIN_TIMELOCK = 1 hours;
+    uint32 internal constant _GRACE = 3 days;
     uint256 internal constant MIN_SHARES = 1000;
     uint256 internal constant Q96 = 2 ** 96;
     bytes32 internal constant BASE = bytes32(0);
@@ -165,8 +164,8 @@ abstract contract PactolusVaultV9Base {
     // price check, given by the factory (PactolusCheckV9): deposits, moves and the slow prices need its yes, and the
     // one-sided part of a deposit is priced with the price it returns (0 = it holds none). Can be replaced, never removed
     address public oracle;
-    address public pendingOracle;
-    uint64 public oracleReadyAt;
+    address internal _pendingOracle;
+    uint64 internal _oracleReadyAt;
 
     // on a pool whose hook keeps part of the fees: the share that arrived last time (1e18 = all), only for pendingFees()
     uint64 internal feeKept0;
@@ -336,7 +335,7 @@ abstract contract PactolusVaultV9Base {
     function _readyAt() internal view returns (uint64) { return uint64(block.timestamp + timelockDelay); }
 
     function _ready(uint64 at) internal view {
-        if (at == 0 || block.timestamp < at || block.timestamp > at + GRACE) revert NotReady();
+        if (at == 0 || block.timestamp < at || block.timestamp > at + _GRACE) revert NotReady();
     }
 
     function _unlock(bytes memory data) internal returns (bytes memory r) {
@@ -670,9 +669,9 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         if (initialized) revert BadConfig();
         initialized = true;
         int24 w = p.upper - p.lower;
-        if (p.perfFeeBps > MAX_PERF_FEE || p.creatorShareBps > 10_000 || p.key.currency0 >= p.key.currency1
+        if (p.perfFeeBps > _MAX_PERF_FEE || p.creatorShareBps > 10_000 || p.key.currency0 >= p.key.currency1
             || p.owner == address(0) || p.feeRecipient == address(0)
-            || p.timelockDelay < MIN_TIMELOCK || p.timelockDelay > 30 days
+            || p.timelockDelay < _MIN_TIMELOCK || p.timelockDelay > 30 days
             || w < 4 * p.key.tickSpacing || w > 20_000 || (w / 2) % p.key.tickSpacing != 0) revert BadConfig();
         _lock = 1;
         poolManager = p.poolManager;
@@ -896,6 +895,32 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
 /// @notice Code for income mode and owner settings. Runs only inside a PactolusVaultV9 via
 ///         delegatecall; called directly it has no state (never initialised, no keeper, no owner) and does nothing.
 contract PactolusVaultV9Module is PactolusVaultV9Base {
+    // ------------------------------------------------------------------ views kept here to leave the vault room for its own code
+    uint16 public constant MAX_PERF_FEE = _MAX_PERF_FEE;
+    uint16 public constant IMBALANCE_FEE_BPS = 30;    // on the one-sided part of a deposit (set in PactolusMathV9)
+    uint16 public constant MAX_IMBALANCE_BPS = 2000;  // one-sided shares per day, at most 20% of the supply (same)
+    uint32 public constant MIN_TIMELOCK = _MIN_TIMELOCK;
+    uint32 public constant GRACE = _GRACE;            // a queued change can be applied this long after its delay
+
+    /// @notice Queued changes and the time from which each can be applied (0: nothing is queued).
+    function pendingParams() external view returns (uint32, uint16, uint16, uint32, uint16, uint16, uint16, uint32) {
+        Params memory p = _pendingParams;
+        return (p.maxRefAge, p.maxDeviationBps, p.maxRefStepBps, p.minRefInterval,
+            p.maxDailyDriftBps, p.maxSwapImpactBps, p.maxSwapShareBps, p.minRebalanceInterval);
+    }
+    function paramsReadyAt() external view returns (uint64) { return _paramsReadyAt; }
+    function pendingKeeper() external view returns (address) { return _pendingKeeper; }
+    function keeperReadyAt() external view returns (uint64) { return _keeperReadyAt; }
+    function pendingPerformanceFeeBps() external view returns (uint16) { return _pendingPerformanceFeeBps; }
+    function perfFeeReadyAt() external view returns (uint64) { return _perfFeeReadyAt; }
+    function pendingOwner() external view returns (address) { return _pendingOwner; }
+    function ownerReadyAt() external view returns (uint64) { return _ownerReadyAt; }
+    function pendingFeeRecipient() external view returns (address) { return _pendingFeeRecipient; }
+    function feeRecipientReadyAt() external view returns (uint64) { return _feeRecipientReadyAt; }
+    function pendingOracle() external view returns (address) { return _pendingOracle; }
+    function oracleReadyAt() external view returns (uint64) { return _oracleReadyAt; }
+
+    // ------------------------------------------------------------------ income, creator fees, owner settings
     /// @notice True while a deposit, withdrawal, payout or move of this vault is under way: what it holds and its supply do
     ///         not have to fit each other then. Contracts that read both ask this first.
     function locked() external view returns (bool) { return _lock != 1; }
@@ -945,26 +970,26 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
     ///         holders and stakers see any change coming.
     function proposeFeeRecipient(address r) external onlyOwner {
         if (r == address(0)) revert BadConfig();
-        (pendingFeeRecipient, feeRecipientReadyAt) = (r, _readyAt());
-        emit ChangeQueued("feeRecipient", uint256(uint160(r)), feeRecipientReadyAt);
+        (_pendingFeeRecipient, _feeRecipientReadyAt) = (r, _readyAt());
+        emit ChangeQueued("feeRecipient", uint256(uint160(r)), _feeRecipientReadyAt);
     }
 
     function applyFeeRecipient() external onlyOwner {
-        _ready(feeRecipientReadyAt);
-        (feeRecipient, pendingFeeRecipient, feeRecipientReadyAt) = (pendingFeeRecipient, address(0), 0);
+        _ready(_feeRecipientReadyAt);
+        (feeRecipient, _pendingFeeRecipient, _feeRecipientReadyAt) = (_pendingFeeRecipient, address(0), 0);
         emit ConfigChanged();
     }
 
     /// @notice Another price check: timelocked, like every price setting. It can be replaced, never removed.
     function proposeOracle(address o) external onlyOwner {
         if (o.code.length == 0) revert BadConfig();
-        (pendingOracle, oracleReadyAt) = (o, _readyAt());
-        emit ChangeQueued("oracle", uint256(uint160(o)), oracleReadyAt);
+        (_pendingOracle, _oracleReadyAt) = (o, _readyAt());
+        emit ChangeQueued("oracle", uint256(uint160(o)), _oracleReadyAt);
     }
 
     function applyOracle() external onlyOwner {
-        _ready(oracleReadyAt);
-        (oracle, pendingOracle, oracleReadyAt) = (pendingOracle, address(0), 0);
+        _ready(_oracleReadyAt);
+        (oracle, _pendingOracle, _oracleReadyAt) = (_pendingOracle, address(0), 0);
         emit ConfigChanged();
     }
 
@@ -973,31 +998,31 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
     function setPaused(bool p) external onlyOwner { paused = p; emit ConfigChanged(); }
 
     function revokeKeeper() external onlyOwner {
-        (keeper, pendingKeeper, keeperReadyAt) = (address(0), address(0), 0);
+        (keeper, _pendingKeeper, _keeperReadyAt) = (address(0), address(0), 0);
         emit ConfigChanged();
     }
 
     function proposeKeeper(address k) external onlyOwner {
-        (pendingKeeper, keeperReadyAt) = (k, _readyAt());
-        emit ChangeQueued("keeper", uint256(uint160(k)), keeperReadyAt);
+        (_pendingKeeper, _keeperReadyAt) = (k, _readyAt());
+        emit ChangeQueued("keeper", uint256(uint160(k)), _keeperReadyAt);
     }
 
     function applyKeeper() external onlyOwner {
-        _ready(keeperReadyAt);
-        (keeper, pendingKeeper, keeperReadyAt) = (pendingKeeper, address(0), 0);
+        _ready(_keeperReadyAt);
+        (keeper, _pendingKeeper, _keeperReadyAt) = (_pendingKeeper, address(0), 0);
         emit ConfigChanged();
     }
 
     function proposePerformanceFee(uint16 bps) external onlyOwner {
-        if (bps > MAX_PERF_FEE) revert BadConfig();
-        (pendingPerformanceFeeBps, perfFeeReadyAt) = (bps, _readyAt());
-        emit ChangeQueued("perfFee", bps, perfFeeReadyAt);
+        if (bps > _MAX_PERF_FEE) revert BadConfig();
+        (_pendingPerformanceFeeBps, _perfFeeReadyAt) = (bps, _readyAt());
+        emit ChangeQueued("perfFee", bps, _perfFeeReadyAt);
     }
 
     function applyPerformanceFee() external onlyOwner nonReentrant {
-        _ready(perfFeeReadyAt);
+        _ready(_perfFeeReadyAt);
         _realiseFees();
-        (performanceFeeBps, perfFeeReadyAt) = (pendingPerformanceFeeBps, 0);
+        (performanceFeeBps, _perfFeeReadyAt) = (_pendingPerformanceFeeBps, 0);
         emit ConfigChanged();
     }
 
@@ -1009,42 +1034,42 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
             || p.maxSwapImpactBps < 4 || p.maxSwapImpactBps > 200
             || p.maxSwapShareBps < 100 || p.maxSwapShareBps > 9_000
             || p.minRebalanceInterval < 5 minutes || p.minRebalanceInterval > 1 days) revert BadConfig();
-        pendingParams = p;
-        paramsReadyAt = _readyAt();
-        emit ChangeQueued("params", 0, paramsReadyAt);
+        _pendingParams = p;
+        _paramsReadyAt = _readyAt();
+        emit ChangeQueued("params", 0, _paramsReadyAt);
     }
 
     function applyParams() external onlyOwner {
-        _ready(paramsReadyAt);
-        Params memory p = pendingParams;
+        _ready(_paramsReadyAt);
+        Params memory p = _pendingParams;
         (maxRefAge, maxDeviationBps, maxRefStepBps, minRefInterval) =
             (p.maxRefAge, p.maxDeviationBps, p.maxRefStepBps, p.minRefInterval);
         (maxDailyDriftBps, maxSwapImpactBps, maxSwapShareBps, minRebalanceInterval) =
             (p.maxDailyDriftBps, p.maxSwapImpactBps, p.maxSwapShareBps, p.minRebalanceInterval);
-        paramsReadyAt = 0;
+        _paramsReadyAt = 0;
         emit ConfigChanged();
     }
 
     function cancelPending(bytes32 what) external onlyOwner {
-        if (what == "keeper") (pendingKeeper, keeperReadyAt) = (address(0), 0);
-        else if (what == "perfFee") perfFeeReadyAt = 0;
-        else if (what == "params") paramsReadyAt = 0;
-        else if (what == "owner") (pendingOwner, ownerReadyAt) = (address(0), 0);
-        else if (what == "feeRecipient") (pendingFeeRecipient, feeRecipientReadyAt) = (address(0), 0);
-        else if (what == "oracle") (pendingOracle, oracleReadyAt) = (address(0), 0);
+        if (what == "keeper") (_pendingKeeper, _keeperReadyAt) = (address(0), 0);
+        else if (what == "perfFee") _perfFeeReadyAt = 0;
+        else if (what == "params") _paramsReadyAt = 0;
+        else if (what == "owner") (_pendingOwner, _ownerReadyAt) = (address(0), 0);
+        else if (what == "feeRecipient") (_pendingFeeRecipient, _feeRecipientReadyAt) = (address(0), 0);
+        else if (what == "oracle") (_pendingOracle, _oracleReadyAt) = (address(0), 0);
         else revert BadConfig();
         emit ChangeCancelled(what);
     }
 
     function transferOwnership(address o) external onlyOwner {
-        (pendingOwner, ownerReadyAt) = (o, _readyAt());
-        emit ChangeQueued("owner", uint256(uint160(o)), ownerReadyAt);
+        (_pendingOwner, _ownerReadyAt) = (o, _readyAt());
+        emit ChangeQueued("owner", uint256(uint160(o)), _ownerReadyAt);
     }
 
     function acceptOwnership() external {
-        if (msg.sender != pendingOwner) revert NotOwner();
-        _ready(ownerReadyAt);
-        emit OwnershipTransferred(owner, pendingOwner);
-        (owner, pendingOwner, ownerReadyAt) = (pendingOwner, address(0), 0);
+        if (msg.sender != _pendingOwner) revert NotOwner();
+        _ready(_ownerReadyAt);
+        emit OwnershipTransferred(owner, _pendingOwner);
+        (owner, _pendingOwner, _ownerReadyAt) = (_pendingOwner, address(0), 0);
     }
 }
