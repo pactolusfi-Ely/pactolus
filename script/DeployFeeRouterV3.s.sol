@@ -4,9 +4,11 @@ pragma solidity 0.8.28;
 import {Script, console2} from "forge-std/Script.sol";
 import {PactolusFeeRouterV3} from "../src/PactolusFeeRouterV3.sol";
 import {FullMath} from "../src/lib/FullMath.sol";
+import {TickMath} from "../src/lib/TickMath.sol";
 import {IPoolManager, IStateView, PoolKey} from "../src/interfaces/IUniswapV4.sol";
 
-// Deploys PactolusFeeRouterV3 with V2's seven routes. maxSwap is kept small against each pool's depth.
+// Deploys PactolusFeeRouterV3 with V2's seven routes. maxSwap is kept small against each pool's depth:
+// at most a tenth of what moves the pool by 1%. The script measures that and stops when it is not so.
 // Staking stays the same contract. WHYPE needs no route: distribute() unwraps it.
 // The first reference of a route is the pool's price at deployment, so every pool is compared with a price from outside
 // first. Each price is given in dollars with the place it was read, "0.1962@hyperliquid", right before the deployment;
@@ -19,6 +21,7 @@ import {IPoolManager, IStateView, PoolKey} from "../src/interfaces/IUniswapV4.so
 // The transaction is mined later than the checks above. So check what was really stored, with fresh prices, at once:
 //   (same variables) forge script script/DeployFeeRouterV3.s.sol --sig "check(address)" 0xROUTER --rpc-url elysium
 // A route that fails there has to be removed (removeRoute, instant) before its first sale, 12 hours after deployment.
+interface ITickLiquidity { function getTickLiquidity(bytes32 id, int24 tick) external view returns (uint128 gross, int128 net); }
 interface IDecimals { function decimals() external view returns (uint8); }
 
 contract DeployFeeRouterV3 is Script {
@@ -45,6 +48,7 @@ contract DeployFeeRouterV3 is Script {
         (string memory hype, string[7] memory prices, bool[7] memory samePool) = given();
         checkPrices(hype, prices);
         checkRecent(samePool);
+        checkDepth();
         // the constructor checks the pools again when it really runs: somebody can move them after this simulation
         PactolusFeeRouterV3.RouteInit[] memory r = bounded(samePool);
         vm.startBroadcast();
@@ -62,6 +66,41 @@ contract DeployFeeRouterV3 is Script {
         setPrices(hype, prices);
         for (uint256 i; i < 7; i++) if (samePool[i]) console2.log("no independent price, look at this one yourself:", routes()[i].tokenIn);
         checkStored(PactolusFeeRouterV3(payable(router)));
+        checkDepth();
+    }
+
+    /// every maxSwap against its pool as it is now. Liquidity moves: run it again from time to time
+    ///   forge script script/DeployFeeRouterV3.s.sol --sig "checkDepth()" --rpc-url elysium
+    /// and replace a route whose pool became too thin
+    function checkDepth() public view {
+        PactolusFeeRouterV3.RouteInit[] memory r = routes();
+        bool bad;
+        for (uint256 i; i < 7; i++) {
+            uint256 d = depth(r[i].key, r[i].tokenIn);
+            console2.log("token, maxSwap, amount that moves its pool by 1%", r[i].tokenIn, r[i].maxSwap, d);
+            if (r[i].maxSwap * 10 > d) { bad = true; console2.log("  maxSwap is TOO LARGE for this pool", r[i].tokenIn); }
+        }
+        require(!bad, "a maxSwap is more than a tenth of its pool's 1% depth");
+    }
+
+    /// amount of `tokenIn` that moves the pool by 1% at its liquidity of now, without the fee
+    function depth(PoolKey memory k, address tokenIn) public view returns (uint256 amount) {
+        bytes32 id = keccak256(abi.encode(k));
+        (uint160 p, int24 tick,,) = SV.getSlot0(id);
+        uint256 l = SV.getLiquidity(id);
+        bool down = tokenIn == k.currency0;
+        uint160 end = uint160(uint256(p) * (down ? 994_987 : 1_004_987) / 1e6);
+        int24 t = tick / k.tickSpacing;
+        if (tick < 0 && tick % k.tickSpacing != 0) t--;
+        if (!down) t++;
+        for (t *= k.tickSpacing; p != end; t += down ? -k.tickSpacing : k.tickSpacing) {
+            uint160 to = TickMath.getSqrtPriceAtTick(t);
+            if (down ? to < end : to > end) to = end;
+            amount += down ? FullMath.mulDiv(FullMath.mulDiv(l, 1 << 96, to), p - to, p) : FullMath.mulDiv(l, to - p, 1 << 96);
+            p = to;
+            (, int128 net) = ITickLiquidity(address(SV)).getTickLiquidity(id, t);
+            if (p != end) l = uint256(int256(l) + (down ? -int256(net) : int256(net)));
+        }
     }
 
     /// the prices from the environment, and which of them come from the very pool they are meant to check
@@ -229,12 +268,14 @@ contract DeployFeeRouterV3 is Script {
         // 10% a day 100, around 50% a day 200. At 50 the last ones would hardly ever have sold.
         // The number before it, maxFee, is the pool's fee and 1,000 more: Uniswap can add that much as a protocol fee at any time.
         // The two sqrt prices at the end stay 0 here, which the constructor refuses: bounded() fills them in.
+        // maxSwap: under a tenth of the 1% depth at block 33,193,866, which was 15,747 KNTQ, 2,223 ICE, 256 MONTRA,
+        // 464,860 HERMES, 506,108 EQTR, 1.37 EQTSLA and 1.92 WSPYX. checkDepth() measures it again.
         r = new PactolusFeeRouterV3.RouteInit[](7);
-        r[0] = PactolusFeeRouterV3.RouteInit(KNTQ, PoolKey(address(0), KNTQ, 3000, 60, address(0)), 1_500e18, 4000, 50, 0, 0);
-        r[1] = PactolusFeeRouterV3.RouteInit(ICE, PoolKey(ICE, USDC, 10_000, 100, address(0)), 25_000e18, 11_000, 200, 0, 0);
-        r[2] = PactolusFeeRouterV3.RouteInit(MONTRA, PoolKey(MONTRA, USDC, 20_000, 200, address(0)), 150e18, 21_000, 100, 0, 0);
-        r[3] = PactolusFeeRouterV3.RouteInit(HERMES, PoolKey(HERMES, USDC, 40_000, 400, address(0)), 750_000e18, 41_000, 200, 0, 0);
-        r[4] = PactolusFeeRouterV3.RouteInit(EQTR, PoolKey(address(0), EQTR, 0x800000, 200, MONTRA_HOOK), 50_000e18, 25_000, 200, 0, 0);
+        r[0] = PactolusFeeRouterV3.RouteInit(KNTQ, PoolKey(address(0), KNTQ, 3000, 60, address(0)), 1_200e18, 4000, 50, 0, 0);
+        r[1] = PactolusFeeRouterV3.RouteInit(ICE, PoolKey(ICE, USDC, 10_000, 100, address(0)), 180e18, 11_000, 200, 0, 0);
+        r[2] = PactolusFeeRouterV3.RouteInit(MONTRA, PoolKey(MONTRA, USDC, 20_000, 200, address(0)), 20e18, 21_000, 100, 0, 0);
+        r[3] = PactolusFeeRouterV3.RouteInit(HERMES, PoolKey(HERMES, USDC, 40_000, 400, address(0)), 40_000e18, 41_000, 200, 0, 0);
+        r[4] = PactolusFeeRouterV3.RouteInit(EQTR, PoolKey(address(0), EQTR, 0x800000, 200, MONTRA_HOOK), 40_000e18, 25_000, 200, 0, 0);
         r[5] = PactolusFeeRouterV3.RouteInit(EQTSLA, PoolKey(address(0), EQTSLA, 3000, 60, address(0)), 0.1e8, 4000, 50, 0, 0);
         r[6] = PactolusFeeRouterV3.RouteInit(WSPYX, PoolKey(address(0), WSPYX, 3000, 60, address(0)), 0.1e18, 4000, 50, 0, 0);
     }

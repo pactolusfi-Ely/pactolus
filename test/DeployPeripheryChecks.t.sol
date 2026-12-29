@@ -116,6 +116,21 @@ contract DeployPeripheryChecksTest is Test {
         );
     }
 
+    /// every maxSwap is at most a tenth of what moves its pool by 1%; a thinner pool stops the script
+    function test_sizesFitThePools() public {
+        vm.createSelectFork(vm.rpcUrl("elysium"), 33_193_866);
+        router = new DeployFeeRouterV3();
+        router.checkDepth();
+        PactolusFeeRouterV3.RouteInit[] memory r = router.routes();
+        assertApproxEqRel(router.depth(r[0].key, r[0].tokenIn), 15_747e18, 1e15);
+        assertApproxEqRel(router.depth(r[1].key, r[1].tokenIn), 2_223e18, 1e15);
+        assertApproxEqRel(router.depth(r[3].key, r[3].tokenIn), 464_860e18, 1e15);
+        vm.createSelectFork(vm.rpcUrl("elysium"), 30_011_877);
+        router = new DeployFeeRouterV3();
+        vm.expectRevert("a maxSwap is more than a tenth of its pool's 1% depth"); // MONTRA had 73 then
+        router.checkDepth();
+    }
+
     function test_routesLeaveRoomForAProtocolFee() public {
         PactolusFeeRouterV3.RouteInit[] memory r = new DeployFeeRouterV3().routes();
         for (uint256 i; i < r.length; i++) if (r[i].key.fee != 0x800000) assertGe(r[i].maxFee, r[i].key.fee + 1_000);
