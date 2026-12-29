@@ -5,7 +5,7 @@
 | Chain | Elysium, chain id 99901 (EVM; the native token is HYPE) |
 | Branch | `audit-scope-v9`. It holds only what is needed for V9 |
 | Folder | `src/`, except `src/lib` and `src/interfaces` |
-| Size | 11 files, 3,975 lines, **2,966 nSLOC** |
+| Size | 11 files, 4,116 lines, **3,048 nSLOC** |
 | Language, tools | Solidity 0.8.28, Foundry |
 | Status | Not externally audited, not deployed |
 
@@ -21,14 +21,14 @@ Pactolus runs liquidity vaults on Uniswap v4 pools. Users deposit one or both to
 | `PactolusMathV9.sol` | 175 | 119 | Pure maths: deposit pricing, price bounds, swap size and limit |
 | `PactolusCheckV9.sol` | 150 | 96 | Price check every vault gets from its factory: the second key's price per vault, and optionally an oracle behind it |
 | `PactolusOracleV9.sol` | 78 | 53 | Outside feeds behind the price check, for HYPE/USDC from the start |
-| `PactolusFactoryV9.sol` | 277 | 213 | Vaults on pools without a hook or with an allowlisted hook |
-| `PactolusFactoryNestV9.sol` | 352 | 261 | Vaults on Nest pools; also the owner of those vaults |
-| `PactolusCommunityFactoryV9.sol` | 614 | 477 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
-| `PactolusExitsV9.sol` | 580 | 415 | Stop-loss / take-profit orders on vault shares, two keys |
-| `PactolusFeeRouterV3.sol` | 560 | 401 | Receives performance fees, sells them on fixed routes, pays the staking contract |
+| `PactolusFactoryV9.sol` | 292 | 222 | Vaults on pools without a hook or with an allowlisted hook |
+| `PactolusFactoryNestV9.sol` | 378 | 276 | Vaults on Nest pools; also the owner of those vaults |
+| `PactolusCommunityFactoryV9.sol` | 681 | 521 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
+| `PactolusExitsV9.sol` | 600 | 425 | Stop-loss / take-profit orders on vault shares, two keys |
+| `PactolusFeeRouterV3.sol` | 572 | 405 | Receives performance fees, sells them on fixed routes, pays the staking contract |
 | `PactolusBase.sol` | 43 | 31 | Reentrancy lock and transfer helpers of the router |
-| `PactolusSplit.sol` | 96 | 66 | Two-way split of creator fees, one per vault opened with a partner |
-| **Total** | **3,975** | **2,966** | |
+| `PactolusSplit.sol` | 97 | 66 | Two-way split of creator fees, one per vault opened with a partner |
+| **Total** | **4,116** | **3,048** | |
 
 **What is used at launch and what comes later.** All files above are in scope.
 
@@ -92,9 +92,9 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 | Contract | At once | After the timelock | Cannot |
 |---|---|---|---|
 | Official vault | `setCap`, `setPaused`, `revokeKeeper`, cancel a queued change | Keeper, performance fee (at most 20%), fee recipient, risk parameters within fixed bounds, another price check, ownership (the new owner must accept) | Take deposits, block withdrawals, change pool or width, replace the code |
-| Official factory | Mark official, default cap, remove a hook; price check of a pair until there has been an official vault, whatever vaults others open | Allow a hook, price check for new vaults of a pair, defaults for new vaults, ownership | Change existing vaults through the factory |
-| Nest factory | Mark official, default cap, remove a hook implementation; price check of a pair while no vault exists, `guardPause`, and through `ownerCall` everything a vault owner can do at once | Approve a hook implementation, price check for new vaults of a pair, defaults, ownership; vault changes keep the vault's own timelock | Unpause a vault while its hook reports an implementation that is not approved |
-| Community factory (`admin`) | Stop and resume deposits, revoke a vault's keeper, count another vault against a pool's limit | Base token and its cap, token template, keeper, admin | Change fee, fee recipient, parameters, price check, pause or owner of a community vault: no function exists for it |
+| Official factory | Mark official, default cap, remove a hook; price check of a pair until there has been an official vault, whatever vaults others open (one still queued then is dropped) | Allow a hook (with the code it had when proposed), price check for new vaults of a pair, defaults for new vaults, ownership of the factory alone: each vault is handed on by itself | Change existing vaults through the factory |
+| Nest factory | Mark official, default cap, remove a hook implementation, take the keeper's role in the factory away (`revokeKeeper`); price check of a pair while no vault exists, `guardPause`, and through `ownerCall` everything a vault owner can do at once | Approve a hook implementation, price check for new vaults of a pair, defaults, ownership; vault changes keep the vault's own timelock | Unpause a vault while its hook reports an implementation that is not approved; hand a vault to another owner |
+| Community factory (`admin`) | Stop and resume deposits, revoke a vault's keeper, take the keeper's role in the factory away (`removeKeeper`; no new vaults until another is applied), count another vault against a pool's limit | Base token and its cap, token template, keeper, no longer counting another vault, admin | Change fee, fee recipient, parameters, price check, pause or owner of a community vault: no function exists for it |
 | Price check (`admin`, the owner wallet) | Remove the second key (`removeSigner`): nothing it posted counts any more. Name vaults with an outside price, or take them off (`setOutsidePrice`) | Another second key | Post a price, change the band, the 15 minutes or the oracle behind it: fixed at deployment |
 | Fee router | Remove a route (selling stops, the tokens stay) | Add or replace a route, ownership | Move tokens directly, change the staking contract, the tip or the swap guards |
 | Exits, maths, oracle, split | No owner | No owner | Everything is fixed at deployment |
@@ -139,7 +139,7 @@ Two addresses on one machine, not the keeper's. The deployment scripts refuse on
 | Share holder | Withdraw at any time, transfer, income mode, place and cancel exit orders | Touch other holders' shares |
 | Anyone | Deposit, `compound`, claim fees to their recipients, create vaults, `check` / `open` / `syncCap`, `pauseIfHookChanged`, exits `follow`, router `collect` / `distribute` / `poke` / `dispute` / `convert` | |
 
-**Community vault rules.** Deposits open only after 8 good price checks, each 15 to 60 minutes after the last. The cap is the lower of a fixed amount per base token and 20% of the liquidity others hold near the price; all community vaults of a pool share it. It is not stored: the vault asks the factory at the end of each deposit, so `maxTotalSupply()` of a community vault can change with every block. The liquidity that counts is the lowest of what is in the pool at that moment, the keeper's last reading (at most 6 hours old) and a slow record of the keeper's readings, which moves only after a day of readings on one side of it. Withdrawals ask for none of this.
+**Community vault rules.** Deposits open only after 8 good price checks, each 15 to 60 minutes after the last. A check is good when pool, keeper's reference and second key's price agree, near the starting price and inside the range without its edges. So the admin of the price check has to name the vault and the second key has to post for it within a day of its creation; a vault on a pair without an outside price never opens. The cap is the lower of a fixed amount per base token and 20% of the liquidity others hold near the price; all community vaults of a pool share it. It is not stored: the vault asks the factory at the end of each deposit, so `maxTotalSupply()` of a community vault can change with every block. The liquidity that counts is the lowest of what is in the pool at that moment, the keeper's last reading (at most 6 hours old) and a slow record of the keeper's readings, which moves only after a day of readings on one side of it. Withdrawals ask for none of this. The cap limits deposits, not holdings: tokens given to a vault come on top. To replace the keeper: `removeKeeper`, `proposeKeeper`, `applyKeeper`, and only then `proposeVaultKeeper` for each vault. A launch token must never be added as a base token.
 
 ## 6. External dependencies
 
@@ -153,7 +153,7 @@ Two addresses on one machine, not the keeper's. The deployment scripts refuse on
 | Nest pool hooks | One upgradeable proxy per pool. The factory checks that Nest's hook factory `0x24c1E5076230a496083a23D7c00482D982A06171` made the hook for this pool, and code hash, permission bits, reported implementation and pool. The hook factory's address is fixed at deployment |
 | Price feeds, Chainlink style | 3 to 6 per oracle, each with its own maximum age. More than half of all must be fresh and within the band; a silent one counts like one that disagrees. HYPE/USDC has five with a 1.5% band: three operators' own feeds (90, 150 and 90 minutes), Chainlink's from HyperEVM passed on, and RedStone's (390 minutes each: both post on a 0.5% move). Each can be changed or fed by its operator's few keys; the first three seem to take their price from Hyperliquid, as does the second key's program. Three of five are enough, so a wrong Hyperliquid price can pass without Chainlink or RedStone agreeing. A feed that went silent still counts with its last price until its maximum age is over |
 | `PactolusStaking` | Fixed destination of the router |
-| Tokens | Native HYPE, WHYPE, USDC and the tokens of each pool. Factories do not check how a token behaves, except the community factory's template check |
+| Tokens | Native HYPE, WHYPE, USDC and the tokens of each pool. Factories do not check how a token behaves, except the community factory's template check. A token's supply must stay below 2^127 raw units, the most Uniswap v4 can count: above it, donated fees could block withdrawals. `OpenVaultV9` checks this. Rewards that a token pays its holders only on request (some Montra tokens) are not collected by vault, router or split |
 
 In the official factory a hook is refused if its address has the permission bits for before/after remove liquidity or for add/remove return deltas. Hooks that act on swaps or before adding liquidity are possible.
 
@@ -163,17 +163,19 @@ These are design limits we know and accept.
 
 1. **Keeper.** Without it no reference is posted. After `maxRefAge` (15 minutes) deposits, moves, income claims and stop orders wait. Withdrawals go on.
 2. **A stolen keeper key.** The reference must move toward the pool, but whoever has the key and enough capital can push the pool for a moment at each step and undo it. That takes the reference, and over hours the anchor and both bounds, away from the market; the thief pays the pool's fees. The on-chain limits slow this down, they do not stop it. The second key is what stops it: nothing follows such a reference while the check refuses it. If both keys are stolen, only the slower on-chain limits are left, and the outside feeds where a pair has them; holders can then lose part of their funds, more the longer it goes on. Our own estimates go to the auditor directly.
-3. **Both keys must be online for deposits and moves.** 15 minutes after the last price of the second key they revert, and funds stay where they are. The same holds while the pool is more than 1% from that price. In December 2026 that was rare for the HYPE/USDC pool, and the case 38% of the time for the HYPE/KNTQ pool.
+3. **Both keys must be online for deposits and moves.** 15 minutes after the last price of the second key they revert, and funds stay where they are. The same holds while the pool is more than 1% from that price. In December 2026 that was rare for the HYPE/USDC pool, and the case 38% of the time for the HYPE/KNTQ pool. Trades bring a pool price back only when it is off by more than the pool's fee, so a fee near the band could keep a vault waiting for long; `OpenVaultV9` refuses a fee above 80% of the band.
 4. **Pairs without an outside price.** There the second key could only read the pool itself, and whoever moves the pool would move both keys. The price check therefore says no for every vault until the admin has named it, and the exits contract takes no orders for a vault its confirmer has not named. Deposits, moves and slow prices of other vaults wait; withdrawals and cancelling do not. The contracts cannot see where a posted price comes from: naming a vault without an outside price would bring the problem back.
 5. **Exits need two independent keys and both programs online.** Someone who holds both keys can trigger an order and sell within its cost limit against the reference of that moment. If either is offline, nothing sells; cancelling still works. An exit is not a guaranteed price.
 6. **Owner key.** It can pause deposits and queue the changes in section 5. After the timelock it can set a route to any pool that passes the route checks. The delay is there so that others can see it.
 7. **Nest hooks are upgradeable by a third party** and have permissions on liquidity removal. The factory reads the implementation from the hook itself, so an off-chain check is the main one. Pausing limits new deposits; it does not remove this dependency for withdrawals.
-8. **Pool prices.** The router has no outside price. It relies on slow references, disputes, size limits and an output floor. Each `maxSwap` has to stay small against the pool's liquidity.
+8. **Pool prices.** The router has no outside price. It relies on slow references, disputes, size limits and an output floor. Each `maxSwap` has to stay small against the pool's liquidity. Somebody who pays the pool's fees again and again can stop the sales of a route with short pushes; the tokens wait in the router.
 9. **Community tokens.** The checks cover the token template and price stability, not the quality of a token. Liquidity that somebody keeps in a pool at every keeper reading for a day counts like any other, so the fixed amount per base token stays the hard limit.
 10. **Stablecoin.** The oracle takes it as one dollar. The price program does the same. If it leaves the band, deposits and moves pause for vaults with an oracle. RedStone's USDC feed is watched off-chain for alerts only.
 11. **Tokens that take a fee on transfer or change balances** are not supported in vaults.
-12. **Large one-sided deposits** can be refused, or receive fewer shares, when the daily allowance is used or prices moved fast.
-13. **Pending fees on Nest pools** are an estimate in views. Deposits, withdrawals and income count what really arrived.
+12. **Large one-sided deposits** can be refused, or receive fewer shares, when the daily allowance is used or prices moved fast. In a nearly empty vault, whoever is first or gives it tokens sets the ratio in which it takes deposits; a first deposit of the team that stays prevents that.
+13. **Pending fees on Nest pools** are an estimate in views. Deposits, withdrawals and income count what really arrived. Only the smallest size of an exit order uses the estimate.
+14. **The cap of a vault counts shares, not value.** Tokens given to a vault make each share worth more, so the cap then allows more value. Official vaults are opened in steps because of this (section 10), and the cap is worked out again before each raise.
+15. **Very narrow ranges are refused.** The edge of a range must lie further from its centre than a rebalance may move the price (0.5% by default) and one tick spacing more. Raising `maxSwapImpactBps` later has to keep to that.
 
 ## 8. Properties that must hold
 
@@ -207,6 +209,7 @@ These are design limits we know and accept.
 17. Tokens leave only to the staking contract, to the route's pool in a guarded swap, or as the caller's tip (at most 0.5%; 0 in the deployment script).
 18. The owner cannot take tokens directly. HYPE, WHYPE and USDC never depend on a route.
 19. A sale brings at least the limit price less `maxFee` and 0.01% for rounding, whatever pool and hook do.
+20. A route sells at most `maxSwap` per 30 minutes; a smaller sale uses up only its part of that time. Nothing is sold into a token that no longer reaches HYPE, WHYPE or USDC.
 
 ## 9. Build and test
 
@@ -217,7 +220,7 @@ forge install foundry-rs/forge-std --no-git
 forge build src --sizes
 ```
 
-Tests of the contracts in scope, 179 in total, including fuzz and invariant tests:
+Tests of the contracts in scope, 205 in total, including fuzz and invariant tests:
 
 ```bash
 forge test --match-path 'test/v9/*.sol'
@@ -226,7 +229,7 @@ forge test --match-path 'test/PactolusFeeRouterV3Fork.t.sol'
 forge test --match-path 'test/DeployPeripheryChecks.t.sol'
 ```
 
-All 179 passed on this code (108, 27, 35 and 9, in this order).
+All 205 passed on this code (127, 31, 37 and 10, in this order).
 
 Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exits, router and the whole launch use a fixed block and need an RPC that answers for past blocks; the others use the latest block.
 
@@ -236,7 +239,7 @@ Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exi
 2. `DeployV9`: price check with the second key's posting address (`SIGNER`), maths, module, vault implementation, official factory. The router is the fee recipient, and the default cap has to be 0. It sets the check with the five feeds for HYPE/USDC and stops if fewer than four of them agree with the pool. The factory takes such a check at once until there has been an official vault, whatever vaults others open. Nest and community factory are left out unless the script is told that this is a later deployment.
 3. `DeployExitsV9`: with every factory whose vaults may have orders, and the confirmer. Both are final.
 4. Start keeper, watcher and price program.
-5. `OpenVaultV9`, twice per vault, both times with the same description of it. First it creates the vault and makes it official in one transaction (`createOfficial`), closed, and names it in its price check. Then it finds the vault by pool and width, compares creator, owner, keeper, fee recipient, second key, price check and starting price, and sets the cap once the second key and the feeds agree with the pool. It refuses tokens that are not on its list of tokens with an outside market.
+5. `OpenVaultV9`, three times per vault, each time with the same description of it. First it creates the vault and makes it official in one transaction (`createOfficial`), closed, and names it in its price check. Then it finds the vault by pool and width, compares creator, owner, keeper, fee recipient, second key, price check and starting price, and, once the second key and the feeds agree with the pool, sets a cap with room for one first deposit of at most 2,000 dollars, which the team makes and leaves there. The third time it checks that this wallet holds at least 80% of the shares and sets the cap for everybody from what a share is worth by then, at most 50 times what the vault holds. It refuses tokens that are not on its list of tokens with an outside market, a supply Uniswap v4 cannot count, and a pool fee near the band of the price check.
 
 ## 11. Compiler and sizes
 
@@ -249,11 +252,11 @@ Solidity 0.8.28, optimizer on with 200 runs, `via_ir = true`, EVM version `cancu
 | `PactolusMathV9` | 4,063 | 4,089 |
 | `PactolusCheckV9` | 4,016 | 4,708 |
 | `PactolusOracleV9` | 2,016 | 3,359 |
-| `PactolusFactoryV9` | 13,857 | 15,012 |
-| `PactolusFactoryNestV9` | 16,026 | 17,548 |
-| `PactolusCommunityFactoryV9` | 22,637 | 24,246 |
-| `PactolusExitsV9` | 16,427 | 17,683 |
-| `PactolusFeeRouterV3` | 14,834 | 18,419 |
+| `PactolusFactoryV9` | 14,178 | 15,333 |
+| `PactolusFactoryNestV9` | 16,563 | 18,085 |
+| `PactolusCommunityFactoryV9` | 24,497 | 26,120 |
+| `PactolusExitsV9` | 16,614 | 17,863 |
+| `PactolusFeeRouterV3` | 15,102 | 18,657 |
 | `PactolusSplit` | 2,197 | 2,550 |
 
-The vault has 467 bytes left below the limit. Please keep that in mind when suggesting changes to it.
+The vault has 467 bytes left below the limit, the community factory 79. Please keep that in mind when suggesting changes to them.
