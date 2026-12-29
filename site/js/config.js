@@ -79,6 +79,8 @@ window.PACTOLUS = {
     { autoBuy: "0x08C75f673f890F92EE446160F57Bf58e3c71C60F", any: "0x239fa01291cc18eA89820FA53163eda4bEf97102", factories: ["0x37CC8642cD80d6a35b98A985A4D98600CB3058BC"] },
     // Ramses and Nest (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own)
     { autoBuy: "0xEC92Ad63835F768775124a8833E6FA0ADB918531", any: "0xD3487A81c3C8e2dc05594627df8A699A1D064475", factories: ["0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e"] },
+    // the new vaults (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own). factories: those of `next` it was deployed for
+    { autoBuy: "", any: "", factories: [] },
   ],
   // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
@@ -127,8 +129,8 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("exits")) P.exits = q.get("exits");
   if (q.get("staking")) P.staking = q.get("staking");
   if (q.get("ro")) P.rangeOrders = q.get("ro");
-  // ?autobuy=autoBuy,any;autoBuy,any: the addresses of the lines in autoBuys, in their order. An empty one switches its line off
-  if (q.has("autobuy")) q.get("autobuy").split(";").forEach((x, i) => { if (P.autoBuys[i]) [P.autoBuys[i].autoBuy, P.autoBuys[i].any] = x.split(","); });
+  // ?autobuy=autoBuy,any;autoBuy,any: the addresses of the lines in autoBuys, in their order. An empty one switches its line off. Factories may follow: autoBuy,any,factory,…
+  if (q.has("autobuy")) q.get("autobuy").split(";").forEach((x, i) => { const [a, any, ...f] = x.split(","); if (P.autoBuys[i]) Object.assign(P.autoBuys[i], { autoBuy: a, any }, f.length && { factories: f }); });
   if (q.has("long")) P.longPreview = q.get("long") !== "0";          // ?long=0: as on the live site
   if (q.has("follow")) P.ordersFollow = q.get("follow") === "1";
   if (q.get("cf")) P.communityFactory = q.get("cf");
@@ -198,8 +200,9 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     // their addresses, one row each
     document.querySelectorAll("[data-autobuy-rows]").forEach((row) => row.before(...P.autoSets.flatMap((s) => {
       const v4 = s.factories.includes(P.factory.toLowerCase()), on = P.v9more.filter((m) => s.factories.includes(m.factory.toLowerCase())).map((m) => m.name || "Uniswap v4").join(" and ");
+      const fresh = P.v9more.some((m) => m.next && s.factories.includes(m.factory.toLowerCase())) ? "new " : "";
       const conf = P.autoBuys.find((x) => x?.autoBuy && x.autoBuy.toLowerCase() === s.autoBuy);
-      return [[v4 ? "PactolusAutoBuy (Pactolus Auto-buy)" : `PactolusAutoBuyV2 (Pactolus Auto-buy for vaults on ${on})`, conf.autoBuy], s.any && [`PactolusAutoBuyAny (Auto-buy for any token${v4 ? "" : `, for vaults on ${on}`})`, conf.any]].filter(Boolean);
+      return [[v4 ? "PactolusAutoBuy (Pactolus Auto-buy)" : `PactolusAutoBuyV2 (Pactolus Auto-buy for ${fresh}vaults on ${on})`, conf.autoBuy], s.any && [`PactolusAutoBuyAny (Auto-buy for any token${v4 ? "" : `, for ${fresh}vaults on ${on}`})`, conf.any]].filter(Boolean);
     }).map(([t, a]) => {
       const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), code = document.createElement("code");
       th.textContent = t; code.textContent = a; td.append(code); tr.append(th, td); return tr;

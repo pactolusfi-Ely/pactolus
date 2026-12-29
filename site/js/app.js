@@ -1056,7 +1056,7 @@
         <ol class="flow-steps"><li class="${out ? "done" : "now"}"><b>Withdraw</b><small>${out ? "You have nothing left in this vault." : "Both tokens come to your wallet."}</small>${out ? "" : wdBtn(v, i)}</li>
           <li class="${out ? "now" : ""}"><b>Deposit into the new vault</b><small>Same form as before. <a href="#v/${v.to}">See the new vault</a></small>${n ? depBtn(j, n.paused || n.cap === 0n) : ""}</li></ol>
         ${w && !out ? `<p class="wait-line">The new vault takes no deposits right now. Wait with step 1 until it does.</p>` : ""}
-        <p class="muted small">You confirm each step in your wallet. Between the two your tokens are in your wallet and earn no fees. Income and stop-loss settings do not move along: set them again in the new vault.${n && VLIST.autoOk(v) && !VLIST.autoOk(n) ? " Auto-buy does not work with the new vault yet." : ""}</p></div>`;
+        <p class="muted small">You confirm each step in your wallet. Between the two your tokens are in your wallet and earn no fees. Income and stop-loss settings do not move along: set them again in the new vault.${!n || !VLIST.autoOk(v) ? "" : VLIST.autoOk(n) ? " Auto-buy does not move along either: start it again there." : " Auto-buy does not work with the new vault yet."}</p></div>`;
   }
   function aloneTxt(v) {
     const sym = (k) => esc(tokenCache[k ? v.c1 : v.c0].sym), no = order(v).filter((k) => V9.moved(v, k)), yes = order(v).filter((k) => !no.includes(k));
