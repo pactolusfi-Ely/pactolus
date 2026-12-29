@@ -207,6 +207,23 @@ contract MathV9Test is Test {
     }
 
     // ---------------------------------------------------------------- slow prices
+    /// a swap within the limit pays if the pool's fee is all that comes off, and does not if a hook takes more than the room
+    function testFuzz_swapPays(uint256 limit, uint256 sold, uint24 lpFee, uint256 taken, bool z) public view {
+        limit = bound(limit, Q96 / 1e6, Q96 * 1e6); sold = bound(sold, 1e14, 1e26); lpFee = uint24(bound(lpFee, 0, 100_000));
+        taken = bound(taken, 0, 100_000); // of the hook, in 1e-6
+        // the pool fills it at 0.4% better than the limit (in price)
+        uint256 out = z ? _in1(sold, uint160(limit)) : FullMath.mulDiv(FullMath.mulDiv(sold, Q96, limit), Q96, limit);
+        vm.assume(out > 1e9 && out < 1e37);
+        out = out * 1004 / 1000 * (1e6 - lpFee) / 1e6;
+        out = out * (1e6 - taken) / 1e6;
+        int256 delta = z ? (-int256(sold) << 128) | int256(out) : (int256(out) << 128) | int256(uint256(uint128(int128(-int256(sold)))));
+        bool ok = m.swapPays(delta, uint160(limit), lpFee, z);
+        if (taken < 3_900) assertTrue(ok);
+        if (taken > 4_000) assertFalse(ok);
+        assertFalse(m.swapPays(delta, uint160(limit), lpFee, !z), "the other way round nothing came in");
+        assertFalse(m.swapPays(0, uint160(limit), lpFee, z));
+    }
+
     function testFuzz_slowPricesFollow(uint256 a, uint256 r, uint256 lo, uint256 hi, uint256 dt, uint16 daily) public view {
         uint160 A = uint160(bound(a, Q96 / 1e6, Q96 * 1e6)); uint160 R = uint160(bound(r, A / 3, uint256(A) * 3));
         uint160 L = uint160(bound(lo, A / 3, A)); uint160 H = uint160(bound(hi, A, uint256(A) * 3));

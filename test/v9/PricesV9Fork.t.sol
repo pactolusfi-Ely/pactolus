@@ -151,6 +151,40 @@ contract PricesV9ForkTest is V9Setup {
         assertApproxEqRel(uint256(liq[0]), liq[1], 1e10);
     }
 
+    // ---------------------------------------------------------------- both ranges
+    /// coming and going leaves each range as it was, also with the price inside both of them
+    function test_comingAndGoingLeavesBothRanges() public {
+        (, uint256 t1) = vault.getTotalAmounts();
+        vm.prank(carol);
+        vault.deposit(0, t1 / 4, 0, carol);
+        vm.warp(vm.getBlockTimestamp() + 11 minutes);
+        _mark(MKT);
+        vm.prank(keeper);
+        vault.redeploy();
+        _walkTo(_off(MKT, -100), 61);
+        (, int24 tick) = vault.sqrtPrice();
+        assertTrue(tick > vault.limitLower() && tick < vault.limitUpper());
+        (uint256 base, uint256 limit) = (vault.positionLiquidity(), vault.limitLiquidity());
+        assertGt(limit, 0);
+        uint256 id = vm.snapshotState();
+        for (uint256 i; i < 3; i++) {
+            uint256 got = _ratio(bob, 3e18);
+            assertApproxEqRel(vault.positionLiquidity(), base * 4, 1e14);
+            assertApproxEqRel(vault.limitLiquidity(), limit * 4, 1e14);
+            vm.prank(bob);
+            vault.withdraw(got, 0, 0, bob);
+        }
+        assertApproxEqRel(vault.positionLiquidity(), base, 1e14);
+        assertApproxEqRel(vault.limitLiquidity(), limit, 1e14);
+        vm.revertToState(id);
+        // a deposit of one token: what fits into neither range waits for the next compound, which anyone can start
+        vm.prank(bob);
+        vault.deposit(0, t1 / 20, 0, bob);
+        assertLe(vault.positionLiquidity() + vault.limitLiquidity(), (base + limit) * 106 / 100);
+        vault.compound();
+        assertGe(vault.positionLiquidity(), base);
+    }
+
     // ---------------------------------------------------------------- few shares
     /// a vault with hardly any shares and much in it: a deposit loses next to nothing to rounding
     function test_roundingAtALowSupply() public {

@@ -140,6 +140,18 @@ contract PactolusMathV9 {
         return uint160(l);
     }
 
+    /// @notice Is what a swap brought in (`delta`: both amounts as the PoolManager reports them, the hook's part taken off)
+    ///         worth what it took at the price limit, less the pool's own fee? Without a fee of the hook it always is.
+    function swapPays(int256 delta, uint160 limit, uint24 lpFee, bool zeroForOne) external pure returns (bool) {
+        (int256 sold, int256 got) = (delta >> 128, int128(delta));
+        if (!zeroForOne) (sold, got) = (got, sold);
+        if (sold >= 0 || got <= 0) return false;
+        uint256 due = zeroForOne
+            ? _in1(uint256(-sold), limit)
+            : FullMath.mulDiv(FullMath.mulDiv(uint256(-sold), Q96, limit), Q96, limit);
+        return uint256(got) >= FullMath.mulDiv(due, 1e6 - lpFee, 1e6);
+    }
+
     /// @notice Anchor and slow price bounds after a new reference. The anchor moves toward `ref` by at most dailyBps
     ///         per day. `lo` / `hi` take a new low / high at once and close in on the reference at most BOUND_SPEED
     ///         times as fast, so they remember where the reference recently was. A reference counts for FOLLOW_TIME at

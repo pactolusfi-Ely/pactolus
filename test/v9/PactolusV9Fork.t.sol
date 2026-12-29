@@ -164,6 +164,34 @@ contract PactolusV9ForkTest is Test {
         assertGt(_value(o0, o1), _value(t0, t1), "bob got back more than he put in");
     }
 
+    /// this hook keeps 1.7% of a swap, outside of the pool's price: the vault does without the swap
+    function test_noSwapWhereTheHookKeepsTooMuch() public {
+        int24 up = vault.upper();
+        for (uint256 i; i < 200; i++) {
+            (, int24 tw) = vault.sqrtPrice();
+            if (tw > up - vault.edgeTicks() + 40) break;
+            trader.swap(false, 100_000e18);
+        }
+        for (uint256 d; d < 200; d++) {
+            _follow(40);
+            vm.warp(vm.getBlockTimestamp() + 7 minutes);
+        }
+        _follow(40);
+        (uint256 a0, uint256 a1) = vault.getTotalAmounts();
+        (uint160 p,) = vault.sqrtPrice();
+        uint256 hook0 = MONTRA_HOOK.balance;
+        uint256 before = _value(a0, a1);
+        vm.prank(keeper);
+        vault.rebalance();
+        (uint160 q,) = vault.sqrtPrice();
+        assertEq(q, p, "no swap");
+        assertEq(MONTRA_HOOK.balance, hook0);
+        (a0, a1) = vault.getTotalAmounts();
+        assertApproxEqRel(_value(a0, a1), before, 1e12);
+        assertGt(vault.upper(), up);
+        assertGt(vault.limitLiquidity(), 0, "the surplus waits in the limit range");
+    }
+
     function test_rebalanceSwapsThroughHook() public {
         (, int24 t0) = vault.sqrtPrice();
         int24 up = vault.upper();

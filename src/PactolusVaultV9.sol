@@ -58,6 +58,7 @@ interface IPactolusMath {
     function swapLimit(uint160, uint160, uint160, uint16, bool) external pure returns (uint160);
     function follow(uint160, uint160, uint160, uint160, uint256, uint16) external pure returns (uint160, uint160, uint160);
     function within(uint160, uint160, uint16) external pure returns (bool);
+    function swapPays(int256, uint160, uint24, bool) external pure returns (bool);
 }
 
 /// @dev Storage, events, errors and internals shared by PactolusVaultV9 and PactolusVaultV9Module (same layout).
@@ -458,14 +459,20 @@ abstract contract PactolusVaultV9Base {
         if (limitLiquidity() > 0) _collect(limitLower, limitUpper, LIMIT, totalSupply);
     }
 
-    /// @dev add as much idle as fits into a range at the current price; returns the liquidity added
-    function _addTo(int24 l, int24 u, bytes32 salt) internal returns (uint128 liq) {
+    /// @dev Add as much idle as fits into a range at the current price; returns the liquidity added. For a deposit (`shares`
+    ///      new ones on `supply`) at most what its shares are a claim on in this range, so that leaving again takes no more
+    ///      out of it than entering put in; what is left over waits for the next compound or redeploy.
+    function _addTo(int24 l, int24 u, bytes32 salt, uint256 shares, uint256 supply) internal returns (uint128 liq) {
         if (l >= u) return 0;
         (uint160 sp,) = sqrtPrice();
         liq = _liquidityFor(
             sp, TickMath.getSqrtPriceAtTick(l), TickMath.getSqrtPriceAtTick(u), _bal(currency0), _bal(currency1)
         );
         liq -= liq / 100_000;
+        if (supply > 0) {
+            uint256 max = FullMath.mulDiv(_liq(l, u, salt), shares, supply);
+            if (liq > max) liq = uint128(max);
+        }
         if (liq <= 1000) return 0;
         _modify(l, u, salt, int256(uint256(liq - 1)));
     }
@@ -485,12 +492,12 @@ abstract contract PactolusVaultV9Base {
         return uint128(x);
     }
 
-    function _addBase() internal { _addTo(lower, upper, BASE); }
+    function _addBase() internal { _addTo(lower, upper, BASE, 0, 0); }
 
-    /// @dev deposits / compounds: fill the base first, then top up the existing limit range with what's left
-    function _addAllLiquidity() internal {
-        _addBase();
-        _addTo(limitLower, limitUpper, LIMIT);
+    /// @dev fill the base first, then top up the existing limit range with what's left (supply 0: with all of it)
+    function _addAllLiquidity(uint256 shares, uint256 supply) internal {
+        _addTo(lower, upper, BASE, shares, supply);
+        _addTo(limitLower, limitUpper, LIMIT, shares, supply);
     }
 
     /// @dev Put the leftover (after the base took all it could) into a one-sided range right next to the pool
@@ -519,7 +526,7 @@ abstract contract PactolusVaultV9Base {
         }
         if (l < TickMath.MIN_TICK || u > TickMath.MAX_TICK) { (limitLower, limitUpper) = (0, 0); return; }
         (limitLower, limitUpper) = (l, u);
-        uint128 liq = _addTo(l, u, LIMIT);
+        uint128 liq = _addTo(l, u, LIMIT, 0, 0);
         emit LimitPlaced(l, u, liq);
     }
 
@@ -772,7 +779,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         (uint160 sqrtP1,) = sqrtPrice();
         if (sqrtP1 != sqrtP0) revert PriceMoved();
 
-        _addAllLiquidity();
+        _addAllLiquidity(shares, supply > MIN_SHARES ? supply : 0);
         if (totalSupply > maxTotalSupply()) revert CapExceeded(); // last: only now holdings and supply both count this deposit
         emit Deposit(msg.sender, to, shares, amount0, amount1);
     }
@@ -820,7 +827,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
     function compound() external nonReentrant {
         _checkPrices();
         _realiseFees();
-        _addAllLiquidity();
+        _addAllLiquidity(0, 0);
     }
 
     function claimFees() external nonReentrant returns (uint256 a0, uint256 a1) {
@@ -903,6 +910,12 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         } else {
             (bool zeroForOne, uint256 amountIn, uint160 limit) = abi.decode(args, (bool, uint256, uint160));
             int256 delta = poolManager.swap(key, SwapParams(zeroForOne, -int256(amountIn), limit), "");
+            // The limit binds the pool's price only. A hook that may change a swap's amounts takes its fee outside of it: then
+            // what came in has to be worth what went out at the limit, less the pool's own fee. Otherwise no swap.
+            if (uint160(hooks) & 12 != 0) {
+                (,,, uint24 lpFee) = stateView.getSlot0(poolId);
+                if (!IPactolusMath(pricer).swapPays(delta, limit, lpFee, zeroForOne)) revert Slippage();
+            }
             _settleDelta(delta);
             return abi.encode(delta);
         }
