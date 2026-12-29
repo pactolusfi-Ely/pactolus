@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {OpenVaultV9, IFactoryOpen} from "../../script/OpenVaultV9.s.sol";
+import {OpenVaultV9, IFactoryOpen, IVaultOpen} from "../../script/OpenVaultV9.s.sol";
 import {Test} from "forge-std/Test.sol";
 import {PactolusVaultV9, PactolusVaultV9Module, PactolusVaultV9Base} from "../../src/PactolusVaultV9.sol";
 import {PactolusFactoryV9} from "../../src/PactolusFactoryV9.sol";
@@ -12,7 +12,7 @@ import {Att} from "../PactolusVaultV3Fork.t.sol";
 import {OpenCheck} from "./OpenCheck.sol";
 
 interface IPMz is IPoolManager { function initialize(PoolKey memory, uint160) external returns (int24); }
-interface IERC20z { function approve(address, uint256) external returns (bool); function balanceOf(address) external view returns (uint256); }
+interface IERC20z { function approve(address, uint256) external returns (bool); function balanceOf(address) external view returns (uint256); function transfer(address, uint256) external returns (bool); }
 
 contract Inner { bool public no; error Never(); function set(bool x) external { no = x; } function check(uint160) external view returns (uint160) { if (no) revert Never(); return 7; } }
 
@@ -544,6 +544,58 @@ contract CheckV9Test is Test {
         vm.prank(owner); chk.removeSigner();
         vm.expectRevert(bytes("no second key")); s.checkOpen(o, w);
         assertTrue(s.listed(address(0)) && s.listed(USDC) && s.listed(KNTQ) && !s.listed(address(trader)));
+    }
+
+    /// the cap counts shares: it follows a first deposit that stays, and what a share is worth by then
+    function test_openingInSteps() public {
+        OpenVaultV9 s = new OpenVaultV9();
+        PactolusFactoryV9 f = new PactolusFactoryV9(PM, SV, factory.implementation(), factory.pricer(), owner, keeper, makeAddr("treasury"),
+            1000, 2500, 0, 1 days, new address[](0), address(chk));
+        vm.prank(owner); vault = PactolusVaultV9(payable(f.createOfficial(key, 1200)));
+        IVaultOpen v = IVaultOpen(address(vault));
+        _name(address(vault), true);
+        _mark(mkt);
+        vm.expectRevert(bytes("the first deposit comes before the cap for everybody: DOLLARS is too much for it")); s.firstCap(v, 2_001);
+        (uint256 cap, uint256 in0, uint256 in1) = s.firstCap(v, 1_000);
+        assertApproxEqAbs(s.usd(v, in0, in1), 1_000e6, 10);
+        vm.prank(owner); PactolusVaultV9Module(address(vault)).setCap(cap);
+        assertApproxEqAbs(s.allows(address(vault)), 1_100, 1);
+        for (uint256 i; i < 2; i++) {
+            vm.startPrank(i == 0 ? alice : bob);
+            IERC20z(USDC).approve(address(vault), type(uint256).max);
+            IERC20z(KNTQ).approve(address(vault), type(uint256).max);
+            vm.stopPrank();
+        }
+        vm.prank(alice); vault.deposit(in0, in1, 0, alice);
+        vm.prank(bob); vm.expectRevert(PactolusVaultV9Base.CapExceeded.selector); vault.deposit(in0 / 5, in1 / 5, 0, bob);
+        s.checkFirst(v, alice);
+        vm.expectRevert(bytes("FIRST does not hold the first deposit: somebody else came first")); s.checkFirst(v, bob);
+        // tokens given to the vault raise what a share is worth: the next cap has fewer of them
+        cap = s.capFor(v, 25_000);
+        vm.prank(bob); IERC20z(USDC).transfer(address(vault), 1_000e6);
+        assertApproxEqRel(s.capFor(v, 25_000), cap / 2, 0.01e18);
+        vm.expectRevert(bytes("the vault holds too little for this cap: add to the first deposit, or raise it in steps")); s.capFor(v, 101_000);
+        cap = s.capFor(v, 25_000);
+        vm.prank(owner); PactolusVaultV9Module(address(vault)).setCap(cap);
+        assertApproxEqAbs(s.allows(address(vault)), 25_000, 1);
+    }
+
+    /// what the script refuses about a pool
+    function test_openingAsksForTheRightPool() public {
+        OpenVaultV9 s = new OpenVaultV9();
+        PoolKey memory k = PoolKey(USDC, KNTQ, 3000, 60, address(0));
+        s.checkPool(k, 0, 100);
+        k.fee = 8000; s.checkPool(k, 0, 100);
+        k.fee = 8001; vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 0, 100);
+        s.checkPool(k, 0, 200);
+        k.fee = 0x800000; vm.expectRevert(bytes("the hook sets the fee: pass the most a trade pays as HOOK_FEE")); s.checkPool(k, 0, 100);
+        vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 10_000, 100);
+        s.checkPool(k, 3_000, 100);
+        vm.mockCall(KNTQ, abi.encodeWithSignature("totalSupply()"), abi.encode(uint256(1) << 127));
+        vm.expectRevert(bytes("a token with too large a supply")); s.checkPool(k, 3_000, 100);
+        vm.mockCall(KNTQ, abi.encodeWithSignature("totalSupply()"), abi.encode((uint256(1) << 127) - 1));
+        s.checkPool(k, 3_000, 100);
+        k.currency1 = address(trader); vm.expectRevert(bytes("a token without an outside price")); s.checkPool(k, 3_000, 100);
     }
 
     /// the pool was pushed while the vault was made, and is back: its slow price is not a real one
