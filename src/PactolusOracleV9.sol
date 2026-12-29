@@ -16,8 +16,9 @@ interface IPriceFeed {
 ///         changed: a vault moves to another check only through its own timelock.
 ///         Each feed has its own maximum age. Some post every few minutes, others only once the price has moved or
 ///         some hours have passed: their silence means that it has not moved.
-/// @dev The stablecoin is taken as one dollar: if it loses its peg by more than the band, deposits and keeper moves
-///      pause. That is intended.
+/// @dev The stablecoin is taken as one dollar and its peg is not tested. If the pool price leaves the band because the peg
+///      is lost, deposits and keeper moves pause, and that is intended. Which feeds then agree depends on the unit each of
+///      them really quotes in: name it when a feed is chosen.
 contract PactolusOracleV9 {
     uint256 internal constant GAS_PER_FEED = 100_000;
 

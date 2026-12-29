@@ -5,22 +5,22 @@
 | Chain | Elysium, chain id 99901 (EVM; the native token is HYPE) |
 | Branch | `audit-scope-v9`. It holds only what is needed for V9 |
 | Folder | `src/`, except `src/lib` and `src/interfaces` |
-| Size | 11 files, 3,975 lines, **2,966 nSLOC** |
+| Size | 11 files, 4,159 lines, **3,091 nSLOC** |
 | Language, tools | Solidity 0.8.28, Foundry |
 | Status | Not externally audited, not deployed |
 
 ## 1. What the product does
 
-Pactolus runs liquidity vaults on Uniswap v4 pools. Users deposit one or both tokens of a pool and receive ERC-20 shares. An off-chain keeper decides when the vault moves its liquidity range; the contract decides where to and limits every swap. Swap fees compound, or a holder can take them as income. A performance fee (10% in the deployment script, at most 20%) is taken from earned swap fees only. Part of it goes to the vault's creator (25% in the script's example). The rest goes to a fee router, which converts it and passes it to a staking contract. Holders can also park shares in a separate contract that sells them when a price line is reached (stop-loss / take-profit).
+Pactolus runs liquidity vaults on Uniswap v4 pools. Users deposit one or both tokens of a pool and receive ERC-20 shares. An off-chain keeper decides when the vault moves its liquidity range; the contract decides where to and limits every swap. Swap fees compound, or a holder can take them as income. A performance fee (10% in the deployment script, at most 20%) is taken only from what the vault's positions earn in the pool: swap fees, and donations to the pool, which Uniswap v4 pays out in the same way. Part of it goes to the vault's creator (25% in the script's example). The rest goes to a fee router, which converts it and passes it to a staking contract. Holders can also park shares in a separate contract that sells them when a price line is reached (stop-loss / take-profit).
 
 ## 2. In scope
 
 | File (`src/`) | Lines | nSLOC | What it is |
 |---|---:|---:|---|
-| `PactolusVaultV9.sol` | 1,050 | 834 | `PactolusVaultV9Base` (storage and internals), `PactolusVaultV9` (vault, target of EIP-1167 clones), `PactolusVaultV9Module` (income mode, creator fees and owner settings, run by delegatecall) |
-| `PactolusMathV9.sol` | 175 | 119 | Pure maths: deposit pricing, price bounds, swap size and limit |
-| `PactolusCheckV9.sol` | 150 | 96 | Price check every vault gets from its factory: the second key's price per vault, and optionally an oracle behind it |
-| `PactolusOracleV9.sol` | 78 | 53 | Outside feeds behind the price check, for HYPE/USDC from the start |
+| `PactolusVaultV9.sol` | 1,160 | 909 | `PactolusVaultV9Base` (storage and internals), `PactolusVaultV9` (vault, target of EIP-1167 clones), `PactolusVaultV9Module` (income mode, creator fees, owner settings and the views of queued changes, run by delegatecall) |
+| `PactolusMathV9.sol` | 201 | 137 | Maths without storage: deposit pricing, price bounds, swap size, limit and result. Its one setting, the fee on one-sided deposits, is fixed at deployment |
+| `PactolusCheckV9.sol` | 197 | 128 | Price check every vault gets from its factory: the second key's price per vault, and optionally an oracle behind it |
+| `PactolusOracleV9.sol` | 79 | 53 | Outside feeds behind the price check, for HYPE/USDC from the start |
 | `PactolusFactoryV9.sol` | 277 | 213 | Vaults on pools without a hook or with an allowlisted hook |
 | `PactolusFactoryNestV9.sol` | 352 | 261 | Vaults on Nest pools; also the owner of those vaults |
 | `PactolusCommunityFactoryV9.sol` | 614 | 477 | Permissionless vaults on Montra-hook pools; also the owner of those vaults |
@@ -28,7 +28,7 @@ Pactolus runs liquidity vaults on Uniswap v4 pools. Users deposit one or both to
 | `PactolusFeeRouterV3.sol` | 560 | 401 | Receives performance fees, sells them on fixed routes, pays the staking contract |
 | `PactolusBase.sol` | 43 | 31 | Reentrancy lock and transfer helpers of the router |
 | `PactolusSplit.sol` | 96 | 66 | Two-way split of creator fees, one per vault opened with a partner |
-| **Total** | **3,975** | **2,966** | |
+| **Total** | **4,159** | **3,091** | |
 
 **What is used at launch and what comes later.** All files above are in scope.
 
@@ -76,10 +76,11 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
  share holder --parks shares--> exits contract --withdraw--> vault, then swap in the same v4 pool
 ```
 
-- **Vault.** Each vault is a clone for one pool and one range width. It holds two v4 positions: a base range centred on a slow price (the anchor), and a one-sided limit range for what does not fit. Pool, fee tier, tick spacing and range width are fixed at creation. Calls the vault does not know go to the module by delegatecall; both share the storage layout in `PactolusVaultV9Base`. There is no upgrade path.
-- **Prices in the vault.** The keeper's reference moves only toward the pool price, in limited steps. The anchor follows the reference at a limited daily speed. A recent low and high of the reference are kept as well; the far one closes in at four times the anchor's speed. All three follow a reference only if the price check accepts it. One reference counts for 15 minutes at most, and time without an accepted one is not made up for.
-- **Price check.** `deposit`, `compound`, `rebalance` and `redeploy` ask the vault's check about the pool price and revert if it refuses. `PactolusCheckV9` accepts a price within 1% of the one the second key posted for this vault, for 15 minutes from the block time it was read at; behind it an oracle can have a veto. It refuses every vault that the admin has not named as one with an outside price (`setOutsidePrice`), and while the vault's keeper is also the second key. `NoFreshPrice()` means that deposits are paused. Withdrawals, income, fee claims, references and exits do not ask it. A vault's check can be replaced behind the timelock, not removed.
-- **Deposits.** The part in the vault's own ratio is minted pro rata. The one-sided rest is valued at the worst of reference, pool, the second key's price, anchor and recent low and high. It pays 0.30% and shares a daily allowance of 20% of supply.
+- **Vault.** Each vault is a clone for one pool and one range width. It holds two v4 positions: a base range centred on a slow price (the anchor), and a one-sided limit range for what does not fit. Pool, fee tier, tick spacing and range width are fixed at creation. Calls the vault does not know, the views of queued changes among them, go to the module by delegatecall; both share the storage layout in `PactolusVaultV9Base`. There is no upgrade path.
+- **Prices in the vault.** The keeper's reference moves only toward the pool price, in limited steps; a posted value past the pool price or behind the old reference counts as that end. The anchor follows the reference at a limited daily speed. A recent low and high of the reference are kept as well; the far one closes in at four times the anchor's speed. All three follow a reference only if the price check accepts it. One reference counts for 15 minutes at most, and time without an accepted one is not made up for.
+- **Price check.** `deposit`, `compound`, `rebalance` and `redeploy` ask the vault's check about the pool price and revert if it refuses. `PactolusCheckV9` accepts a price within 1% of the one the second key posted for this vault, for 15 minutes from the block time it was read at; behind it an oracle can have a veto. It refuses every vault that the admin has not named as one with an outside price (`setOutsidePrice`), and while the vault's keeper is also the second key. `NoFreshPrice()` means that deposits are paused. `payIncome`, the keeper's payout for a holder, asks it too. Withdrawals, a holder's own `claimIncome`, fee claims, references and exits do not. A vault's check can be replaced behind the timelock, not removed.
+- **Deposits.** The part in the vault's own ratio is minted pro rata. The one-sided rest is valued at the worst of reference, pool, the second key's price, anchor and recent low and high. It pays the fee of the vault's maths contract (0.30% for official vaults) and shares a daily allowance of 20% of supply. A token that is at most 0.25% of the vault does not count for the ratio. If all but reference and pool cost the depositor more than 1%, the deposit is refused. A deposit adds to each range at most what its shares are a claim on there; the rest waits for the next `compound`, which anyone can call.
+- **Income.** A counter per share credits a holder in income mode with the fees the vault collects. A withdrawal takes the credit of its shares along. What a payout cannot cover, because shares are parked elsewhere, stays due. Whoever parks some shares and withdraws the rest should claim first.
 - **Exits.** Accepts vaults of the factories listed at its deployment, once the confirmer has named them as vaults with an outside price. The vault's keeper arms, the confirmer confirms with a lowest and a highest reference, the keeper fires while the reference is between them. An order's cost limit must be above the pool's fee, the hook's included where the factory reports it (`swapFeeOf`).
 - **Fee router.** Set as `feeRecipient` of the vaults. HYPE and USDC are passed on as they are, wrapped HYPE is unwrapped, other tokens are sold on their route.
 
@@ -95,13 +96,13 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 | Official factory | Mark official, default cap, remove a hook; price check of a pair until there has been an official vault, whatever vaults others open | Allow a hook, price check for new vaults of a pair, defaults for new vaults, ownership | Change existing vaults through the factory |
 | Nest factory | Mark official, default cap, remove a hook implementation; price check of a pair while no vault exists, `guardPause`, and through `ownerCall` everything a vault owner can do at once | Approve a hook implementation, price check for new vaults of a pair, defaults, ownership; vault changes keep the vault's own timelock | Unpause a vault while its hook reports an implementation that is not approved |
 | Community factory (`admin`) | Stop and resume deposits, revoke a vault's keeper, count another vault against a pool's limit | Base token and its cap, token template, keeper, admin | Change fee, fee recipient, parameters, price check, pause or owner of a community vault: no function exists for it |
-| Price check (`admin`, the owner wallet) | Remove the second key (`removeSigner`): nothing it posted counts any more. Name vaults with an outside price, or take them off (`setOutsidePrice`) | Another second key | Post a price, change the band, the 15 minutes or the oracle behind it: fixed at deployment |
+| Price check (`admin`, the owner wallet) | Remove the second key (`removeSigner`): nothing it posted counts any more. Name vaults with an outside price, or take them off (`setOutsidePrice`) | Another second key; another admin, who must accept and cannot be the second key | Post a price, change the band, the 15 minutes or the oracle behind it: fixed at deployment |
 | Fee router | Remove a route (selling stops, the tokens stay) | Add or replace a route, ownership | Move tokens directly, change the staking contract, the tip or the swap guards |
 | Exits, maths, oracle, split | No owner | No owner | Everything is fixed at deployment |
 
 ### Keeper
 
-- **Vault:** `postReferencePrice`, `rebalance`, `redeploy`, and `payIncome` (always pays the holder). A new reference must lie between the old one and the pool price. Default limits:
+- **Vault:** `postReferencePrice`, `rebalance`, `redeploy`, and `payIncome` (always pays the holder, and only while the price check agrees with the pool price). A new reference lies between the old one and the pool price. Default limits:
 
 | Parameter | Default | Bounds for a timelocked change |
 |---|---|---|
@@ -110,7 +111,7 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 | Oldest reference for deposits and moves | 15 min | 5 min to 1 day |
 | Largest difference between pool and reference | 1.5% | 0.1% to 5% |
 | Anchor speed per day | 5% | 0.5% to 20% |
-| Swap limit against anchor, reference and pool | 0.5% | 0.04% to 2% |
+| Swap limit against anchor, reference, the second key's price and pool; keep it below the band of the price check (1%) | 0.5% | 0.04% to 2% |
 | Largest part of the sold token per rebalance | 60% | 1% to 90% |
 | Shortest time between rebalances or redeploys | 10 min | 5 min to 1 day |
 
@@ -124,16 +125,16 @@ There are no other on-chain libraries. `forge-std` is used by tests and scripts 
 Two addresses on one machine, not the keeper's. The deployment scripts refuse one address for both, or one that is also an owner or a keeper.
 
 - **`confirmer` of the exits contract.** Fixed at deployment; it cannot be replaced. Its functions there are `setOutsidePrice`, which says for which vaults orders can be placed or changed, and `confirm`, for one numbered arm of one order and a range of references. A yes counts for 5 minutes and ends when the order is armed again, updated, disarmed or cancelled. It cannot arm, fire, cancel, change an order or move anything. If it is also a vault's keeper, orders on that vault cannot be armed or fired.
-- **`signer` of the price check.** Its only function is `post(vaults, prices, at)`. `at` is the block time the prices were read at; it cannot lie in the future, and an older price never replaces a later one. The admin removes it at once and names another behind a delay of its own (24 hours in the script). Prices from before a signer's first block do not count.
+- **`signer` of the price check.** Its only function is `post(vaults, prices, at)`. `at` is the block time the prices were read at; it cannot lie in the future, and an older price never replaces a later one of the same key. The admin removes it at once and names another behind a delay of its own (24 hours in the script). A price counts only for the key that posted it, and not if it was read before that key's start.
 - The price program takes the price from a market outside the pool. It posts nothing for a pair without one, or while that market gives none, unless it is configured to use the pool's own median. A vault served that way must not be named in the price check.
-- Stolen alone, the signer can pause deposits and moves, or agree to prices that the keeper's reference and all other limits still have to agree with. Exits, withdrawals, income and references do not depend on it.
+- Stolen alone, the signer can pause deposits and moves, or agree to prices that the keeper's reference and all other limits still have to agree with. By posting at the edge of the band it can make a one-sided deposit up to about 1% dearer, to the good of the holders. Exits, withdrawals, income and references do not depend on it.
 
 ### Others
 
 | Role | Can | Cannot |
 |---|---|---|
 | Fee recipient | Receives the performance fee less the creator share. Anyone may trigger `claimFees`; the money always goes to the recipient | Anything else |
-| Vault creator (official and Nest factories) | Chooses pool, width and an optional partner. Receives the creator share, by `claimCreatorFees` (anyone may call) | Change or control the vault |
+| Vault creator (official and Nest factories) | Chooses pool, width and an optional partner. Receives the creator share, by `claimCreatorFees`, or `claimCreatorFeesIn` for one currency (anyone may call) | Change or control the vault |
 | Partner | Receives 20% of the creator share through `PactolusSplit`, on an account of its own; may name another receiver for it, as the project may for its part | Change the split, or hold up the project's part |
 | Community vault creator | Chooses an eligible pool and one of three widths (2000, 4000 or 8000 ticks). Receives the creator share | Open deposits without the checks, set a cap, control the vault |
 | Share holder | Withdraw at any time, transfer, income mode, place and cancel exit orders | Touch other holders' shares |
@@ -170,8 +171,8 @@ These are design limits we know and accept.
 7. **Nest hooks are upgradeable by a third party** and have permissions on liquidity removal. The factory reads the implementation from the hook itself, so an off-chain check is the main one. Pausing limits new deposits; it does not remove this dependency for withdrawals.
 8. **Pool prices.** The router has no outside price. It relies on slow references, disputes, size limits and an output floor. Each `maxSwap` has to stay small against the pool's liquidity.
 9. **Community tokens.** The checks cover the token template and price stability, not the quality of a token. Liquidity that somebody keeps in a pool at every keeper reading for a day counts like any other, so the fixed amount per base token stays the hard limit.
-10. **Stablecoin.** The oracle takes it as one dollar. The price program does the same. If it leaves the band, deposits and moves pause for vaults with an oracle. RedStone's USDC feed is watched off-chain for alerts only.
-11. **Tokens that take a fee on transfer or change balances** are not supported in vaults.
+10. **Stablecoin.** The oracle takes it as one dollar. The price program does the same. The oracle cannot see a lost peg: it compares the pool with feeds in dollars, and what that means depends on the unit of each feed. If the pool price leaves the band because of it, deposits and moves pause for vaults with an oracle. RedStone's USDC feed is watched off-chain for alerts only.
+11. **Tokens that take a fee on transfer or change balances** are not supported in vaults. If a token refuses transfers from the vault or the PoolManager (a freeze, or an upgrade of a bridged token), withdrawals revert until it allows them again, for both tokens of the pool. A second way out for the other token would be much new code, so we name the exception.
 12. **Large one-sided deposits** can be refused, or receive fewer shares, when the daily allowance is used or prices moved fast.
 13. **Pending fees on Nest pools** are an estimate in views. Deposits, withdrawals and income count what really arrived.
 
@@ -179,15 +180,15 @@ These are design limits we know and accept.
 
 **Vault**
 
-1. A holder can always withdraw their share of both positions, idle tokens and net fees. Pause, keeper, second key, reference, oracle and owner do not matter. (For Nest pools see section 7, point 7.)
+1. A holder can always withdraw their share of both positions, idle tokens and net fees. Pause, keeper, second key, reference, oracle and owner do not matter. (For Nest pools see section 7, point 7, for tokens that refuse transfers point 11.)
 2. A deposit never lowers the value of the other holders' shares, at any price between the bounds used, apart from rounding.
-3. No sequence of deposit, withdrawal and pool trades within one transaction takes value from other holders.
+3. No sequence of deposit, withdrawal and pool trades within one transaction takes value from other holders, while at least one of the prices a deposit is valued at shows the market. If both keys are stolen and the pair has no outside feeds, none may. On a pool where a swap costs more than the vault's one-sided fee, a deposit and withdrawal can be a cheaper swap: its vaults need a maths contract with a higher fee (at most 10%).
 4. Fees owed to the fee recipient and the creator are never counted as holders' money, and the other way round.
-5. The performance fee is never above 20% and is taken from swap fees only, never from deposits.
-6. A rebalance swap never goes past the tightest of the limits around anchor, reference and pool.
-7. Income claims burn only the claimer's own shares.
+5. The performance fee is never above 20% and is taken only from what the positions earn in the pool, never from deposits.
+6. A rebalance swap never goes past the tightest of the limits around anchor, reference, the second key's price and pool. Through a hook that can take a part of a swap, it also brings at least its value at that limit less the pool's own fee, or there is no swap: this rules it out where a hook keeps more than about 0.5%.
+7. Income claims and payouts burn only the holder's own shares, and never for fees that a withdrawal has paid already.
 8. A vault is initialised once. The implementation and the module cannot be initialised.
-9. No deposit, compound, rebalance or redeploy goes through while the vault's price check refuses the pool price. No vault made by a factory is ever without a check.
+9. No deposit, compound, rebalance or redeploy goes through while the vault's price check refuses the pool price, and the keeper pays no income then. No vault made by a factory is ever without a check.
 10. Vault and module use the same storage layout. `unlockCallback` works only for the PoolManager during the contract's own call.
 
 **Factories**
@@ -217,7 +218,7 @@ forge install foundry-rs/forge-std --no-git
 forge build src --sizes
 ```
 
-Tests of the contracts in scope, 179 in total, including fuzz and invariant tests:
+Tests of the contracts in scope, 215 in total, including fuzz and invariant tests:
 
 ```bash
 forge test --match-path 'test/v9/*.sol'
@@ -226,7 +227,7 @@ forge test --match-path 'test/PactolusFeeRouterV3Fork.t.sol'
 forge test --match-path 'test/DeployPeripheryChecks.t.sol'
 ```
 
-All 179 passed on this code (108, 27, 35 and 9, in this order).
+All 215 passed on this code (144, 27, 35 and 9, in this order).
 
 Most tests fork Elysium through the RPC address in `foundry.toml`. Those for exits, router and the whole launch use a fixed block and need an RPC that answers for past blocks; the others use the latest block.
 
@@ -244,10 +245,10 @@ Solidity 0.8.28, optimizer on with 200 runs, `via_ir = true`, EVM version `cancu
 
 | Contract | Runtime (bytes) | Init code (bytes) |
 |---|---:|---:|
-| `PactolusVaultV9` | 24,109 | 24,276 |
-| `PactolusVaultV9Module` | 16,687 | 16,726 |
-| `PactolusMathV9` | 4,063 | 4,089 |
-| `PactolusCheckV9` | 4,016 | 4,708 |
+| `PactolusVaultV9` | 24,188 | 24,355 |
+| `PactolusVaultV9Module` | 17,591 | 17,630 |
+| `PactolusMathV9` | 4,651 | 4,808 |
+| `PactolusCheckV9` | 4,631 | 5,337 |
 | `PactolusOracleV9` | 2,016 | 3,359 |
 | `PactolusFactoryV9` | 13,857 | 15,012 |
 | `PactolusFactoryNestV9` | 16,026 | 17,548 |
@@ -256,4 +257,4 @@ Solidity 0.8.28, optimizer on with 200 runs, `via_ir = true`, EVM version `cancu
 | `PactolusFeeRouterV3` | 14,834 | 18,419 |
 | `PactolusSplit` | 2,197 | 2,550 |
 
-The vault has 467 bytes left below the limit. Please keep that in mind when suggesting changes to it.
+The vault has 388 bytes left below the limit. Please keep that in mind when suggesting changes to it.

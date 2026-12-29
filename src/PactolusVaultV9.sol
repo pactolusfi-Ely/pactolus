@@ -23,7 +23,8 @@ interface ICapSource { function capFor(address vault) external view returns (uin
 ///
 ///         Keeper. It only chooses *when*. It posts a reference price that can step only toward the pool price, by a
 ///         small amount per interval; the anchor follows the reference by at most maxDailyDriftBps per day. Ranges are
-///         centred on the anchor, and a rebalance swap stays within maxSwapImpactBps of anchor, reference and pool.
+///         centred on the anchor, and a rebalance swap stays within maxSwapImpactBps of anchor, reference, the check's
+///         price and pool.
 ///
 ///         Second key. A vault trusts a price only when both keys agree. Its price check (`oracle`, PactolusCheckV9) holds a
 ///         price that a second key posts from another machine: deposits, compounding, rebalance and redeploy need the pool
@@ -39,7 +40,7 @@ interface ICapSource { function capFor(address vault) external view returns (uin
 ///         - the one-sided part of a deposit is priced at the worst of reference, pool, the check's price, anchor and the recent low and
 ///           high of the reference; it is refused when those slow prices would cost the depositor more than 1%, and
 ///           the allowance for one-sided shares (20% of the supply) is per day instead of per deposit;
-///         - the rebalance swap is bound to the reference and the current price too, not only to the anchor;
+///         - the rebalance swap is bound to the reference, the check's price and the current price too, not only to the anchor;
 ///         - an emptied vault starts again with the first-deposit rule; near-empty ones accept normal deposits;
 ///         - price check by a second key and outside feeds (see IPactolusOracle), changeable only behind the timelock;
 ///         - no pool switch: the pool (poolId, fee, tickSpacing) and the range width are fixed in initialize().
@@ -265,8 +266,9 @@ abstract contract PactolusVaultV9Base {
     function limitLiquidity() public view returns (uint128) { return _liq(limitLower, limitUpper, LIMIT); }
 
     /// @notice Fees earned and not yet collected. Exact, except on a pool whose hook keeps part of the fees: there it is
-    ///         an estimate from the share that arrived at the last collection (0 before the first one). For display only:
-    ///         deposits, withdrawals and income collect first and count what arrived.
+    ///         an estimate from the share that arrived at the last collection (0 before the first one). A tiny collection can
+    ///         throw it off. For display, and for the smallest size of an exit order; deposits, withdrawals and income
+    ///         collect first and count what arrived.
     function pendingFees() public view returns (uint256 f0, uint256 f1) {
         (f0, f1) = _pendingFees(lower, upper, BASE);
         (uint256 g0, uint256 g1) = _pendingFees(limitLower, limitUpper, LIMIT);
@@ -731,7 +733,8 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
 
     receive() external payable {}
 
-    /// @notice The most shares there may be after a deposit. Community vaults ask their factory for it at each deposit.
+    /// @notice The most shares there may be after a deposit. It limits deposits, not holdings: tokens sent to the vault pass it.
+    ///         Community vaults ask their factory for it at each deposit; without an answer only deposits wait.
     function maxTotalSupply() public view returns (uint256) {
         return _cap == CAP_FROM_OWNER ? ICapSource(owner).capFor(address(this)) : _cap;
     }
@@ -838,6 +841,8 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         emit FeesClaimed(feeRecipient, a0, a1);
     }
 
+    /// @notice Move the reference toward the pool price by at most maxRefStepBps. A price past the pool's counts as the pool's,
+    ///         one behind the old reference as the old one; what was stored is in the event.
     function postReferencePrice(uint160 sqrtPriceX96) external onlyKeeper {
         if (sqrtPriceX96 < TickMath.MIN_SQRT_PRICE || sqrtPriceX96 > TickMath.MAX_SQRT_PRICE) revert BadConfig();
         (uint160 pool,) = sqrtPrice();
@@ -855,7 +860,8 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
     }
 
     /// @notice Re-centre the base on the anchor (only near/outside an edge), guarded swap toward the base ratio,
-    ///         then put whatever is left into the limit position next to the price.
+    ///         then put whatever is left into the limit position next to the price. maxSwapImpactBps should stay below the
+    ///         band of the price check: then the swap ends at a price the check still accepts.
     function rebalance() external onlyKeeper nonReentrant {
         uint160 checked = _checkMove();
         (, int24 tick) = sqrtPrice();
@@ -997,7 +1003,7 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
         }
     }
 
-    /// @notice Pay out your earned fees: burns your own shares worth them (at the reference price) and sends the
+    /// @notice Pay out your earned fees, as far as the shares you hold here cover them; the rest stays due: burns your own shares worth them (at the reference price) and sends the
     ///         pro-rata tokens to `to`. Never touches anyone else's shares.
     function claimIncome(address to, uint256 amount0Min, uint256 amount1Min)
         external nonReentrant returns (uint256 amount0, uint256 amount1)
