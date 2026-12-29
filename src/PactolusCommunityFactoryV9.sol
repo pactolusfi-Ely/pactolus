@@ -12,6 +12,9 @@ interface IStateViewTicks {
     function getTickLiquidity(bytes32 poolId, int24 tick) external view returns (uint128 gross, int128 net);
 }
 
+/// @dev PactolusCheckV9: reverts unless the second key's fresh price for the vault agrees with this one
+interface ICheckFor { function checkFor(address vault, uint160 sqrtPriceX96) external view returns (uint160); }
+
 /// @dev the parts of a Montra launch token this factory reads
 interface IMontraToken {
     function poolId() external view returns (bytes32);      // the pool it was launched in
@@ -23,12 +26,15 @@ interface IMontraToken {
 ///         template) with an allowlisted base token. No approval by Pactolus: after the checks below, `open()` (anyone)
 ///         starts deposits. The vaults are PactolusVaultV9 clones and THIS FACTORY is their owner.
 ///
-///         Checks before opening. `check()` (anyone) counts only when the pool trades at the keeper's fresh reference
-///         and that reference is still within START_BAND_BPS of the vault's starting price. The reference moves only
-///         in small steps after the keeper has seen a price for minutes, so a short push counts for nothing. CHECKS
-///         good ones, at least CHECK_INTERVAL and at most CHECK_GAP apart, open the vault. If the reference leaves
-///         the band, the vault can never open and anyone may open a new one in its place; the same goes for a vault
-///         not opened within STALE_AFTER.
+///         Checks before opening. `check()` (anyone) counts only when the pool trades at the keeper's fresh reference,
+///         the second key's price for the vault agrees with that reference, and the reference is still within
+///         START_BAND_BPS of the vault's starting price and inside the vault's range, away from its edges. Reference and
+///         second price take time to follow a pool, so moving the pool to them for one transaction is of use only while
+///         they are still right: a check says that the price held, not that the pool never moved. CHECKS good ones, at
+///         least CHECK_INTERVAL and at most CHECK_GAP apart, open the vault. While the reference is outside the band,
+///         anyone may open a new vault in its place, and one call of `check()` then rejects it for good; the same goes
+///         for a vault not opened within STALE_AFTER. An exit that nobody recorded before the reference came back does
+///         not count.
 ///
 ///         Cap. All community vaults of a pool together (at most one per allowed width) share one limit: the lower of
 ///         `baseCap[base]`, and POOL_SHARE_BPS of the liquidity other people have in the pool. That liquidity is the
@@ -79,7 +85,7 @@ contract PactolusCommunityFactoryV9 {
     uint32 public constant DEPTH_MAX_AGE = 6 hours; // an older reading counts for nothing, and readings further apart are no series
     uint256 public constant MAX_TRACKED = 8;
     uint32 public constant GRACE = 3 days;
-    uint256 internal constant MIN_SHARES = 1000;
+    uint256 internal constant MIN_SHARES = 1000; // as in the vault
 
     address public admin;
     address public keeper;
@@ -111,6 +117,7 @@ contract PactolusCommunityFactoryV9 {
     Pending public pendingTemplate;
     Pending public pendingAdmin;
     Pending public pendingKeeper;
+    Pending public pendingUntrack; // value: the pool id
 
     event VaultCreated(address indexed vault, bytes32 indexed poolId, address indexed creator, address base, int24 lower, int24 upper);
     event VaultOpened(address indexed vault);
@@ -118,6 +125,8 @@ contract PactolusCommunityFactoryV9 {
     event Rejected(address indexed vault);
     event Stopped(address indexed vault, bool stopped); // address(0): all vaults
     event Tracked(bytes32 indexed poolId, address indexed vault);
+    event Untracked(bytes32 indexed poolId, address indexed vault);
+    event KeeperRemoved();
     event CapSynced(address indexed vault, uint256 cap);
     event BaseSet(address indexed token, uint256 cap);
     event TemplateAdded(address indexed template);
@@ -163,6 +172,7 @@ contract PactolusCommunityFactoryV9 {
     /// @notice Open a community vault. `width` = range width in ticks (a multiple of 2 * tickSpacing, at least 4x).
     function createVault(PoolKey calldata key, int24 width) external returns (address vault) {
         if (allStopped) revert IsStopped();
+        if (keeper == address(0)) revert BadConfig(); // between removeKeeper and applyKeeper
         if (key.hooks != montraHook) revert BadPool();
         if (montraHook.codehash != montraHookCodeHash) revert HookChanged();
         uint8 side = _baseSide(key.currency0, key.currency1);
@@ -222,18 +232,21 @@ contract PactolusCommunityFactoryV9 {
         return warmup[vault].rejected || block.timestamp > createdAt[vault] + STALE_AFTER || !_inStartBand(vault);
     }
 
-    /// @notice Record one price check of an unopened vault. Short pushes cannot fail a vault (they revert) nor help it.
+    /// @notice Record one price check of an unopened vault, or that its reference has left the band. That needs no settled
+    ///         pool: the reference takes at least ten steps to get there, so no short push can fail a vault.
     function check(address vault) external {
         Warmup storage w = _unopened(vault);
         PactolusVaultV9 v = PactolusVaultV9(payable(vault));
-        _requireSettled(v);
+        if (!_fresh(v) || v.refUpdatedAt() <= createdAt[vault]) revert StaleReference(); // the first one is not the keeper's
         if (!_inStartBand(vault)) {
             w.rejected = true;
             emit Rejected(vault);
             return;
         }
+        _requireSettled(v);
         if (block.timestamp < w.lastCheck + CHECK_INTERVAL) revert TooEarly();
-        w.good = block.timestamp > w.lastCheck + CHECK_GAP ? 1 : w.good + 1;
+        if (block.timestamp > w.lastCheck + CHECK_GAP) w.good = 1;
+        else if (w.good < CHECKS) w.good++;
         w.lastCheck = uint64(block.timestamp);
         _measureDepth(v);
         emit Checked(vault, w.good);
@@ -400,7 +413,8 @@ contract PactolusCommunityFactoryV9 {
 
     // ------------------------------------------------------------------ admin (adds only, timelocked)
     /// @notice Count another Pactolus vault (official, or an older version) against its pool's share. It can only
-    ///         lower community caps, so it needs no timelock.
+    ///         lower community caps, so it needs no timelock. Its answers are asked for at each deposit: never add a
+    ///         contract that is not one of ours, it could close the pool's community vaults until it is taken off.
     function track(address vault) external onlyAdmin {
         PactolusVaultV9 v = PactolusVaultV9(payable(vault));
         bytes32 id = v.poolId();
@@ -410,6 +424,28 @@ contract PactolusCommunityFactoryV9 {
         for (uint256 i; i < o.length; i++) if (o[i] == vault) revert Exists();
         o.push(vault);
         emit Tracked(id, vault);
+    }
+
+    /// @notice Stop counting a tracked vault (timelocked: it can raise caps).
+    function proposeUntrack(bytes32 id, address vault) external onlyAdmin {
+        pendingUntrack = Pending(vault, uint256(id), uint64(block.timestamp + timelockDelay));
+        emit ChangeQueued("untrack", vault, uint256(id), pendingUntrack.readyAt);
+    }
+
+    function applyUntrack() external onlyAdmin {
+        Pending memory p = pendingUntrack;
+        _ready(p.readyAt);
+        delete pendingUntrack;
+        address[] storage o = _tracked[bytes32(p.value)];
+        uint256 n = o.length;
+        for (uint256 i; i < n; i++) {
+            if (o[i] != p.what) continue;
+            o[i] = o[n - 1];
+            o.pop();
+            emit Untracked(bytes32(p.value), p.what);
+            return;
+        }
+        revert BadConfig();
     }
 
     function proposeBase(address token, uint256 cap) external onlyAdmin {
@@ -444,7 +480,15 @@ contract PactolusCommunityFactoryV9 {
         PactolusVaultV9Module(payable(vault)).revokeKeeper();
     }
 
-    /// @notice New keeper for vaults created from now on (timelocked).
+    /// @notice Safety: take the keeper's role in this factory away at once (stops, readings, the keeper of new vaults).
+    ///         Until a new one applies no vault can be created. The vaults keep theirs: see revokeKeeper.
+    function removeKeeper() external onlyAdmin {
+        keeper = address(0);
+        emit KeeperRemoved();
+    }
+
+    /// @notice New keeper for vaults created from now on (timelocked). To replace a key: apply it here first, and only
+    ///         then call proposeVaultKeeper for each vault.
     function proposeKeeper(address k) external onlyAdmin {
         pendingKeeper = Pending(k, 0, uint64(block.timestamp + timelockDelay));
         emit ChangeQueued("keeper", k, 0, pendingKeeper.readyAt);
@@ -458,12 +502,13 @@ contract PactolusCommunityFactoryV9 {
 
     /// @notice Hand an existing vault the factory's current keeper (the vault's own timelock applies).
     function proposeVaultKeeper(address vault) external onlyAdmin {
-        if (creatorOf[vault] == address(0)) revert BadConfig();
+        if (creatorOf[vault] == address(0) || keeper == address(0)) revert BadConfig();
         PactolusVaultV9Module(payable(vault)).proposeKeeper(keeper);
     }
 
+    /// @notice Refused when the factory has another keeper by now than the one proposed for the vault.
     function applyVaultKeeper(address vault) external onlyAdmin {
-        if (creatorOf[vault] == address(0)) revert BadConfig();
+        if (creatorOf[vault] == address(0) || PactolusVaultV9Module(payable(vault)).pendingKeeper() != keeper) revert BadConfig();
         PactolusVaultV9Module(payable(vault)).applyKeeper();
     }
 
@@ -522,15 +567,22 @@ contract PactolusCommunityFactoryV9 {
         return block.timestamp <= v.refUpdatedAt() + v.maxRefAge();
     }
 
-    /// @dev a keeper reference posted recently, and the pool trading at it
+    /// @dev a keeper reference posted recently, the second key's price at it, and the pool trading at it
     function _requireSettled(PactolusVaultV9 v) internal view {
         if (!_fresh(v)) revert StaleReference();
         (uint160 pool,) = v.sqrtPrice();
-        if (!_near(pool, v.refSqrtPriceX96(), SETTLED_BPS)) revert NotSettled();
+        uint160 ref = v.refSqrtPriceX96();
+        if (!_near(pool, ref, SETTLED_BPS)) revert NotSettled();
+        ICheckFor(priceCheck).checkFor(address(v), ref);
     }
 
+    /// @dev the reference is near the starting price, and where the vault can work: inside its range, not in the edges
     function _inStartBand(address vault) internal view returns (bool) {
-        return _near(PactolusVaultV9(payable(vault)).refSqrtPriceX96(), warmup[vault].startSqrtPriceX96, START_BAND_BPS);
+        PactolusVaultV9 v = PactolusVaultV9(payable(vault));
+        uint160 ref = v.refSqrtPriceX96();
+        int24 edge = v.edgeTicks();
+        return _near(ref, warmup[vault].startSqrtPriceX96, START_BAND_BPS)
+            && ref >= TickMath.getSqrtPriceAtTick(v.lower() + edge) && ref < TickMath.getSqrtPriceAtTick(v.upper() - edge);
     }
 
     function _liquidityOf(PactolusVaultV9 v) internal view returns (uint256) {
@@ -602,6 +654,8 @@ contract PactolusCommunityFactoryV9 {
         if (t == address(0)) return "HYPE";
         (bool ok, bytes memory r) = t.staticcall{gas: 50_000}(abi.encodeWithSignature("symbol()"));
         if (!ok || r.length < 64) return "?";
+        (uint256 at, uint256 len) = abi.decode(r, (uint256, uint256));
+        if (at != 32 || len > r.length - 64) return "?"; // no string: the decoder would revert
         string memory s = abi.decode(r, (string));
         bytes memory b = bytes(s);
         if (b.length == 0 || b.length > 12) return "?";
