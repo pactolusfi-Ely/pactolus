@@ -19,6 +19,7 @@ interface IFactoryOpen {
     function feeRecipient() external view returns (address);
     function priceCheck() external view returns (address);
     function oracleFor(address c0, address c1) external view returns (address);
+    function ownerCall(address vault, bytes calldata data) external returns (bytes memory); // Nest factory only
 }
 
 interface IVaultOpen {
@@ -126,7 +127,8 @@ contract OpenVaultV9 is Script {
         }
         vm.startBroadcast();
         require(msg.sender == w.owner, "run as OWNER");
-        v.setCap(cap);
+        if (v.owner() == w.owner) v.setCap(cap);
+        else f.ownerCall(address(v), abi.encodeCall(IVaultOpen.setCap, (cap))); // a Nest vault: checkVault saw that the factory owns it
         vm.stopBroadcast();
         console2.log(first ? "room for the first deposit only" : "open", address(v), cap);
         if (dollars != 0) allows(address(v));
@@ -214,7 +216,9 @@ contract OpenVaultV9 is Script {
         vault = f.vaultFor(id, w.width);
         require(vault != address(0) && f.official(vault), "no official vault for this pool and width");
         IVaultOpen v = IVaultOpen(vault);
-        require(f.owner() == w.owner && f.creatorOf(vault) == w.owner && v.owner() == w.owner, "not made by or not owned by the owner");
+        // a vault on a pool with a hook of Nest's belongs to its factory, which obeys its owner alone
+        require(f.owner() == w.owner && f.creatorOf(vault) == w.owner && (v.owner() == w.owner || (w.key.hooks != address(0) && v.owner() == address(f))),
+            "not made by or not owned by the owner");
         require(v.poolId() == id && v.rangeWidth() == w.width, "another pool or width");
         require(listed(w.key.currency0) && listed(w.key.currency1), "a token without an outside price");
         require(v.keeper() == w.keeper && v.pendingKeeper() == address(0), "another keeper");

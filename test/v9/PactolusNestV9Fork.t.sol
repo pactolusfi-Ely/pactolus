@@ -6,6 +6,8 @@ import {Test, console2} from "forge-std/Test.sol";
 import {PactolusVaultV9, PactolusVaultV9Module, PactolusVaultV9Base} from "../../src/PactolusVaultV9.sol";
 import {PactolusFactoryNestV9} from "../../src/PactolusFactoryNestV9.sol";
 import {PactolusMathV9} from "../../src/PactolusMathV9.sol";
+import {PactolusCheckV9} from "../../src/PactolusCheckV9.sol";
+import {OpenVaultV9, IFactoryOpen, IVaultOpen} from "../../script/OpenVaultV9.s.sol";
 import {PoolKey, IPoolManager, IStateView} from "../../src/interfaces/IUniswapV4.sol";
 import {Ex, IERC20y} from "./PactolusV9Fork.t.sol";
 
@@ -165,6 +167,52 @@ contract PactolusNestV9ForkTest is Test {
         address v = factory.createOfficial(key, 800); // the place is taken by somebody else's: still possible
         assertTrue(factory.official(v) && !factory.official(strangers) && v != strangers);
         assertEq(factory.creatorOf(v), owner);
+    }
+
+    /// OpenVaultV9 on a vault that its factory owns: the same checks as for any other, and the cap goes through the factory
+    function test_openingANestVault() public {
+        OpenVaultV9 s = new OpenVaultV9();
+        address second = makeAddr("second");
+        PactolusCheckV9 chk = new PactolusCheckV9(owner, second, address(0), 1 days, 15 minutes, 100);
+        PactolusFactoryNestV9 f = new PactolusFactoryNestV9(PM, SV, factory.implementation(), factory.pricer(), owner, keeper, TREASURY,
+            1000, 2500, 0, 1 days, HOOK_USDC, address(chk), HOOK_FACTORY);
+        IFactoryOpen o = IFactoryOpen(address(f));
+        OpenVaultV9.Want memory w = OpenVaultV9.Want(key, 1200, owner, keeper, second);
+        vm.prank(alice); f.createVault(key, 1200);
+        vm.expectRevert(bytes("no official vault for this pool and width")); s.checkOpen(o, w);
+        vm.prank(owner); vault = PactolusVaultV9(payable(f.createOfficial(key, 1200)));
+        assertEq(vault.owner(), address(f));
+        vm.expectRevert(bytes("its price check has no outside price for it")); s.checkOpen(o, w);
+        (address[] memory a, uint160[] memory p) = (new address[](1), new uint160[](1));
+        a[0] = address(vault);
+        (p[0],) = vault.sqrtPrice();
+        vm.prank(owner); chk.setOutsidePrice(a, true);
+        vm.expectRevert(bytes("a price is missing or the pool is away from it: is keeper/prices.js running?")); s.checkOpen(o, w);
+        vm.prank(second); chk.post(a, p, uint64(vm.getBlockTimestamp()));
+        assertEq(s.checkOpen(o, w), address(vault));
+        w.owner = alice; vm.expectRevert(bytes("not made by or not owned by the owner")); s.checkOpen(o, w); w.owner = owner;
+        w.keeper = alice; vm.expectRevert(bytes("another keeper")); s.checkOpen(o, w); w.keeper = keeper;
+        w.signer = alice; vm.expectRevert(bytes("no second key")); s.checkOpen(o, w); w.signer = second;
+        vm.mockCall(address(vault), abi.encodeWithSignature("owner()"), abi.encode(address(factory))); // of another factory
+        vm.expectRevert(bytes("not made by or not owned by the owner")); s.checkOpen(o, w);
+        vm.clearMockedCalls();
+        // room for the first deposit, then for everybody
+        IVaultOpen v = IVaultOpen(address(vault));
+        (uint256 cap, uint256 in0, uint256 in1) = s.firstCap(v, 1_000);
+        bytes memory set = abi.encodeCall(IVaultOpen.setCap, (cap));
+        vm.prank(alice); vm.expectRevert(PactolusFactoryNestV9.NotOwner.selector); o.ownerCall(address(vault), set);
+        vm.prank(owner); o.ownerCall(address(vault), set);
+        assertApproxEqAbs(s.allows(address(vault)), 1_100, 1);
+        vm.startPrank(alice);
+        IERC20y(USDC).approve(address(vault), type(uint256).max);
+        IERC20y(WHYPE).approve(address(vault), type(uint256).max);
+        vault.deposit(in0, in1, 0, alice);
+        vm.stopPrank();
+        assertEq(s.checkVault(o, w), address(vault));
+        s.checkFirst(v, alice);
+        cap = s.capFor(v, 25_000);
+        vm.prank(owner); o.ownerCall(address(vault), abi.encodeCall(IVaultOpen.setCap, (cap)));
+        assertApproxEqAbs(s.allows(address(vault)), 25_000, 1);
     }
 
     function test_vaultsStayWithTheFactory() public {
