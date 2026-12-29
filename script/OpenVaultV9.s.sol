@@ -40,11 +40,13 @@ interface ICheckOpen {
     function inner() external view returns (address);
     function marks(address vault) external view returns (uint160, uint64);
     function passes(address vault, uint160 sqrtPriceX96) external view returns (bool, bytes4);
+    function outsidePrice(address vault) external view returns (bool);
+    function setOutsidePrice(address[] calldata vaults, bool on) external;
 }
 
 /// Opens an official V9 vault in two runs, as OWNER, both with the same description of it:
 ///   FACTORY=0x.. KEEPER=0x.. SIGNER=0x.. CURRENCY0=0x.. CURRENCY1=0x.. FEE=3000 SPACING=60 [HOOK=0x..] WIDTH=3000
-/// The first makes it, official and closed to deposits. The second, once keeper/prices.js posts its price, finds it by
+/// The first makes it, official and closed to deposits, and names it in its price check as a vault with an outside price. The second, once keeper/prices.js posts its price, finds it by
 /// that description, checks it and lets deposits in:
 ///   ... CAP=...
 ///   forge script script/OpenVaultV9.s.sol --rpc-url elysium --broadcast
@@ -70,7 +72,9 @@ contract OpenVaultV9 is Script {
         require(listed(w.key.currency0) && listed(w.key.currency1), "a token without an outside price");
         if (cap == 0) {
             vm.startBroadcast();
-            f.createOfficial(w.key, w.width); // one step: no other vault can come in between
+            address[] memory made = new address[](1);
+            made[0] = f.createOfficial(w.key, w.width); // one step: no other vault can come in between
+            ICheckOpen(IVaultOpen(made[0]).oracle()).setOutsidePrice(made, true); // the owner is the check's admin
             vm.stopBroadcast();
             console2.log("made, closed until its cap is set. Its address: factory.vaultFor(poolId, width), pool id:");
             console2.logBytes32(keccak256(abi.encode(w.key)));
@@ -100,6 +104,7 @@ contract OpenVaultV9 is Script {
         ICheckOpen c = ICheckOpen(v.oracle());
         require(address(c) == (own == address(0) ? f.priceCheck() : own) && v.pendingOracle() == address(0), "another price check");
         require(c.signer() == w.signer && w.signer != w.keeper && c.admin() == w.owner, "no second key");
+        require(c.outsidePrice(vault), "its price check has no outside price for it");
         bool feeds = w.key.currency0 == address(0) && w.key.currency1 == USDC;
         require(!feeds || c.inner() != address(0), "HYPE/USDC without its outside feeds");
         (uint160 p,) = v.sqrtPrice();

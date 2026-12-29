@@ -106,6 +106,7 @@ contract LaunchV9ForkTest is Test {
     function _mark(PactolusVaultV9 v, uint160 p) internal {
         (address[] memory a, uint160[] memory q) = (new address[](1), new uint160[](1));
         (a[0], q[0]) = (address(v), p);
+        if (!chk.outsidePrice(address(v))) { vm.prank(OWNER); chk.setOutsidePrice(a, true); }
         vm.prank(signer);
         chk.post(a, q, uint64(vm.getBlockTimestamp()));
     }

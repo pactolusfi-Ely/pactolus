@@ -15,7 +15,8 @@ import {IPoolManager, IStateView} from "../src/interfaces/IUniswapV4.sol";
 /// implementation and the official factory. At launch that is all: vaults open closed to deposits (DEFAULT_CAP must be 0),
 /// and OpenVaultV9 opens the official ones, for tokens with a price outside the pool. The Nest factory (REF_HOOK) and the
 /// community factory (COMMUNITY_KEEPER) are for later and left out unless LATER=1. Every vault gets the price check; HYPE/USDC
-/// vaults get one of their own that asks five outside price feeds as well (hypeFeeds).
+/// vaults get one of their own that asks five outside price feeds as well (hypeFeeds). A check says no until OWNER has named
+/// the vault in setOutsidePrice: OpenVaultV9 does it for official vaults. Never name one whose only market is its pool.
 /// SIGNER is the second key: made on the machine of keeper/watch.js, and no other role (not the exits' CONFIRMER either,
 /// which is another key on that machine). Its posts must run before a vault can take a deposit. OWNER is admin of the check.
 /// Order of a launch: DeployFeeRouterV3 first (its address is FEE_RECIPIENT here), then this, then DeployExitsV9 with all

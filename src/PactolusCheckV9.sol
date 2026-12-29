@@ -15,15 +15,22 @@ interface IPactolusKeeperOf { function keeper() external view returns (address);
 ///         than `maxAge` ago. So a vault trusts a price only when both keys agree: the keeper's reference and this one.
 ///         The second key runs on another machine and reads the market itself (keeper/prices.js).
 ///
+///         ONLY WITH A PRICE FROM OUTSIDE. A price read from the vault's own pool is no second opinion: whoever moves the pool
+///         moves both keys. So the check says no for every vault until the admin has named it (setOutsidePrice), and the
+///         admin names only vaults whose pair the second key prices somewhere else. The contract cannot see where a posted
+///         price comes from; what it enforces is that nothing happens where nobody has looked. Vaults that anyone may open
+///         start without. The admin takes a name off the list at once; deposits and moves then wait, withdrawals do not.
+///
 ///         What each key can do:
 ///         - The keeper key alone cannot make a vault act at a price the market does not have, for however long it has
 ///           walked or held the vault's reference.
 ///         - The second key alone moves nothing. By posting nothing, or a wrong price, it delays deposits and moves.
 ///         - Both together are held only by the vault's own limits, and by `inner` (PactolusOracleV9) where there is one.
 ///         - A vault whose keeper is the second key gets no yes: one key would hold both roles.
+///         - Neither key can name a vault.
 ///
 ///         The admin takes the second key away at once, and names another one `delay` after announcing it. Prices of an
-///         earlier key do not count. Nothing else can change.
+///         earlier key do not count. Apart from that and the named vaults nothing can change.
 ///         Any vault with a `keeper()` can use it: a price is just the sqrt price of the vault's own pool (Q96).
 contract PactolusCheckV9 {
     address public immutable admin;
@@ -39,14 +46,17 @@ contract PactolusCheckV9 {
 
     struct Mark { uint160 sqrtPriceX96; uint64 at; }
     mapping(address => Mark) public marks;
+    mapping(address => bool) public outsidePrice; // vault => the second key's price for it comes from outside its pool
 
     event Posted(address indexed vault, uint160 sqrtPriceX96, uint64 at);
+    event OutsidePrice(address indexed vault, bool on);
     event SignerQueued(address indexed signer, uint64 readyAt);
     event SignerChanged(address indexed signer);
 
     error BadConfig();
     error NotAllowed();
     error NotReady();
+    error NoOutsidePrice();   // not a vault the admin has named
     error NoFreshPrice();     // deposits and moves are paused until the second key posts again
     error CheckDisagrees();   // the pool is away from the second key's price
     error OneKeyForBoth();
@@ -76,6 +86,7 @@ contract PactolusCheckV9 {
     function check(uint160 sqrtPriceX96) external view returns (uint160) { return checkFor(msg.sender, sqrtPriceX96); }
 
     function checkFor(address vault, uint160 sqrtPriceX96) public view returns (uint160 price) {
+        if (!outsidePrice[vault]) revert NoOutsidePrice();
         Mark memory m = marks[vault];
         price = m.sqrtPriceX96;
         if (price == 0 || m.at < signerSince || block.timestamp > uint256(m.at) + maxAge || signer == address(0)) revert NoFreshPrice();
@@ -93,6 +104,14 @@ contract PactolusCheckV9 {
     modifier onlyAdmin() {
         if (msg.sender != admin) revert NotAllowed();
         _;
+    }
+
+    /// @notice Name vaults whose pair the second key prices outside their own pool, or take them off again. Both at once.
+    function setOutsidePrice(address[] calldata vaults, bool on) external onlyAdmin {
+        for (uint256 i; i < vaults.length; i++) {
+            outsidePrice[vaults[i]] = on;
+            emit OutsidePrice(vaults[i], on);
+        }
     }
 
     /// @notice Lost or stolen second key: from now on it says nothing, and what it said does not count.

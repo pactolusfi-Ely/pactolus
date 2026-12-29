@@ -61,6 +61,7 @@ contract CheckV9Test is Test {
             IERC20z(KNTQ).approve(address(vault), type(uint256).max);
             vm.stopPrank();
         }
+        _name(address(vault), true);
         _mark(mkt);
         vm.prank(alice);
         vault.deposit(5_000e6, 1_000_000e18, 0, alice);
@@ -72,6 +73,8 @@ contract CheckV9Test is Test {
             owner, keeper, makeAddr("treasury"), 1000, 2500, type(uint256).max, 1 days, new address[](0), c);
     }
     function _one(address v, uint160 p) internal pure returns (address[] memory a, uint160[] memory q) { a = new address[](1); q = new uint160[](1); (a[0], q[0]) = (v, p); }
+    /// the admin says that the second key has a price from outside this vault's pool
+    function _name(address v, bool on) internal { address[] memory a = new address[](1); a[0] = v; vm.prank(owner); chk.setOutsidePrice(a, on); }
     function _markAt(address v, uint160 p, uint256 at) internal { (address[] memory a, uint160[] memory q) = _one(v, p); vm.prank(second); chk.post(a, q, uint64(at)); }
     function _mark(uint160 p) internal { _markAt(address(vault), p, vm.getBlockTimestamp()); }
     function _post(uint160 p) internal { vm.prank(keeper); vault.postReferencePrice(p); }
@@ -125,6 +128,7 @@ contract CheckV9Test is Test {
 
     // ---------------------------------------------------------------- what waits for the second key
     function test_nothingBeforeItsFirstPrice() public {
+        _name(address(other), true);
         vm.startPrank(alice);
         IERC20z(USDC).approve(address(other), type(uint256).max);
         IERC20z(KNTQ).approve(address(other), type(uint256).max);
@@ -293,6 +297,44 @@ contract CheckV9Test is Test {
         vm.stopPrank();
     }
 
+    /// two keys that read one pool are one source: without a price from outside nothing starts and nothing follows, for as long
+    /// as the pool is moved, and everybody can leave
+    function test_aVaultWithoutAnOutsidePriceWaits() public {
+        _wait(61);
+        _post(mkt);
+        _mark(mkt);
+        _works();
+        _name(address(vault), false);
+        _refused(PactolusCheckV9.NoOutsidePrice.selector);
+        (uint160 a, uint160 l, uint160 h) = _slow();
+        uint160 p = mkt;
+        for (uint256 i; i < 60; i++) { // both keys follow the pool
+            p = _off(p, 45);
+            _wait(10 minutes);
+            trader.swapTo(p);
+            _mark(p);
+            _post(p);
+        }
+        _refused(PactolusCheckV9.NoOutsidePrice.selector);
+        (uint160 a2, uint160 l2, uint160 h2) = _slow();
+        assertTrue(a2 == a && l2 == l && h2 == h, "the slow prices stay");
+        uint256 all = vault.balanceOf(alice);
+        vm.prank(alice);
+        vault.withdraw(all, 0, 0, alice);
+        assertEq(vault.totalSupply(), 1000, "withdrawals are open");
+    }
+
+    function test_onlyTheAdminNamesVaults() public {
+        address[] memory a = new address[](1);
+        a[0] = address(other);
+        address[4] memory no = [second, keeper, alice, address(other)];
+        for (uint256 i; i < 4; i++) { vm.prank(no[i]); vm.expectRevert(PactolusCheckV9.NotAllowed.selector); chk.setOutsidePrice(a, true); }
+        _markAt(address(other), mkt, vm.getBlockTimestamp());
+        vm.expectRevert(PactolusCheckV9.NoOutsidePrice.selector); chk.checkFor(address(other), mkt); // the next vault starts without
+        _name(address(other), true);
+        assertEq(chk.checkFor(address(other), mkt), mkt);
+    }
+
     function test_oneKeyInBothRolesGetsNoYes() public {
         vm.prank(owner); m.proposeKeeper(second);
         _wait(1 days + 1);
@@ -356,6 +398,7 @@ contract CheckV9Test is Test {
         vm.prank(owner); m.applyOracle();
         _post(mkt);
         chk = c;
+        _name(address(vault), true); // each check has a list of its own
         _mark(mkt);
         _works();
         assertEq(c.checkFor(address(vault), mkt), mkt);
@@ -455,6 +498,8 @@ contract CheckV9Test is Test {
         vm.expectRevert(bytes("no official vault for this pool and width")); s.checkOpen(o, w);
         vm.prank(owner); vault = PactolusVaultV9(payable(f.createOfficial(key, 1200)));
         assertTrue(f.official(address(vault)) && !f.official(strangers) && f.creatorOf(address(vault)) == owner);
+        vm.expectRevert(bytes("its price check has no outside price for it")); s.checkOpen(o, w);
+        _name(address(vault), true);
         vm.expectRevert(bytes("a price is missing or the pool is away from it: is keeper/prices.js running?")); s.checkOpen(o, w);
         _mark(mkt);
         assertEq(s.checkOpen(o, w), address(vault));
@@ -511,6 +556,7 @@ contract CheckV9Test is Test {
         new Att(PM, SV, k).swapTo(mkt); // nothing is in the pool: one step
         (uint160 p,) = vault.sqrtPrice();
         assertEq(p, mkt);
+        _name(address(vault), true);
         _mark(mkt);
         vm.expectRevert(bytes("the vault started far from today's price: wait until its slow prices have followed, or make another"));
         s.checkOpen(IFactoryOpen(address(f)), OpenVaultV9.Want(k, 1200, owner, keeper, second));
