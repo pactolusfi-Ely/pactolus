@@ -19,6 +19,24 @@ window.PACTOLUS = {
       { name: "Nest", factory: "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e", exits: "0x5a72bFAC73D383F22F05f262039494D4bbC9E6Bf", vaults: ["0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF"] },
     ],
   },
+  // ---------------------------------------------------------------- the new contracts: their addresses go here, and only here
+  // While feeRouter or a line's factory or exits is empty, that part is not there and nothing on the site changes.
+  // The vaults in `v9` stay as they are next to them: withdraw, income, orders and Auto-buy go on.
+  //   vaults:  the released ones, as in `v9.more`. `replaces`: the vault in `v9` it takes over from. That one then takes no new
+  //            deposits on the site, shows only to wallets that hold something in it, and tells them how to move.
+  // Auto-buy for the new vaults needs a line of its own in `autoBuys`, with the new factories. After a change raise config.js?v= on every page.
+  next: {
+    feeRouter: "",                                                 // PactolusFeeRouterV3
+    lines: [
+      { name: "", factory: "", exits: "", vaults: [                // Uniswap v4: PactolusFactoryV9, PactolusExitsV9
+        { vault: "", replaces: "0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65" },     // HYPE/USDC
+        { vault: "", replaces: "0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917" },     // HYPE/KNTQ
+      ] },
+      { name: "Nest", factory: "", exits: "", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
+        { vault: "", replaces: "0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF" },     // HYPE/USDC
+      ] },
+    ],
+  },
   // THE SWITCH: true = no vault deposits, no new vaults, no new stop-loss / take-profit orders, and the notice shows.
   // After a change raise config.js?v= on every page. Without the addresses in `v9` above it is true, whatever is written here.
   // Withdrawals, cancels, staking and swap never depend on it.
@@ -117,6 +135,10 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   if (q.get("nf")) P.nestFactory = q.get("nf");
   if (q.get("v9")) [P.v9.factory, P.v9.exits, P.v9.feeRouter] = q.get("v9").split(",");   // ?v9=factory,exits,feeRouter
   if (q.has("v9more")) P.v9.more = q.get("v9more").split(";").map((x) => x.split(",")).map(([name, factory, exits, kind, ...vaults]) => ({ name, factory, exits, kind, ...(vaults.length && { vaults: vaults.filter(Boolean) }) }));   // ?v9more=Nest,factory,exits;Ramses,factory,exits,cl,vault,…
+  if (q.has("next")) {   // ?next=feeRouter;name,factory,exits,vault,replaces,vault,replaces;name,…   (an empty name: Uniswap v4)
+    const [feeRouter, ...lines] = q.get("next").split(";");
+    P.next = { feeRouter, lines: lines.map((x) => x.split(",")).map(([name, factory, exits, ...v]) => ({ name, factory, exits, vaults: v.flatMap((a, i) => (i % 2 ? [] : [{ vault: a, replaces: v[i + 1] }])) })) };
+  }
   if (q.has("paused")) P.depositsPaused = q.get("paused") !== "0";
 }
 // The HTML is written for orders without "Follow the price"
@@ -127,6 +149,7 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
   P.v9on = [P.v9.factory, P.v9.exits, P.v9.feeRouter].every(isAddr);
   P.oldExits = [];
   P.v9more = []; P.shown = [];
+  P.nextOn = false; P.moves = new Map();                             // moves: a vault that has been replaced -> the new one
   if (P.v9on) {
     // everything else that is listed: withdraw only
     P.legacyFactories = [...new Set([P.factory, P.nestFactory, P.communityFactory, P.factoryV5, ...P.moreFactories, ...P.legacyFactories].filter(Boolean))];
@@ -138,7 +161,15 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
       taken.add(low(m.factory));
       P.v9more.push({ name, factory: m.factory, exits: m.exits, kind: m.kind === "cl" ? "cl" : "", vaults: Array.isArray(m.vaults) ? m.vaults.filter(isAddr).map(low) : null });
     }
-    P.shown = P.v9more.filter((m) => !m.vaults || m.vaults.length);   // exchanges with something to show: only they change texts
+    if (isAddr(P.next?.feeRouter)) for (const m of P.next.lines || []) {
+      if (!isAddr(m.factory) || !isAddr(m.exits)) continue;            // not deployed yet
+      if (taken.has(low(m.factory))) { console.warn("config.js: left out an entry of next", m); continue; }
+      const vaults = (m.vaults || []).filter((x) => isAddr(x.vault));
+      taken.add(low(m.factory)); P.nextOn = true;
+      P.v9more.push({ name: m.name, factory: m.factory, exits: m.exits, kind: "", vaults: vaults.map((x) => low(x.vault)), next: true });
+      for (const x of vaults) if (isAddr(x.replaces)) P.moves.set(low(x.replaces), low(x.vault));
+    }
+    P.shown = P.v9more.filter((m) => m.name && !(m.next && P.v9more.some((o) => !o.next && o.name === m.name)) && (!m.vaults || m.vaults.length));   // exchanges with something to show: only they change texts
     Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: P.v9more.map((m) => m.factory), communityFactory: null, nestFactory: null, factoryV5: null });
   } else P.depositsPaused = true;
   // autoSets: the lines of autoBuys that are offered, all addresses in small letters. An address or a factory that is there twice counts once
@@ -166,7 +197,7 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     document.querySelectorAll("[data-autobuy-any]").forEach((el) => { el.hidden = (el.dataset.autobuyAny === "off") === any; });
     // their addresses, one row each
     document.querySelectorAll("[data-autobuy-rows]").forEach((row) => row.before(...P.autoSets.flatMap((s) => {
-      const v4 = s.factories.includes(P.factory.toLowerCase()), on = P.v9more.filter((m) => s.factories.includes(m.factory.toLowerCase())).map((m) => m.name).join(" and ");
+      const v4 = s.factories.includes(P.factory.toLowerCase()), on = P.v9more.filter((m) => s.factories.includes(m.factory.toLowerCase())).map((m) => m.name || "Uniswap v4").join(" and ");
       const conf = P.autoBuys.find((x) => x?.autoBuy && x.autoBuy.toLowerCase() === s.autoBuy);
       return [[v4 ? "PactolusAutoBuy (Pactolus Auto-buy)" : `PactolusAutoBuyV2 (Pactolus Auto-buy for vaults on ${on})`, conf.autoBuy], s.any && [`PactolusAutoBuyAny (Auto-buy for any token${v4 ? "" : `, for vaults on ${on}`})`, conf.any]].filter(Boolean);
     }).map(([t, a]) => {
@@ -194,9 +225,12 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     });
     document.querySelectorAll("[data-on]").forEach((el) => { el.hidden = !P.shown.some((m) => m.name === el.dataset.on); });   // about one exchange only
     document.querySelectorAll("[data-off]").forEach((el) => { el.hidden = P.shown.some((m) => m.name === el.dataset.off); });      // true only without that exchange
-    document.querySelectorAll("[data-v9-more]").forEach((row) => row.before(...P.shown.flatMap((m) => [[`PactolusFactory${m.kind === "cl" ? "CL" : ""}`, `current vaults on ${m.name}`, m.factory], [`PactolusExits${m.kind === "cl" ? "CL" : "V9"}`, `Stop-Loss / Take-Profit for them`, m.exits]].map(([t, what, a]) => {
+    document.querySelectorAll("[data-next]").forEach((el) => { el.hidden = !P.nextOn; });      // about the new contracts only
+    const fresh = P.v9more.filter((m) => m.next).flatMap((m) => [["PactolusFactory" + (m.name || "") + "V9", `new vaults on ${m.name || "Uniswap v4"}`, m.factory], ["PactolusExitsV9", "Stop-Loss / Take-Profit for them", m.exits]]);
+    if (P.nextOn) fresh.push(["PactolusFeeRouterV3", "fee address of the new vaults", P.next.feeRouter]);
+    document.querySelectorAll("[data-v9-more]").forEach((row) => row.before(...P.shown.filter((m) => !m.next).flatMap((m) => [[`PactolusFactory${m.kind === "cl" ? "CL" : ""}`, `current vaults on ${m.name}`, m.factory], [`PactolusExits${m.kind === "cl" ? "CL" : "V9"}`, `Stop-Loss / Take-Profit for them`, m.exits]]).concat(fresh).map(([t, what, a]) => {
       const tr = document.createElement("tr"), th = document.createElement("th"), td = document.createElement("td"), code = document.createElement("code");
       th.textContent = `${t} (${what})`; code.textContent = a; td.append(code); tr.append(th, td); return tr;
-    }))));
+    })));
   }
 }

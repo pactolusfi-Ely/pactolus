@@ -24,6 +24,9 @@
     ok.forEach((v, i) => { v.raw.passes = c[2 * i]; v.raw.mark = c[2 * i + 1]; take(v, v.raw, v.nine.now); });
     return c.slice(2 * ok.length);
   }
+  // what differs between the vaults on the new contracts (v.next) and the earlier ones
+  const locked = (v) => (v.next ? 1_000_000n : 1000n);                 // starter shares that stay behind for good
+  const dustPart = (v) => (v.next ? 400n : 10_000n);                   // a token up to this part of the vault does not count for its mix
   const clock = (n) => n.now + Math.floor((Date.now() - n.readAt) / 1000);
 
   // ------------------------------------------------------------------ is it taking deposits?
@@ -34,6 +37,7 @@
     full: ["Vault is full", "Full", "This vault has reached its deposit cap. There is room again when somebody withdraws or the cap is raised." + OUT],
     noprice: ["Waiting for a price", "Deposits waiting", "Deposits are waiting for a fresh price. They open again by themselves as soon as one arrives." + OUT],
     moving: ["Waiting for the price", "Deposits waiting", "The pool's price does not match the rest of the market right now. Deposits wait until it does." + OUT],
+    unnamed: ["Not open yet", "Not open yet", "This vault does not take deposits yet: we have no price for it from outside its own pool." + OUT],
     unconfirmed: ["Waiting for the price", "Deposits waiting", "The outside price feeds do not confirm the pool's price right now. Deposits wait until they do." + OUT],
   };
   /** null = deposits are open; else { key, button, badge, text } */
@@ -44,7 +48,7 @@
     if (v.supply + v.cap / 1000n >= v.cap) return say("full");
     if (!n) return say("noprice");
     if (clock(n) > v.refAt + v.refAge) return say("noprice");
-    if (n.passes === false) return say({ "0xae70ae1b": "moving", "0x34b0b712": "unconfirmed" }[n.why] || "noprice");   // CheckDisagrees, OracleDisagrees; else NoFreshPrice
+    if (n.passes === false) return say({ "0xae70ae1b": "moving", "0x34b0b712": "unconfirmed", "0x2cf063c2": "unnamed" }[n.why] || "noprice");   // CheckDisagrees, OracleDisagrees, NoOutsidePrice; else NoFreshPrice
     if (!within(n.ref, v.sqrtP, n.maxDev)) return say("moving");
     return null;
   }
@@ -58,12 +62,13 @@
   }
 
   // ------------------------------------------------------------------ what a deposit gets: PactolusMathV9.sharesFor, step by step
+  // q.next: as the new contracts do it. The part in the vault's mix counts as supply for the day's room, and the fee is the vault's own
   const min = (...x) => x.reduce((a, b) => (b < a ? b : a)), max = (...x) => x.reduce((a, b) => (b > a ? b : a));
   const up = (a, b, c) => (a * b + c - 1n) / c;
   const in1 = (a, p) => a * p / Q96 * p / Q96;
   const LIMIT = 2000n * 10n ** 14n;                    // one-sided shares per day: 20% of the supply
   function sharesFor(q) {
-    const v0 = in1(q.t0, q.low), dust = (v0 + q.t1) / 10_000n;
+    const v0 = in1(q.t0, q.low), dust = (v0 + q.t1) / q.dust;
     const s0 = v0 <= dust ? null : q.a0 * q.supply / q.t0, s1 = q.t1 <= dust ? null : q.a1 * q.supply / q.t1;
     const balanced = s0 == null ? s1 ?? 0n : s1 == null ? s0 : min(s0, s1);
     const val = (p) => (in1(q.a0, p) + q.a1) * q.supply / (up(up(q.t0, p, Q96), p, Q96) + q.t1 + 1n);
@@ -72,15 +77,17 @@
     const used = q.used > refill ? q.used - refill : 0n;
     if (all <= balanced) return { shares: all, extra: 0n, market, used };
     let extra = all - balanced, paid = all;
-    const room = (LIMIT - used) * q.supply / E18, short = extra > room;   // short: part of the money would get no shares
+    const room = (LIMIT - used) * (q.next ? q.supply + balanced : q.supply) / E18, short = extra > room;   // short: part of the money would get no shares
     if (short) { extra = room; paid = balanced + extra; }
     if (paid < market * 9900n / 10_000n) return all / 50n < q.supply ? { refused: true, market, used, extra, short } : { shares: all * 10_000n / 14_000n, extra: 0n, market, used, short, takeover: true };
-    return { shares: paid - up(extra, 30n, 10_000n), extra, market, used, short };
+    return { shares: paid - up(extra, q.fee, 10_000n), extra, market, used, short };
   }
-  /** the deposit (a0, a1) into v at the prices last read. Only for vaults that hold deposits (supply > 1000). */
+  /** the deposit (a0, a1) into v at the prices last read. Only for vaults that hold deposits (supply > locked(v)).
+   *  The second key's price: on the new contracts it stands with the slow prices, before that with the market ones */
   function quote(v, a0, a1) {
-    const n = v.nine, two = n.mark > 0n ? [n.ref, v.sqrtP, n.mark] : [n.ref, v.sqrtP];
-    return sharesFor({ a0, a1, t0: v.total0, t1: v.total1, supply: v.supply, low: min(...two), high: max(...two), wideLow: min(n.recentLow, n.anchor), wideHigh: max(n.recentHigh, n.anchor),
+    const n = v.nine, mark = n.mark > 0n ? [n.mark] : [], two = [n.ref, v.sqrtP, ...(v.next ? [] : mark)], slow = [n.anchor, ...(v.next ? mark : [])];
+    return sharesFor({ a0, a1, t0: v.total0, t1: v.total1, supply: v.supply, low: min(...two), high: max(...two), wideLow: min(n.recentLow, ...slow), wideHigh: max(n.recentHigh, ...slow),
+      next: v.next, dust: dustPart(v), fee: v.next ? BigInt(v.oneFee) : 30n,
       used: n.used, elapsed: BigInt(Math.max(0, clock(n) - n.usedAt)) });
   }
   /** the most of token i alone the vault takes now, in raw units: daily allowance, recent price moves and cap */
@@ -100,5 +107,5 @@
   /** part of today's allowance for one-sided deposits that is left, 0 to 1 */
   const allowanceLeft = (v) => 1 - Number(quote(v, 0n, 0n).used) / Number(LIMIT);
 
-  window.V9 = { S, CLOCK, take, check, closed, quote, mostOf, moved, allowanceLeft, sharesFor };
+  window.V9 = { S, CLOCK, take, check, closed, quote, mostOf, moved, allowanceLeft, sharesFor, locked, dustPart };
 })();

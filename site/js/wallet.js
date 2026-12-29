@@ -12,6 +12,8 @@
 
   const V9_ERRORS = [
     [/NoFreshPrice|0xec35c292|OneKeyForBoth|0xe1b22495|StaleReference|0x84a3d11a/i, "Deposits are waiting for a fresh price. Try again in a few minutes. Withdrawals work as usual."],
+    [/NoOutsidePrice|0x2cf063c2/i, "This vault does not take deposits yet: we have no price for it from outside its own pool. Withdrawals work as usual."],
+    [/VaultBusy|0xf8820d59|0x0f2e5b6c/i, "The vault is busy right now. Try again in a moment."],
     [/OracleDisagrees|0x34b0b712/i, "The outside price feeds do not confirm the pool's price right now. Try again in a few minutes. Withdrawals work as usual."],
     [/CheckDisagrees|0xae70ae1b|PriceDeviation|0x94e8dec3/i, "The pool's price does not match the rest of the market right now. Try again in a few minutes. Withdrawals work as usual."],
     [/CapExceeded|0xa4875a49/i, "That is more than the vault's deposit cap leaves room for. Deposit less."],

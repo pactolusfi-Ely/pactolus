@@ -1875,3 +1875,13 @@ h2 { font-size: clamp(28px, 3vw, 40px); }
 .ab-addr .err { color: var(--terracotta); }
 #abAny .err { margin: 0 0 12px; }
 .dlg #abOwn, .dlg #abMove { font-size: 14.5px; }
+
+/* a vault that has been replaced: the two steps to the new one, on its own page */
+.move-box { grid-column: 1 / -1; }
+.move-box .btn { grid-column: 2; justify-self: start; margin: 6px 0 8px; }
+
+/* least payout of an order, with a suggestion */
+.field.least, .field.least > span { display: block; }
+.field.least .xsym { display: inline; }
+.field.least button { float: right; }
+.field.least button[hidden] { display: none; }

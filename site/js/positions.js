@@ -196,7 +196,7 @@
         fee: isCl ? null : Number(E.dec.uint(x.fee)), feeNow: poolFee[v] ? `${+(Number(E.dec.uint(poolFee[v])) / 1e4).toFixed(4)}%` : "",
         lower: Number(E.dec.int(x.lower)), upper: Number(E.dec.int(x.upper)), tick: Number(E.dec.int(x.sqrtPrice, 1)),
         a0: supply ? E.dec.uint(x.totals, 0) * mine / supply : 0n, a1: supply ? E.dec.uint(x.totals, 1) * mine / supply : 0n,
-        v9: C.v9on && !all[i].old, tag: all[i].tag, retired: legacy.has(v.toLowerCase()), stranger: C.v9on && !all[i].old && !all[i].official, single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
+        v9: C.v9on && !all[i].old, tag: all[i].tag, to: all[i].to, retired: legacy.has(v.toLowerCase()), stranger: C.v9on && !all[i].old && !all[i].official, single: single.has(v.toLowerCase()), paused: E.dec.bool(x.paused), pending: x.pending ? [E.dec.uint(x.pending, 0), E.dec.uint(x.pending, 1)] : [0n, 0n],
         perf: x.perf ? Number(E.dec.uint(x.perf)) : 1000 });
     });
     await ensureTokens(out.flatMap((v) => [v.c0, v.c1]));
@@ -231,6 +231,7 @@
     return `<article class="vault pos">
       <div class="pair"><h3>${both((t) => esc(t.sym)).join("/")}</h3><span class="badge ${v.retired ? "soon" : v.paused ? "out" : v.inRange ? "in" : "out"}">${v.retired ? "Retired · withdraw" : v.paused ? "Paused" : v.inRange ? "In range · earning" : v.single ? "Waiting for price" : "Re-centring"}</span></div>
       <p class="sub">${v.stranger ? "Not a Pactolus vault: somebody else opened it. You can withdraw in the app any time." : v.retired ? "Older vault version, withdraw only. Take your funds out in the app" + (window.PACTOLUS.depositsPaused || window.PACTOLUS.v9on ? " any time." : " and deposit into a current vault.")
+        : v.to ? "There is a new version of this vault. The app shows how to move. You can withdraw any time."
         : v.single ? `Pactolus single-sided vault · Uniswap v4 ${feeLabel(v.fee)}`
         : `Pactolus vault · ${v.tag ? esc(v.tag) : "Uniswap v4"} ${v.fee == null ? v.feeNow : feeLabel(v.fee)}${window.VLIST.reachTxt(v) ? ` · ${window.VLIST.reachTxt(v)}` : ""} · the keeper manages the range and compounds fees`}</p>
       ${vaultRange(v)}
@@ -242,7 +243,7 @@
       </dl>
       ${v.fees ? `<p class="note muted fee-note">Your share of the fees since you deposited: ${both((t, k) => `${amt(human(k ? v.fees.f1 : v.fees.f0, t.dec))} ${esc(t.sym)}`).join(" + ")}.
         They're compounded into the vault automatically (already part of the value above), so there's nothing to claim${v.pendValue > 0.005 ? `; ${usd(v.pendValue)} of it gets folded in at the next compound` : ""}.</p>` : v.auto ? `<p class="note muted fee-note">Fees of shares in Auto-buy buy your token. The app shows what is waiting and what was bought.</p>` : ""}
-      <div class="acts">${v.retired ? "" : window.PACTOLUS.depositsPaused ? `<button type="button" class="btn dep-off" disabled>Deposits paused</button>` : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
+      <div class="acts">${v.retired || v.to ? "" : window.PACTOLUS.depositsPaused ? `<button type="button" class="btn dep-off" disabled>Deposits paused</button>` : `<a class="btn" href="/app#v/${v.addr}">Deposit more</a>`}<a class="btn gold" href="/app#v/${v.addr}">Withdraw</a></div>
     </article>`;
   }
 

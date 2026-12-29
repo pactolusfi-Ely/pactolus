@@ -65,12 +65,13 @@
     return f ? of(f, low(addr), true) : null;
   }
   /** what the site knows about a vault of a current factory, before asking the chain (null: not one of our factories).
-   *  hidden: official, but config.js does not release it yet. It then shows only at its own address and to wallets with shares in it. */
+   *  hidden: official, but config.js does not release it yet, or it has been replaced by a new one (`to`). It then shows only at its own
+   *  address and to wallets with shares in it. */
   function entry(addr, factory, official = true) {
     const f = F.find((x) => !x.old && low(x.addr) === low(factory || ""));
     return f ? of(f, low(addr), official) : null;
   }
-  const of = (f, addr, official) => ({ addr, factory: f.addr, old: f.old, official, exits: f.exits || C.exits, tag: f.tag || "", kind: f.kind || "", hidden: official && !!f.vaults && !f.vaults.includes(addr) });
+  const of = (f, addr, official) => ({ addr, factory: f.addr, old: f.old, official, exits: f.exits || C.exits, tag: f.tag || "", kind: f.kind || "", hidden: official && ((!!f.vaults && !f.vaults.includes(addr)) || C.moves.has(addr)), to: C.moves.get(addr) || "" });
 
   let scan = null, line = Promise.resolve();
   /** -> [{ addr, factory, old }]. Comes back after the first page; `onMore` is called when a later page adds a vault. */

@@ -232,6 +232,8 @@
     pricer: "0xa6138ed9", createVaultFor: "0xb9a99cfc", partnerOf: "0xe32c25b8",
     // V7 (income mode, pool switch; module = delegatecall code)
     module: "0xb86d5298",
+    // the new V9 contracts: locked() tells a vault of theirs, older ones do not have it
+    locked: "0xcf309012", oneSidedFee: "0x04ddb62e", incomeOf: "0x9b03bea6",
   };
 
   // ---- EIP-6963 wallets
