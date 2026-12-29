@@ -693,7 +693,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         initialized = true;
         int24 w = p.upper - p.lower;
         if (p.perfFeeBps > _MAX_PERF_FEE || p.creatorShareBps > 10_000 || p.key.currency0 >= p.key.currency1
-            || p.owner == address(0) || p.feeRecipient == address(0)
+            || p.cap == CAP_FROM_OWNER || p.owner == address(0) || p.feeRecipient == address(0)
             || p.timelockDelay < _MIN_TIMELOCK || p.timelockDelay > 30 days
             || w < 4 * p.key.tickSpacing || w > 20_000 || (w / 2) % p.key.tickSpacing != 0) revert BadConfig();
         _lock = 1;
@@ -959,14 +959,19 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
     ///         not have to fit each other then. Contracts that read both ask this first.
     function locked() external view returns (bool) { return _lock != 1; }
 
-    /// @notice Take your fees as income (true) or let them compound (false). Fees earned so far stay claimable.
-    function setIncomeMode(bool on) external {
+    /// @notice Take your fees as income (true) or let them compound (false). The vault's fees are collected first, so
+    ///         each counts for the mode it was earned in. Income earned so far stays claimable.
+    function setIncomeMode(bool on) external nonReentrant {
+        _realiseFees();
         _settle(msg.sender);
         incomeMode[msg.sender] = on;
         emit IncomeMode(msg.sender, on);
     }
 
-    /// @notice Fees earned by `holder` in income mode and not yet paid (token amounts, before conversion).
+    /// @notice Fees earned by `holder` in income mode and not yet paid (token amounts, before conversion). A withdrawal
+    ///         takes the fees of its shares along, so this goes down with the holder's balance. Fees count when the vault
+    ///         collects them, for whoever holds the shares then; a transfer does not collect, and leaves this with the
+    ///         sender. Shares parked elsewhere are not in the balance: claim before parking some and withdrawing the rest.
     function incomeOf(address holder) public view returns (uint256 e0, uint256 e1) {
         (e0, e1) = (income0[holder], income1[holder]);
         if (incomeMode[holder]) {
@@ -985,9 +990,12 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
         if (amount0 < amount0Min || amount1 < amount1Min) revert Slippage();
     }
 
-    /// @notice The keeper pays income out on the holder's behalf, always to the holder.
+    /// @notice The keeper pays income out on the holder's behalf, always to the holder, and only while the price check
+    ///         agrees with the pool. The holder's own claim does not ask it.
     function payIncome(address holder) external onlyKeeper nonReentrant returns (uint256, uint256) {
         if (!incomeMode[holder]) revert NotNeeded();
+        (uint160 sqrtP,) = sqrtPrice();
+        if (oracle != address(0)) IPactolusOracle(oracle).check(sqrtP);
         return _payIncome(holder, holder);
     }
 
@@ -998,6 +1006,20 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
         if (a1 > 0) _send(currency1, creator, a1);
         if (a0 > 0) _send(currency0, creator, a0);
         emit FeesClaimed(creator, a0, a1);
+    }
+
+    /// @notice One currency of claimCreatorFees() on its own, for a creator that cannot receive the other one.
+    function claimCreatorFeesIn(address currency) external nonReentrant returns (uint256 a) {
+        if (currency == currency0) {
+            (a, creatorOwed0) = (creatorOwed0, 0);
+            emit FeesClaimed(creator, a, 0);
+        } else if (currency == currency1) {
+            (a, creatorOwed1) = (creatorOwed1, 0);
+            emit FeesClaimed(creator, 0, a);
+        } else {
+            revert BadConfig();
+        }
+        if (a > 0) _send(currency, creator, a);
     }
 
     /// @notice Where the protocol's performance fee goes (e.g. the PCTLS staking fee router): timelocked, so
@@ -1027,7 +1049,12 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
         emit ConfigChanged();
     }
 
-    function setCap(uint256 cap) external onlyOwner { _cap = cap; emit ConfigChanged(); }
+    /// @notice The most shares there may be after a deposit. CAP_FROM_OWNER only from an owner that answers capFor().
+    function setCap(uint256 cap) external onlyOwner {
+        if (cap == CAP_FROM_OWNER) ICapSource(owner).capFor(address(this));
+        _cap = cap;
+        emit ConfigChanged();
+    }
 
     function setPaused(bool p) external onlyOwner { paused = p; emit ConfigChanged(); }
 
@@ -1100,9 +1127,11 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
         emit ChangeQueued("owner", uint256(uint160(o)), _ownerReadyAt);
     }
 
+    /// @dev a cap that asks the owner does not pass on to the next one: deposits wait until that one sets a cap
     function acceptOwnership() external {
         if (msg.sender != _pendingOwner) revert NotOwner();
         _ready(_ownerReadyAt);
+        if (_cap == CAP_FROM_OWNER) { _cap = 0; emit ConfigChanged(); }
         emit OwnershipTransferred(owner, _pendingOwner);
         (owner, _pendingOwner, _ownerReadyAt) = (_pendingOwner, address(0), 0);
     }

@@ -37,7 +37,7 @@ abstract contract V9Setup is Test {
             owner, keeper, makeAddr("treasury"), 1000, 2500, type(uint256).max, 1 days, new address[](0), address(chk));
         key = PoolKey(address(0), USDC, 2600, 50, address(0));
         IPoolManagerInit(address(PM)).initialize(key, MKT);
-        _use(_create(address(this)));
+        _use(_create(address(this), 1200));
         trader = new Att(PM, SV, key);
         vm.deal(address(trader), 1e9 ether);
         deal(USDC, address(trader), 1e15);
@@ -49,9 +49,9 @@ abstract contract V9Setup is Test {
         _ratio(bob, 1e18);
     }
 
-    function _create(address creator) internal returns (address v) {
+    function _create(address creator, int24 width) internal returns (address v) {
         vm.prank(creator);
-        v = factory.createVault(key, 1200);
+        v = factory.createVault(key, width);
         address[] memory a = new address[](1);
         a[0] = v;
         vm.prank(owner);
