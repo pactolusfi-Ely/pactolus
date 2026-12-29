@@ -461,12 +461,27 @@ abstract contract PactolusVaultV9Base {
     function _addTo(int24 l, int24 u, bytes32 salt) internal returns (uint128 liq) {
         if (l >= u) return 0;
         (uint160 sp,) = sqrtPrice();
-        liq = LiquidityAmounts.getLiquidityForAmounts(
+        liq = _liquidityFor(
             sp, TickMath.getSqrtPriceAtTick(l), TickMath.getSqrtPriceAtTick(u), _bal(currency0), _bal(currency1)
         );
         liq -= liq / 100_000;
         if (liq <= 1000) return 0;
         _modify(l, u, salt, int256(uint256(liq - 1)));
+    }
+
+    /// @dev LiquidityAmounts.getLiquidityForAmounts, but only the smaller of the two estimates has to fit into uint128:
+    ///      right at an edge of the range the other one can be of any size
+    function _liquidityFor(uint160 sp, uint160 sa, uint160 sb, uint256 amount0, uint256 amount1) internal pure returns (uint128) {
+        if (sp < sa) sp = sa;
+        if (sp > sb) sp = sb;
+        uint256 x = type(uint256).max;
+        if (sp < sb) x = FullMath.mulDiv(amount0, FullMath.mulDiv(sp, sb, Q96), sb - sp);
+        if (sp > sa) {
+            uint256 y = FullMath.mulDiv(amount1, Q96, sp - sa);
+            if (y < x) x = y;
+        }
+        if (x > type(uint128).max) revert BadRange();
+        return uint128(x);
     }
 
     function _addBase() internal { _addTo(lower, upper, BASE); }
@@ -538,8 +553,11 @@ abstract contract PactolusVaultV9Base {
         return IPactolusMath(pricer).swapPlan(x0, x1, _bal(currency0), _bal(currency1), sp, maxSwapShareBps);
     }
 
-    function _swapLimit(uint160 sp, bool zeroForOne) internal view returns (uint160) {
-        return IPactolusMath(pricer).swapLimit(anchorSqrtPriceX96, refSqrtPriceX96, sp, maxSwapImpactBps, zeroForOne);
+    /// @dev `checked`: the price the check itself holds (0 = none); it binds the swap like the anchor
+    function _swapLimit(uint160 sp, bool zeroForOne, uint160 checked) internal view returns (uint160) {
+        uint160 a = anchorSqrtPriceX96;
+        if (zeroForOne ? checked > a : checked != 0 && checked < a) a = checked;
+        return IPactolusMath(pricer).swapLimit(a, refSqrtPriceX96, sp, maxSwapImpactBps, zeroForOne);
     }
 
     /// @dev `supply`: the shares the net fees belong to (before a withdrawal's burn), for the income counter
@@ -575,10 +593,10 @@ abstract contract PactolusVaultV9Base {
         return oracle == address(0) ? 0 : IPactolusOracle(oracle).check(sqrtP);
     }
 
-    /// @dev what rebalance and redeploy have in common
-    function _checkMove() internal view {
+    /// @dev what rebalance and redeploy have in common; returns the price the check itself holds (0 = none)
+    function _checkMove() internal view returns (uint160) {
         if (block.timestamp < lastRebalance + minRebalanceInterval) revert TooSoon();
-        _checkPrices();
+        return _checkPrices();
     }
 
     function _within(uint160 a, uint160 b, uint16 bps) internal view returns (bool) {
@@ -726,7 +744,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
             // new vault, or everyone left (only the locked starter shares remain): amounts in the base range's ratio
             uint160 sa = TickMath.getSqrtPriceAtTick(lower);
             uint160 sb = TickMath.getSqrtPriceAtTick(upper);
-            uint128 liq = LiquidityAmounts.getLiquidityForAmounts(sqrtP0, sa, sb, amount0Max, amount1Max);
+            uint128 liq = _liquidityFor(sqrtP0, sa, sb, amount0Max, amount1Max);
             (amount0, amount1) = LiquidityAmounts.getAmountsForLiquidity(sqrtP0, sa, sb, liq);
             if (amount0 > 0) amount0 += 1;
             if (amount1 > 0) amount1 += 1;
@@ -769,12 +787,13 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         if (q.t0 == 0 && q.t1 == 0) revert ZeroShares();
         uint160 ref = refSqrtPriceX96;
         (q.low, q.high) = sp < ref ? (sp, ref) : (ref, sp);
-        if (checked != 0 && checked < q.low) q.low = checked;
-        if (checked > q.high) q.high = checked;
         uint160 a = anchorSqrtPriceX96;
         (q.wideLow, q.wideHigh) = (recentLowSqrtPriceX96, recentHighSqrtPriceX96);
         if (a < q.wideLow) q.wideLow = a;
         if (a > q.wideHigh) q.wideHigh = a;
+        // with the slow prices, not with the market ones: what it costs the depositor counts toward the refusal
+        if (checked != 0 && checked < q.wideLow) q.wideLow = checked;
+        if (checked > q.wideHigh) q.wideHigh = checked;
         (shares, oneSidedUsed) = IPactolusMath(pricer).sharesFor(q);
         oneSidedAt = uint64(block.timestamp);
     }
@@ -816,10 +835,10 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         (uint160 pool,) = sqrtPrice();
         uint160 ref = refSqrtPriceX96;
         if (block.timestamp < refUpdatedAt + minRefInterval) revert TooSoon();
-        bool up = pool >= ref;
-        if (up ? (sqrtPriceX96 < ref || sqrtPriceX96 > pool) : (sqrtPriceX96 > ref || sqrtPriceX96 < pool)) {
-            revert ReferenceStep();
-        }
+        // between the old reference and the pool price: the pool may have moved since the keeper looked
+        (uint160 lo, uint160 hi) = pool < ref ? (pool, ref) : (ref, pool);
+        if (sqrtPriceX96 < lo) sqrtPriceX96 = lo;
+        if (sqrtPriceX96 > hi) sqrtPriceX96 = hi;
         if (!_within(ref, sqrtPriceX96, maxRefStepBps)) revert ReferenceStep();
         _followReference(sqrtPriceX96);
         refSqrtPriceX96 = sqrtPriceX96;
@@ -830,7 +849,7 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
     /// @notice Re-centre the base on the anchor (only near/outside an edge), guarded swap toward the base ratio,
     ///         then put whatever is left into the limit position next to the price.
     function rebalance() external onlyKeeper nonReentrant {
-        _checkMove();
+        uint160 checked = _checkMove();
         (, int24 tick) = sqrtPrice();
         if (tick >= lower + edgeTicks && tick < upper - edgeTicks) revert NotNeeded();
         (int24 nl, int24 nu) = _targetRange();
@@ -844,8 +863,9 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
         (uint160 sp,) = sqrtPrice();
         (bool zeroForOne, uint256 amountIn) = _swapPlan(sp);
         if (amountIn > 0) {
-            // no worse than anchor, reference and current price ± maxSwapImpactBps; otherwise the limit position takes it
-            uint160 limit = _swapLimit(sp, zeroForOne);
+            // no worse than anchor, reference, the check's price and the current one ± maxSwapImpactBps; otherwise the
+            // limit position takes it
+            uint160 limit = _swapLimit(sp, zeroForOne, checked);
             if (zeroForOne ? sp > limit : sp < limit) {
                 _trySwap(zeroForOne, amountIn, limit);
             }
