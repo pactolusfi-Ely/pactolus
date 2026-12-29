@@ -55,11 +55,14 @@ interface IStakingRewards {
 ///           nobody has to hold a pool away from the market to bend them: one short push per slot, undone in the same
 ///           transaction, is enough. While nobody disputes, sales can get worse by up to about 5% plus 10% a day on a
 ///           route with the slowest pace, 15% plus 30% a day on the fast ones. Disputes only limit this: whoever stays
-///           just inside the dispute line (the band plus DISPUTE_BPS) is never disputed, and with the price limit sales
-///           can then be about 3% worse on the slowest pace, 6% at pace 200 and 8% on the fastest, for as long as it is
-///           repeated. What keeps this from paying is not the pace but the size: maxSwap must stay small against the
+///           just inside the dispute line (the band plus DISPUTE_BPS) is never disputed, and may step over it in the
+///           transaction that sells: with the price limit sales can then be about 3.5% worse on the slowest pace, 8% at
+///           pace 200 and 11% on the fastest, for as long as it is repeated. What keeps this from paying is not the pace but the size: maxSwap must stay small against the
 ///           liquidity that others have in the pool, so that moving the pool costs more in fees than a sale brings.
 ///           Somebody who does not mind losing money can still do it. Check maxSwap again when that liquidity shrinks.
+///         - Such a push can also stop the sales of a route: a poke() or dispute() at a pushed price starts its agreement
+///           over, and one in every second interval is enough. It costs the pool's fees each time and brings nothing; the
+///           tokens wait here until it ends, or the owner gives the route another pool.
 ///
 ///         Flow (anyone)
 ///         1. collect(sources)    calls claimFees() on each vault, or claimProtocolFees(this) on PactolusRangeOrders.
@@ -76,7 +79,9 @@ interface IStakingRewards {
 ///           hook behind a proxy this pins the proxy only; the output floor below is what protects a sale.)
 ///         - Fee: static fee <= maxFee, or the dynamic-fee flag. maxFee <= 5% bounds the TOTAL cost of a swap (pool
 ///           fee + any hook tax) on top of the price limit; convert() checks the output against it after the swap.
+///           Uniswap can add a protocol fee of up to 1,000 at any time: give a static fee's route that much more.
 ///         - The output token is a payout token, or one whose route chain reaches one within MAX_HOPS, no cycles.
+///           convert() asks this again: when a later step is removed, the sales before it stop too.
 ///
 ///         Swap guards (no trusted price: everything comes from the pool, over time)
 ///         - Slow reference per route: at most stepBps (0.5% to 3%) per REF_INTERVAL (30 min) toward the pool.
@@ -88,8 +93,8 @@ interface IStakingRewards {
 ///         - Daily bound (see above). After a sharp fall, sales wait until it has faded.
 ///         - Price limit: reference -/+ IMPACT_BPS. Pools whose hook refuses partial fills then revert instead.
 ///         - Output floor: got >= amountUsed valued at that limit price, minus maxFee (and 1 bp rounding).
-///         - Size and rate: at most `maxSwap` per swap, one swap per SWAP_INTERVAL per route. Choose maxSwap small
-///           against the pool's depth.
+///         - Size and rate: at most `maxSwap` per swap and per SWAP_INTERVAL, per route: a swap of less uses up only its
+///           part of the interval. Choose maxSwap small against the pool's depth.
 ///         - The caller's minOut can only make a swap stricter. The caller gets tipBps of the output (<= 0.5%).
 contract PactolusFeeRouterV3 is PactolusBase, IUnlockCallback {
     IPoolManager public immutable poolManager;
@@ -352,16 +357,17 @@ contract PactolusFeeRouterV3 is PactolusBase, IUnlockCallback {
         (uint160 pool, uint24 lpFee) = _poolState(r);
         if (!_within(ref, pool, 2 * r.stepBps)) revert PriceDeviation();
         if (r.fee == DYNAMIC_FEE_FLAG && lpFee > r.maxFee) revert FeeTooHigh();
-        // always the full slot (balance, capped at maxSwap): a caller can't burn the 30-minute slot on dust
+        // always as much as there is, up to maxSwap: the caller has no say in it
         uint256 bal = _balOf(tokenIn);
         amountIn = bal < r.maxSwap ? bal : r.maxSwap;
         if (amountIn == 0) revert ZeroAmount();
-        rs.lastSwapAt = uint64(block.timestamp);
+        rs.lastSwapAt = uint64(block.timestamp); // until the pool has said how much it took, below
 
         bool zeroForOne = tokenIn == r.currency0;
         uint160 worst = _shift(peakSqrtPriceX96[tokenIn], !zeroForOne, slackBps(r.stepBps));
         if (zeroForOne ? ref < worst : ref > worst) revert BelowRecentPrice();
         address out = zeroForOne ? r.currency1 : r.currency0;
+        _reachesPayout(out, tokenIn); // another route of the chain may have changed since this one was applied
         uint160 lim = _shift(ref, !zeroForOne, IMPACT_BPS);
         PoolKey memory key = PoolKey(r.currency0, r.currency1, r.fee, r.tickSpacing, r.hooks);
         SwapParams memory sp = SwapParams(zeroForOne, -int256(amountIn), lim);
@@ -373,6 +379,8 @@ contract PactolusFeeRouterV3 is PactolusBase, IUnlockCallback {
         used = dIn < 0 ? uint256(uint128(-dIn)) : 0;
         got = dOut > 0 ? uint256(uint128(dOut)) : 0;
         if (used > amountIn) revert Slippage();
+        // only the part of the slot that was sold is gone: a sale of dust, out of this balance or this pool, is not the slot
+        rs.lastSwapAt = uint64(block.timestamp - SWAP_INTERVAL + FullMath.mulDivRoundingUp(SWAP_INTERVAL, used, r.maxSwap));
         // whatever the pool / hook did: the output is worth at least `used` at the limit price, minus maxFee
         uint256 floor = _quote(used, lim, zeroForOne) * (1e6 - uint256(r.maxFee)) / 1e6 * 9_999 / 10_000;
         if (got == 0 || got < minOut || got < floor) revert Slippage();
@@ -480,10 +488,14 @@ contract PactolusFeeRouterV3 is PactolusBase, IUnlockCallback {
         }
         (uint160 p,,,) = stateView.getSlot0(keccak256(abi.encode(k)));
         if (p == 0) revert BadRoute(); // pool must exist
-        // the output must reach a payout token through existing routes, without coming back to tokenIn
-        address t = tokenIn == k.currency0 ? k.currency1 : k.currency0;
+        _reachesPayout(tokenIn == k.currency0 ? k.currency1 : k.currency0, tokenIn);
+    }
+
+    /// @dev `t`, sold for by the route of `tokenIn`, must be a payout token or reach one through the present routes, without
+    ///      coming back to tokenIn
+    function _reachesPayout(address t, address tokenIn) internal view {
         for (uint256 i; i < MAX_HOPS; i++) {
-            if (isPayout(t)) return hookHash;
+            if (isPayout(t)) return;
             if (t == tokenIn || routes[t].refSqrtPriceX96 == 0) revert BadRoute();
             Route storage nx = routes[t];
             t = t == nx.currency0 ? nx.currency1 : nx.currency0;

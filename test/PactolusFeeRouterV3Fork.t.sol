@@ -452,6 +452,48 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
         assertLe(used, 200_000e18);
     }
 
+    /// a sale of less than maxSwap uses up only its part of the interval
+    function test_smallSaleLeavesTheRestOfTheInterval() public {
+        _add(HERMES, hermesKey, 200_000e18, 40_000);
+        _settle(HERMES);
+        deal(HERMES, address(router), 100e18); // 1/2000 of maxSwap: a second of 30 minutes
+        (uint256 used,) = router.convert(HERMES, 0, 0);
+        assertEq(used, 100e18);
+        deal(HERMES, address(router), 50_000e18);
+        vm.expectRevert(PactolusFeeRouterV3.TooSoon.selector);
+        router.convert(HERMES, 0, 0);
+        _fwd(1);
+        (used,) = router.convert(HERMES, 0, 0);
+        assertEq(used, 50_000e18);
+        // a quarter of maxSwap: a quarter of the interval
+        deal(HERMES, address(router), 500_000e18);
+        _fwd(450 - 1);
+        vm.expectRevert(PactolusFeeRouterV3.TooSoon.selector);
+        router.convert(HERMES, 0, 0);
+        _fwd(1);
+        (used,) = router.convert(HERMES, 0, 0);
+        assertEq(used, 200_000e18);
+        _fwd(30 minutes - 1);
+        vm.expectRevert(PactolusFeeRouterV3.TooSoon.selector);
+        router.convert(HERMES, 0, 0);
+    }
+
+    /// nothing is sold into a token that has lost its own route
+    function test_brokenChainStopsTheSalesBeforeIt() public {
+        _add(MONTRA, montraKntqKey, 2_000e18, 15_000);
+        deal(MONTRA, address(router), 1_000e18);
+        _settle(MONTRA);
+        vm.prank(owner);
+        router.removeRoute(KNTQ);
+        vm.expectRevert(PactolusFeeRouterV3.BadRoute.selector);
+        router.convert(MONTRA, 0, 0);
+        assertEq(IERC20r(MONTRA).balanceOf(address(router)), 1_000e18, "waits here");
+        _add(KNTQ, kntqKey, 1_500e18, 3000);
+        _settle(MONTRA);
+        (uint256 used,) = router.convert(MONTRA, 0, 0);
+        assertGt(used, 0);
+    }
+
     /// remove is instant and only stops selling; the balance stays
     function test_removeRouteInstant() public {
         deal(KNTQ, address(router), 100e18);
