@@ -293,8 +293,9 @@ abstract contract PactolusVaultV9Base {
         (uint256 b0, uint256 b1) = _withdrawShare(limitLower, limitUpper, LIMIT, shares, supply);
         amount0 += a0 + b0;
         amount1 += a1 + b1;
-        if (amount0 > 0) _send(currency0, to, amount0);
+        // currency0 last: native HYPE hands control to the receiver, and by then nothing is left to pay
         if (amount1 > 0) _send(currency1, to, amount1);
+        if (amount0 > 0) _send(currency0, to, amount0);
         emit Withdraw(from, to, shares, amount0, amount1);
     }
 
@@ -782,8 +783,8 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
     function claimFees() external nonReentrant returns (uint256 a0, uint256 a1) {
         (a0, a1) = (owed0, owed1);
         (owed0, owed1) = (0, 0);
-        if (a0 > 0) _send(currency0, feeRecipient, a0);
         if (a1 > 0) _send(currency1, feeRecipient, a1);
+        if (a0 > 0) _send(currency0, feeRecipient, a0);
         emit FeesClaimed(feeRecipient, a0, a1);
     }
 
@@ -885,6 +886,10 @@ contract PactolusVaultV9 is PactolusVaultV9Base, IUnlockCallback {
 /// @notice Code for income mode and owner settings. Runs only inside a PactolusVaultV9 via
 ///         delegatecall; called directly it has no state (never initialised, no keeper, no owner) and does nothing.
 contract PactolusVaultV9Module is PactolusVaultV9Base {
+    /// @notice True while a deposit, withdrawal, payout or move of this vault is under way: what it holds and its supply do
+    ///         not have to fit each other then. Contracts that read both ask this first.
+    function locked() external view returns (bool) { return _lock != 1; }
+
     /// @notice Take your fees as income (true) or let them compound (false). Fees earned so far stay claimable.
     function setIncomeMode(bool on) external {
         _settle(msg.sender);
@@ -921,8 +926,8 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
     function claimCreatorFees() external nonReentrant returns (uint256 a0, uint256 a1) {
         (a0, a1) = (creatorOwed0, creatorOwed1);
         (creatorOwed0, creatorOwed1) = (0, 0);
-        if (a0 > 0) _send(currency0, creator, a0);
         if (a1 > 0) _send(currency1, creator, a1);
+        if (a0 > 0) _send(currency0, creator, a0);
         emit FeesClaimed(creator, a0, a1);
     }
 

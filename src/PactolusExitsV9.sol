@@ -170,6 +170,7 @@ contract PactolusExitsV9 is IUnlockCallback {
     error BadOrder();
     error UnknownVault();
     error NoOutsidePrice();
+    error VaultBusy();
     error TooSmall();
     error AlreadyPast();
     error StaleReference();
@@ -528,6 +529,9 @@ contract PactolusExitsV9 is IUnlockCallback {
         (address c0, address c1) = (v.currency0(), v.currency1());
         (uint256 m0, uint256 m1) = (minOrderValue[c0], minOrderValue[c1]);
         if (m0 == 0 && m1 == 0) return;
+        // not from inside a payout of the vault, while its holdings and its supply may not fit (older vaults do not say)
+        (bool ok, bytes memory r) = address(v).staticcall(abi.encodeWithSignature("locked()"));
+        if (ok && r.length == 32 && abi.decode(r, (bool))) revert VaultBusy();
         (uint256 a0, uint256 a1) = v.getTotalAmounts();
         uint256 supply = v.totalSupply();
         (a0, a1) = (FullMath.mulDiv(a0, shares, supply), FullMath.mulDiv(a1, shares, supply));
