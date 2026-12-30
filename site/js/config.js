@@ -26,13 +26,13 @@ window.PACTOLUS = {
   //            deposits on the site, shows only to wallets that hold something in it, and tells them how to move.
   // Auto-buy for the new vaults needs a line of its own in `autoBuys`, with the new factories. After a change raise config.js?v= on every page.
   next: {
-    feeRouter: "",                                                 // PactolusFeeRouterV3
+    feeRouter: "0xCe611B01FE8c6d6dAbe177A9270Ad87D95cbF654",                                                 // PactolusFeeRouterV3
     lines: [
-      { name: "", factory: "", exits: "", vaults: [                // Uniswap v4: PactolusFactoryV9, PactolusExitsV9
+      { name: "", factory: "0x0BD65Ee841FB1e30756634d7E941eA7A80c6A0A5", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [                // Uniswap v4: PactolusFactoryV9, PactolusExitsV9
         { vault: "", replaces: "0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65" },     // HYPE/USDC
         { vault: "", replaces: "0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917" },     // HYPE/KNTQ
       ] },
-      { name: "Nest", factory: "", exits: "", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
+      { name: "Nest", factory: "0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
         { vault: "", replaces: "0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF" },     // HYPE/USDC
       ] },
     ],
@@ -80,7 +80,7 @@ window.PACTOLUS = {
     // Ramses and Nest (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own)
     { autoBuy: "0xEC92Ad63835F768775124a8833E6FA0ADB918531", any: "0xD3487A81c3C8e2dc05594627df8A699A1D064475", factories: ["0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e"] },
     // the new vaults (PactolusAutoBuyV2 and a PactolusAutoBuyAny of its own). factories: those of `next` it was deployed for
-    { autoBuy: "", any: "", factories: [] },
+    { autoBuy: "0x7fc63289A0ef3596e62f7b094dC88ACCC2708d08", any: "0xCa51032Aa5205f72A65d3a77f0781eD64da5062C", factories: ["0x0BD65Ee841FB1e30756634d7E941eA7A80c6A0A5", "0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775"] },
   ],
   // PCTLS staking (null: the UI hides it)
   staking: "0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40",
