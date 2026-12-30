@@ -24,7 +24,7 @@
 .au-top b { color: var(--ink); }
 .au-top em { margin-left: auto; font-style: normal; font-weight: 600; color: var(--ink); }
 .au-top .k-fixed { color: #45601f; }
-.au-top .k-changed { color: #7a5210; }
+.au-top .k-open { color: #7a5210; }
 .audit .au-list h3 { font: 600 17px/1.4 var(--serif); letter-spacing: 0; text-transform: none; margin: 6px 0; overflow-wrap: anywhere; }
 .audit .au-a { margin: 0; font-size: 16px; }
 .au-pages img { display: block; width: 100%; height: auto; margin: 0 0 14px; background: #fff; border: 1px solid var(--line); }
@@ -34,7 +34,7 @@
   .audit .au-sum th, .audit .au-sum td { padding: 10px 2px; }
   .audit .au-sum thead th { font-size: 12.5px; vertical-align: bottom; }
   .audit .au-sum th:first-child { width: 28%; }
-  .audit .au-sum th:nth-child(3) { width: 12%; }
-  .audit .au-sum th:nth-child(5) { width: 24%; }
+  .audit .au-sum th:nth-child(3) { width: 13%; }
+  .audit .au-sum th:nth-child(5) { width: 13%; }
   .audit .au-top em { margin-left: 0; }
 }
