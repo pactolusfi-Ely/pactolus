@@ -32,7 +32,7 @@ window.PACTOLUS = {
     lines: [
       { name: "", factory: "0x0BD65Ee841FB1e30756634d7E941eA7A80c6A0A5", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [                // Uniswap v4: PactolusFactoryV9, PactolusExitsV9
         { vault: "0x394Dbcb7e6325768351847589C162BC8c918EA92", replaces: "0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65" },     // HYPE/USDC
-        { vault: "", replaces: "0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917" },     // HYPE/KNTQ
+        { vault: "0xb038B7bA841F29a9Ed8BCa816321050d556A2eA3", replaces: "0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917" },     // HYPE/KNTQ
       ] },
       { name: "Nest", factory: "0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
         { vault: "", replaces: "0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF" },     // HYPE/USDC
