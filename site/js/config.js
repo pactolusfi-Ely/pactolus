@@ -36,6 +36,7 @@ window.PACTOLUS = {
       ] },
       { name: "Nest", factory: "0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
         { vault: "0x572b370FF12461fcFC172c4096a4A170E0cD45Df", replaces: "0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF" },     // HYPE/USDC
+        { vault: "0x7c377f927cC312A99CF5e1ee8966971fC12cEc74" },                                                             // HYPE/KNTQ, -16% / +20%
       ] },
     ],
   },
