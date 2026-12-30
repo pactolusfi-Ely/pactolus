@@ -687,6 +687,15 @@ body.embed { background: var(--paper, #f1f5f9); }
 .badge.anymix { color: var(--olive); background: rgba(5, 150, 105, .12); }
 .badge.nest { color: var(--ink); background: rgba(90, 110, 160, .14); }
 .badge.uni { color: #b0306a; background: rgba(255, 0, 122, .09); }
+.badge.audited { color: #3d5a1c; background: rgba(95, 135, 45, .16); text-decoration: none; }
+.badge.audited::before { content: "✓ "; }
+.vrow-name .badge.audited { display: inline-block; margin-top: 5px; }
+.venue { display: inline-block; justify-self: start; align-self: flex-start; padding: 5px 12px; margin: 0 0 12px; font: 700 14px/1.2 Inter, system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: #fff; }
+.venue.uni { background: #b0306a; }
+.venue.nest { background: #34508f; }
+.vrow-id { display: inline-flex; align-items: center; gap: 10px; }
+.vrow-id .venue { margin: 0; padding: 4px 9px; font-size: 13px; }
+.badge.audited:hover { text-decoration: underline; }
 .wrapbox { padding: 10px 12px; border: 1px solid var(--line, rgba(0,0,0,.1)); border-radius: 10px; }
 .wraprow { display: flex; gap: 8px; margin-top: 8px; }
 .wraprow input { flex: 1; min-width: 0; }

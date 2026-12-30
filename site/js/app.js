@@ -736,8 +736,9 @@
       : wait ? ["soon", wait.badge] : pending ? ["soon", v.v9 ? "Not open yet" : "Awaiting approval"] : v.paused ? ["out", pausedWord] : empty ? ["soon", "New"]
       : inRange ? ["in", "Earning"] : reserveIn(v) ? ["in", "Earning · reserve"] : ["out", "Re-centring"];
     return `<article class="vault${empty && !v.retired ? " is-new" : ""}">
+      ${venueTag(v)}
       <div class="pair"><h3>${pair(v)}</h3><span class="fee-tag">${vfee(v)}${width(v)}${detailLink(v)}</span></div>
-      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.tag ? `<span class="badge nest" title="Runs on a ${esc(v.tag)} pool">${esc(v.tag)}</span>` : v.nest ? `<span class="badge nest" title="Runs on a Nest pool (Uniswap v4 engine, Nest hook)">Nest</span>` : v.v4 ? `<span class="badge uni" title="Runs on a Uniswap v4 pool">Uniswap v4</span>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
+      <span class="badges">${v.v4 && !v.retired ? `<span class="badge ${v.official ? "official" : "community"}">${v.official ? "Official" : "Community"}</span>` : ""}${v.anyRatio && !v.retired ? `<span class="badge anymix" title="Deposit only one token, or any mix, with no swap">Any mix</span>` : ""}${v.next && v.official && !v.retired ? `<a class="badge audited" href="/audit" title="Zero Cool audited this vault's contracts. An audit lowers the risk, it doesn't remove it.">Audited</a>` : ""}<span class="badge ${status[0]}"><i class="dot"></i>${status[1]}</span></span>
       ${v.stranger ? `<p class="sub">Not a Pactolus vault: somebody else opened it. Withdraw only here.</p>` : v.retired ? `<p class="sub">Older vault version · withdraw only.</p>`
         : PAUSED || v.to ? "" : `<p class="depwith"><span>Deposit with</span>${depositWith(v)}</p>`}
       <div class="vstats">
@@ -781,7 +782,7 @@
     put(el, VAULTS.filter((v) => !v.retired && !v.hidden && !hiddenCommunity(v)).map((v) => {
       const inRange = v.tick >= v.lower && v.tick < v.upper, empty = isEmpty(v);
       // same words as the cards in the app; the type tells two vaults on one pair apart
-      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${pair(v, "/")}</b><span>${vfee(v)}${width(v)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}${v.tag ? ` · ${esc(v.tag)}` : ""}</span>
+      return `<a class="mini-row" href="/app#v/${v.addr}"><b>${pair(v, "/")}</b><span>${vfee(v)}${width(v)}${v.launch ? " · single-sided" : v.anyRatio ? " · any mix" : ""}${v.tag ? ` · ${esc(v.tag)}` : ""}${v.next && v.official && !v.retired ? " · ✓ audited" : ""}</span>
         <span>${empty ? "New" : usd(vaultValue(v)) + " deposited"}</span>${v.launch ? `<span class="apr-hi"></span>` : ((h) => `<span class="apr-hi" title="${h[3]}">${h[2]}${h[1] === "earned 7d" ? " 7d" : ""}</span>`)(headYield(v))}<span class="go-arrow">${PAUSED ? "deposits paused" : waiting(v) ? waiting(v).badge.toLowerCase() : v.paused ? "paused" : inRange || empty || v.launch ? "→" : "re-centring"}</span></a>`;
     }).join("") || (V9ON ? `<p class="muted">The first vaults open soon.</p>` : ""));
   }
@@ -828,6 +829,11 @@
   const PHONE = matchMedia("(max-width: 760px)");
   PHONE.addEventListener("change", () => { if ($("#appSide") && VAULTS.length) renderVaults(); });
   const ROMAN = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII","XIII","XIV","XV","XVI","XVII","XVIII","XIX","XX"];
+  /** which exchange the vault's pool is on: the first thing on every vault card */
+  function venueTag(v) {
+    const name = v.tag || (v.nest ? "Nest" : v.v4 ? "Uniswap v4" : "");
+    return name ? `<span class="venue ${name === "Uniswap v4" ? "uni" : "nest"}" title="Runs on a ${esc(name)} pool">${esc(name)}</span>` : "";
+  }
   function rowCard([v, i], n = 0) {
     const t0 = tokenCache[v.c0], t1 = tokenCache[v.c1], tvl = vaultValue(v), empty = isEmpty(v);
     const pending = !v.retired && v.cap === 0n && !(v.launch && W.address && v.launcher && W.address === v.launcher.toLowerCase());
@@ -839,10 +845,10 @@
     const share = shareOf(v);
     const ini = (t) => esc(String(t.sym).slice(0, 1));
     return `<article class="vrow">
-      <div class="vrow-top"><span>#${n + 1}</span><span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span></div>
+      <div class="vrow-top"><span class="vrow-id">#${n + 1}${venueTag(v)}</span><span class="vrow-st ${st[0]}"><i class="dot"></i>${st[1]}</span></div>
       <a class="vrow-main" href="#v/${v.addr}" aria-label="${pair(v)} vault${width(v)}">
         <span class="pairdots" aria-hidden="true">${two(v, (t) => `<i>${ini(t)}</i>`, "")}</span>
-        <span class="vrow-name"><b>${pair(v)}</b><small>${vfee(v)}${width(v)} · ${kind}${v.tag ? ` · ${esc(v.tag)}` : ""}</small></span>
+        <span class="vrow-name"><b>${pair(v)}</b><small>${vfee(v)}${width(v)} · ${kind}${v.next && v.official && !v.retired ? ` <span class="badge audited">Audited</span>` : ""}</small></span>
         <span class="vrow-apr">${v.launch ? `<b>${empty ? "New" : usd(tvl)}</b><small>deposits</small>` : `<b>${headYield(v)[0]}</b><small>${headYield(v)[1]}</small>`}</span>
       </a>
       <div class="vrow-foot">
