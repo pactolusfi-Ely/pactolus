@@ -35,7 +35,7 @@ window.PACTOLUS = {
         { vault: "0xb038B7bA841F29a9Ed8BCa816321050d556A2eA3", replaces: "0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917" },     // HYPE/KNTQ
       ] },
       { name: "Nest", factory: "0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
-        { vault: "", replaces: "0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF" },     // HYPE/USDC
+        { vault: "0x572b370FF12461fcFC172c4096a4A170E0cD45Df", replaces: "0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF" },     // HYPE/USDC
       ] },
     ],
   },
@@ -174,7 +174,7 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
       P.v9more.push({ name: m.name, factory: m.factory, exits: m.exits, kind: "", vaults: vaults.map((x) => low(x.vault)), next: true });
       for (const x of vaults) if (isAddr(x.replaces)) P.moves.set(low(x.replaces), low(x.vault));
     }
-    P.shown = P.v9more.filter((m) => m.name && !(m.next && P.v9more.some((o) => !o.next && o.name === m.name)) && (!m.vaults || m.vaults.length));   // exchanges with something to show: only they change texts
+    P.shown = P.v9more.filter((m) => m.name && !(m.next && P.v9more.some((o) => !o.next && o.name === m.name && (!o.vaults || o.vaults.length))) && (!m.vaults || m.vaults.length));   // exchanges with something to show: only they change texts
     Object.assign(P, { factory: P.v9.factory, factoryVersion: 9, exits: P.v9.exits, moreFactories: P.v9more.map((m) => m.factory), communityFactory: null, nestFactory: null, factoryV5: null });
   } else P.depositsPaused = true;
   // autoSets: the lines of autoBuys that are offered, all addresses in small letters. An address or a factory that is there twice counts once
@@ -227,7 +227,7 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
     // "Uniswap v4" in a text about all our vaults: <span data-venues="or">Uniswap v4</span> -> "Uniswap v4 or Ramses"
     document.querySelectorAll("[data-venues]").forEach((el) => {
       const n = [el.textContent, ...P.shown.map((m) => m.name)], last = n.pop();
-      if (n.length) el.textContent = el.dataset.venues === "list" ? `, ${n.join(", ")} and ${last}` : `${n.join(", ")} ${el.dataset.venues} ${last}`;
+      if (n.length) el.textContent = el.dataset.venues === "list" ? `, ${n.join(", ").replace(/^\s*and /, "")} and ${last}` : `${n.join(", ")} ${el.dataset.venues} ${last}`;
     });
     document.querySelectorAll("[data-on]").forEach((el) => { el.hidden = !P.shown.some((m) => m.name === el.dataset.on); });   // about one exchange only
     document.querySelectorAll("[data-off]").forEach((el) => { el.hidden = P.shown.some((m) => m.name === el.dataset.off); });      // true only without that exchange
