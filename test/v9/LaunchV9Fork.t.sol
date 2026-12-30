@@ -274,7 +274,7 @@ contract LaunchV9ForkTest is Test {
     function _feed(address f, int256 a, uint256 t) internal { vm.mockCall(f, abi.encodeCall(IPriceFeed.latestRoundData, ()), abi.encode(1, a, t, t, 1)); }
 
     function test_nestVault() public {
-        PactolusVaultV9 v = PactolusVaultV9(payable(nest.createVault(PoolKey(USDC, WHYPE, 0x800000, 10, NEST_HOOK), 400)));
+        PactolusVaultV9 v = PactolusVaultV9(payable(nest.createVault(PoolKey(USDC, WHYPE, 0x800000, 10, NEST_HOOK), 460)));
         _lifeOfAnOrder(v, 1_300e6, 20 ether, 300);
     }
 
@@ -322,13 +322,15 @@ contract LaunchV9ForkTest is Test {
 
     function test_nestOrdersLeaveRoomForTheHookFee() public {
         PoolKey memory k = PoolKey(USDC, WHYPE, 0x800000, 10, NEST_HOOK);
-        PactolusVaultV9 v = PactolusVaultV9(payable(nest.createVault(k, 400)));
+        PactolusVaultV9 v = PactolusVaultV9(payable(nest.createVault(k, 460)));
         assertEq(nest.swapFeeOf(address(v)), 10_000, "the hook's highest fee");
         vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector);
         nest.swapFeeOf(address(1));
         _limits(v, 1_300e6, 20 ether, 101);
         vm.mockCallRevert(NEST_HOOK, abi.encodeWithSignature("extsload(bytes32)", bytes32(uint256(keccak256("nest.avr.elysium-hook.storage.v4")) + 5)), "");
         assertEq(nest.swapFeeOf(address(v)), 1e6, "unknown: no new orders");
+        vm.mockCall(NEST_HOOK, abi.encodeWithSignature("extsload(bytes32)", bytes32(uint256(keccak256("nest.avr.elysium-hook.storage.v4")) + 5)), abi.encode(uint256(1)));
+        assertEq(nest.swapFeeOf(address(v)), 0, "a highest fee of 0 is known");
     }
 
     function test_communityOrdersLeaveRoomForTheHookFee() public {

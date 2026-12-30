@@ -99,6 +99,8 @@ interface IPactolusVaultFactory {
 ///           narrow range from the confirmer, or a minimum, keeps the order from selling at that old price.
 ///         - The vault's owner key. It can name another keeper, pause the vault (orders wait, cancel still works) and
 ///           change how fast the reference may move. It cannot take parked shares or change an order.
+///           A community vault has no such key: its factory's admin can only take its keeper away, which stops its
+///           orders until another is named.
 ///         - The minimum payout is the only protection that does not depend on any price, key or program. With both
 ///           minimums at 0 you rely on the two keys alone.
 ///         - A stop is not a guaranteed price. The reference moves in small steps, so in a fall faster than about 12%
@@ -397,7 +399,7 @@ contract PactolusExitsV9 is IUnlockCallback {
             // a real part of it was sold, or what is left is small next to the whole exit
             if (left * 10_000 > amountIn * (10_000 - MIN_SOLD_BPS)) {
                 uint256 have = o.toToken1 ? _bal(key.currency1) - b1 : _bal(key.currency0) - b0;
-                if (_valueUp(left, ref, o.toToken1, 1) * (10_000 - UNSOLD_BPS) > have * UNSOLD_BPS) revert TooLittleSold();
+                if (_valueUp(left * (10_000 - UNSOLD_BPS), ref, o.toToken1, UNSOLD_BPS) > have) revert TooLittleSold();
             }
         }
         out0 = _bal(key.currency0) - b0;
@@ -503,11 +505,12 @@ contract PactolusExitsV9 is IUnlockCallback {
         return ok && r.length == 32 && abi.decode(r, (bool));
     }
 
-    /// @dev what a swap in the vault's pool may cost in fees where its hook sets or takes them, in pips; 0 where the
-    ///      vault's factory does not say
+    /// @dev what a swap in the vault's pool may cost in fees where its hook sets or takes them, in pips; 0 for a pool
+    ///      without a hook, all of it (1e6, so no order) where there is one and the vault's factory does not say
     function _hookFee(address vault) internal view returns (uint256) {
         (bool ok, bytes memory r) = factoryOf(vault).staticcall(abi.encodeCall(IPactolusVaultFactory.swapFeeOf, (vault)));
-        return ok && r.length == 32 ? abi.decode(r, (uint256)) : 0;
+        if (ok && r.length == 32) return abi.decode(r, (uint256));
+        return IPactolusVault(vault).hooks() == address(0) ? 0 : 1e6;
     }
 
     function _follow(IPactolusVault v) internal returns (uint160 p) {

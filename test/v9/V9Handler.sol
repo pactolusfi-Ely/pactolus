@@ -15,10 +15,11 @@ interface IPoolInit { function initialize(PoolKey memory, uint160) external retu
 contract PlainToken {
     string public symbol;
     uint8 public constant decimals = 18;
+    uint256 public totalSupply;
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
     constructor(string memory s) { symbol = s; }
-    function mint(address a, uint256 v) external { balanceOf[a] += v; }
+    function mint(address a, uint256 v) external { balanceOf[a] += v; totalSupply += v; }
     function approve(address s, uint256 v) external returns (bool) { allowance[msg.sender][s] = v; return true; }
     function transfer(address t, uint256 v) external returns (bool) { balanceOf[msg.sender] -= v; balanceOf[t] += v; return true; }
     function transferFrom(address f, address t, uint256 v) external returns (bool) {

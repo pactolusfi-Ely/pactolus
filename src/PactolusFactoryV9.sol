@@ -6,6 +6,8 @@ import {PactolusSplit} from "./PactolusSplit.sol";
 import {TickMath} from "./lib/TickMath.sol";
 import {PoolKey, IPoolManager, IStateView} from "./interfaces/IUniswapV4.sol";
 
+interface ISupply { function totalSupply() external view returns (uint256); }
+
 /// @notice Factory for PactolusVaultV9. Anyone can open a Pactolus vault for any initialised Uniswap v4
 ///         pool that is hookless or uses an allowlisted hook. A hook is allowlisted only through a timelocked
 ///         propose/apply (or at deploy), only if its permission bits cannot touch withdrawals or take a cut of
@@ -60,6 +62,7 @@ contract PactolusFactoryV9 {
 
     uint16 public constant MAX_PERF_FEE = 2000;
     int24 internal constant SWAP_REACH = 50; // ticks: maxSwapImpactBps of a new vault
+    int24 internal constant CHECK_BAND = 100; // ticks: how far from the market the price check lets the slow price be held
     /// @dev hook permission bits (low 14 address bits) that could block or tax withdrawals / liquidity
     uint160 public constant FORBIDDEN_HOOK_FLAGS = (1 << 9) | (1 << 8) | (1 << 1) | (1 << 0);
 
@@ -112,9 +115,12 @@ contract PactolusFactoryV9 {
         if (vaultFor[id][width] != address(0) && msg.sender != owner) revert Exists();
         int24 ts = key.tickSpacing;
         if (ts <= 0 || width < 4 * ts || width > 20_000 || width % (2 * ts) != 0) revert BadConfig();
-        // the edges, where a rebalance is allowed, lie further from the centre than its swap may reach (vault default). In a
-        // narrower range two moves at almost the same price could undo each other, at the holders' cost
-        if (width * 35 / 100 <= SWAP_REACH + ts) revert BadConfig();
+        // the edges, where a rebalance is allowed, lie further from the centre than its swap may reach (vault default) with the
+        // centre as far from the market as the price check allows. In a narrower range moves could undo each other, at the
+        // holders' cost
+        if (width * 35 / 100 <= SWAP_REACH + CHECK_BAND + ts) revert BadConfig();
+        _fits(key.currency0);
+        _fits(key.currency1);
 
         int24 c = tick / ts * ts;
         if (tick < 0 && c != tick) c -= ts;
@@ -271,6 +277,11 @@ contract PactolusFactoryV9 {
             inst := create(0, 0x09, 0x37)
         }
         if (inst == address(0)) revert BadConfig();
+    }
+
+    /// @dev Uniswap v4 cannot pay out fees above int128: a token with a larger supply could block withdrawals
+    function _fits(address token) internal view {
+        if (token != address(0) && ISupply(token).totalSupply() > uint128(type(int128).max)) revert BadConfig();
     }
 
     /// @dev token symbol for the share name; never reverts (weird tokens get "?", native is HYPE)

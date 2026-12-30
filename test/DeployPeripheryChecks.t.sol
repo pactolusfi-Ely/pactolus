@@ -170,7 +170,7 @@ contract DeployPeripheryChecksTest is Test {
         vm.expectRevert("no proposed route for this token");
         router.range(address(f), r[5].tokenIn, "64", p[5]);
         vm.prank(OWNER);
-        f.proposeRoute(r[5].tokenIn, r[5].key, 0.05e8, 3000, 50);
+        f.proposeRoute(r[5].tokenIn, r[5].key, 0.05e8, 4000, 50);
         (uint160 lo, uint160 hi) = router.range(address(f), r[5].tokenIn, "64", p[5]);
         assertEq(lo, r[5].minSqrtPriceX96);
         assertEq(hi, r[5].maxSqrtPriceX96);

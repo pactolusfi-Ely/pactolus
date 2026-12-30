@@ -680,18 +680,21 @@ contract CheckV9Test is Test {
     function test_openingAsksForTheRightPool() public {
         OpenVaultV9 s = new OpenVaultV9();
         PoolKey memory k = PoolKey(USDC, KNTQ, 3000, 60, address(0));
-        s.checkPool(k, 0, 100);
-        k.fee = 8000; s.checkPool(k, 0, 100);
-        k.fee = 8001; vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 0, 100);
-        s.checkPool(k, 0, 200);
-        k.fee = 0x800000; vm.expectRevert(bytes("the hook sets the fee: pass the most a trade pays as HOOK_FEE")); s.checkPool(k, 0, 100);
-        vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 10_000, 100);
-        s.checkPool(k, 3_000, 100);
+        s.checkPool(k, 0, 100, 100);
+        k.fee = 8000; s.checkPool(k, 0, 100, 100);
+        k.fee = 8001; vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 0, 100, 100);
+        s.checkPool(k, 0, 200, 100);
+        vm.expectRevert(bytes("a deposit of one token would cost less than a trade in this pool")); s.checkPool(k, 0, 200, 80);
+        k.fee = 3000; s.checkPool(k, 0, 100, 30);
+        vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 20_000, 100, 100); // a hook on top
+        k.fee = 0x800000; vm.expectRevert(bytes("the hook sets the fee: pass the most a trade pays as HOOK_FEE")); s.checkPool(k, 0, 100, 100);
+        vm.expectRevert(bytes("the pool's fee is too near the band of the price check")); s.checkPool(k, 10_000, 100, 100);
+        s.checkPool(k, 3_000, 100, 100);
         vm.mockCall(KNTQ, abi.encodeWithSignature("totalSupply()"), abi.encode(uint256(1) << 127));
-        vm.expectRevert(bytes("a token with too large a supply")); s.checkPool(k, 3_000, 100);
+        vm.expectRevert(bytes("a token with too large a supply")); s.checkPool(k, 3_000, 100, 100);
         vm.mockCall(KNTQ, abi.encodeWithSignature("totalSupply()"), abi.encode((uint256(1) << 127) - 1));
-        s.checkPool(k, 3_000, 100);
-        k.currency1 = address(trader); vm.expectRevert(bytes("a token without an outside price")); s.checkPool(k, 3_000, 100);
+        s.checkPool(k, 3_000, 100, 100);
+        k.currency1 = address(trader); vm.expectRevert(bytes("a token without an outside price")); s.checkPool(k, 3_000, 100, 100);
     }
 
     /// the pool was pushed while the vault was made, and is back: its slow price is not a real one

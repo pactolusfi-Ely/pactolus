@@ -37,7 +37,7 @@ contract PactolusCommunityV9ForkTest is Test {
     PoolKey montraKey = PoolKey(MONTRA, KNTQ, 0x800000, 200, MONTRA_HOOK);
 
     function setUp() public {
-        vm.createSelectFork(vm.rpcUrl("elysium"));
+        vm.createSelectFork(vm.rpcUrl("elysium"), 33_145_000); // pinned: the liquidity that sets the limits moves
         PactolusVaultV9 impl = new PactolusVaultV9(address(new PactolusVaultV9Module()));
         address[] memory bases = new address[](4);
         uint256[] memory caps = new uint256[](4);

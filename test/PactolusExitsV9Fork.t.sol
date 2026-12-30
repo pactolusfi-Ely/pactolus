@@ -770,6 +770,11 @@ contract PactolusExitsV9ForkTest is ExitsV9Base {
         vm.stopPrank();
         uint256 s = vault.balanceOf(bob);
         uint160 up = _line(50);
+        // a hook takes a fee there and this factory does not say how much: no limit is known to be enough
+        vm.prank(bob);
+        vm.expectRevert(PactolusExitsV9.CostTooHigh.selector);
+        exits.place(address(vault), s, 0, up, false, 500, 0, 1 ether, 5 minutes);
+        vm.mockCall(address(nest), abi.encodeWithSignature("swapFeeOf(address)", address(vault)), abi.encode(uint256(20_000)));
         vm.prank(bob);
         uint256 id = exits.place(address(vault), s, 0, up, false, 400, 0, 1 ether, 5 minutes); // into HYPE
         for (uint256 i; i < 40 && _line(0) < up * uint256(101) / 100; i++) mover.swap(false, 200_000e18);
@@ -915,6 +920,7 @@ contract PactolusExitsV9PoolsForkTest is ExitsV9Base {
         IERC20e(EQTR).approve(address(vault), type(uint256).max);
         vault.approve(address(exits), type(uint256).max);
         vault.deposit{value: 5 ether}(5 ether, 1_000_000e18, 0, bob);
+        vm.mockCall(address(nest), abi.encodeWithSignature("swapFeeOf(address)", address(vault)), abi.encode(uint256(20_000)));
         uint256 id = exits.place(address(vault), vault.balanceOf(bob), _line(-50), 0, true, 400, 0, 0, 5 minutes);
         vm.stopPrank();
         uint160 goal = _line(-100);

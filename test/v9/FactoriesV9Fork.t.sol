@@ -15,6 +15,7 @@ contract OddSymbol {
     constructor(bytes memory a) { answer = a; }
     function decimals() external pure returns (uint8) { return 18; }
     function balanceOf(address) external pure returns (uint256) { return 0; }
+    function totalSupply() external pure returns (uint256) { return 0; }
     function symbol() external view { bytes memory a = answer; assembly { return(add(a, 32), mload(a)) } }
 }
 
@@ -60,20 +61,32 @@ contract FactoriesV9ForkTest is Test {
         }
     }
 
+    /// Uniswap v4 cannot pay out more than int128 holds: donated fees could block withdrawals of a token with a larger supply
+    function test_supplyFitsUniswap() public {
+        PoolKey memory k = _pool(x, y, 3000, 60);
+        for (uint256 i; i < 2; i++) {
+            address t = i == 0 ? x : y;
+            vm.mockCall(t, abi.encodeWithSignature("totalSupply()"), abi.encode(uint256(1) << 127));
+            vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(k, 1200);
+            vm.mockCall(t, abi.encodeWithSignature("totalSupply()"), abi.encode((uint256(1) << 127) - 1));
+        }
+        f.createVault(k, 1200);
+    }
+
     function test_widthsFitTheSpacing() public {
         PoolKey memory one = _pool(x, y, 100, 1);
         PoolKey memory ten = _pool(x, y, 500, 10);
         PoolKey memory sixty = _pool(x, y, 3000, 60);
         vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(one, 201); // no centre on a tick
         vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(ten, 230);
-        // the edges must lie further from the centre than the swap of a rebalance may reach
-        vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(one, 146);
-        vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(ten, 160);
-        vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(sixty, 240);
-        f.createVault(one, 150);
-        f.createVault(ten, 180);
-        PactolusVaultV9 v = PactolusVaultV9(payable(f.createVault(sixty, 360)));
-        assertEq(v.upper() - v.lower(), 360);
+        // the edges must lie further from the centre than the swap of a rebalance may reach, with its centre as far off as the price check allows
+        vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(one, 430);
+        vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(ten, 440);
+        vm.expectRevert(PactolusFactoryV9.BadConfig.selector); f.createVault(sixty, 600);
+        f.createVault(one, 436);
+        f.createVault(ten, 460);
+        PactolusVaultV9 v = PactolusVaultV9(payable(f.createVault(sixty, 720)));
+        assertEq(v.upper() - v.lower(), 720);
         assertGt(v.upper() - v.lower(), 2 * (v.edgeTicks() + int24(uint24(v.maxSwapImpactBps())) + 60));
     }
 

@@ -53,9 +53,9 @@ abstract contract FeeRouterV3ForkBase is Test {
     function setUp() public {
         vm.createSelectFork(vm.rpcUrl("elysium"), 29_291_515); // pinned: pools move
         PactolusFeeRouterV3.RouteInit[] memory rts = new PactolusFeeRouterV3.RouteInit[](3);
-        rts[0] = PactolusFeeRouterV3.RouteInit(KNTQ, kntqKey, 1_500e18, 3000, 50, _price(kntqKey), _price(kntqKey));
-        rts[1] = PactolusFeeRouterV3.RouteInit(ICE, iceKey, 110_000e18, 10_000, 50, _price(iceKey), _price(iceKey));
-        rts[2] = PactolusFeeRouterV3.RouteInit(MONTRA, montraKey, 2_000e18, 20_000, 50, _price(montraKey), _price(montraKey));
+        rts[0] = PactolusFeeRouterV3.RouteInit(KNTQ, kntqKey, 1_500e18, 4000, 50, _price(kntqKey), _price(kntqKey));
+        rts[1] = PactolusFeeRouterV3.RouteInit(ICE, iceKey, 110_000e18, 11_000, 50, _price(iceKey), _price(iceKey));
+        rts[2] = PactolusFeeRouterV3.RouteInit(MONTRA, montraKey, 2_000e18, 21_000, 50, _price(montraKey), _price(montraKey));
         router = new PactolusFeeRouterV3(PM, SV, STAKING, WHYPE, TIP, owner, DELAY, rts);
     }
 
@@ -153,15 +153,15 @@ contract PactolusFeeRouterV3ForkTest is FeeRouterV3ForkBase {
         assertEq(agree, 0);
         assertEq(maxSwap, 1_500e18);
         assertEq(hooks, address(0));
-        assertEq(maxFee, 3000);
+        assertEq(maxFee, 4000);
     }
 
     // ================================================================== the new routes, end to end
     function test_addRoutesThroughTimelockConvertDistribute() public {
         _propose(EQTR, eqtrMontraKey, 50_000e18, 25_000);
-        _propose(HERMES, hermesKey, 200_000e18, 40_000);
-        _propose(EQTSLA, eqtslaKey, 1e8, 3000);
-        _propose(WSPYX, wspyxKey, 1e18, 3000);
+        _propose(HERMES, hermesKey, 200_000e18, 41_000);
+        _propose(EQTSLA, eqtslaKey, 1e8, 4000);
+        _propose(WSPYX, wspyxKey, 1e18, 4000);
         (,,,,, uint64 readyAt) = router.pendingRoute(EQTR);
         assertEq(readyAt, vm.getBlockTimestamp() + DELAY);
 
@@ -227,7 +227,7 @@ contract PactolusFeeRouterV3ForkTest is FeeRouterV3ForkBase {
 
     /// EQTR on the hookless HYPE/EQTR 4% pool, then replaced (timelocked) by the Montra pool
     function test_hooklessEqtr4pctThenReplace() public {
-        _add(EQTR, eqtrPlainKey, 2_000e18, 40_000);
+        _add(EQTR, eqtrPlainKey, 2_000e18, 41_000);
         deal(EQTR, address(router), 1_500e18);
         (uint256 used,) = _convertChecked(EQTR, eqtrPlainKey, 450);
         assertEq(used, 1_500e18);
@@ -265,7 +265,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
     function test_onlyOwnerAddsRemovesTransfers() public {
         vm.startPrank(bob);
         vm.expectRevert(PactolusFeeRouterV3.NotOwner.selector);
-        router.proposeRoute(EQTSLA, eqtslaKey, 1e8, 3000, 50);
+        router.proposeRoute(EQTSLA, eqtslaKey, 1e8, 4000, 50);
         vm.expectRevert(PactolusFeeRouterV3.NotOwner.selector);
         router.applyRoute(EQTSLA, 0, type(uint160).max);
         vm.expectRevert(PactolusFeeRouterV3.NotOwner.selector);
@@ -274,7 +274,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
         router.transferOwnership(bob);
         vm.stopPrank();
         // the proposal is public and can't be applied by anyone else either
-        _propose(EQTSLA, eqtslaKey, 1e8, 3000);
+        _propose(EQTSLA, eqtslaKey, 1e8, 4000);
         _fwd(DELAY);
         vm.prank(bob);
         vm.expectRevert(PactolusFeeRouterV3.NotOwner.selector);
@@ -298,6 +298,8 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
         vm.expectRevert(PactolusFeeRouterV3.HookNotAllowed.selector);
         router.proposeRoute(EQTR, PoolKey(HYPE, EQTR, DYN, 200, noCode), 1e18, 10_000, 50);
         // static fee above maxFee; maxFee above 5%
+        vm.expectRevert(PactolusFeeRouterV3.FeeTooHigh.selector);
+        router.proposeRoute(WSPYX, wspyxKey, 1e18, 3_999, 50); // no room for a protocol fee
         vm.expectRevert(PactolusFeeRouterV3.FeeTooHigh.selector);
         router.proposeRoute(EQTR, eqtrPlainKey, 1e18, 30_000, 50);
         vm.expectRevert(PactolusFeeRouterV3.BadRoute.selector);
@@ -375,7 +377,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
 
     /// pushing a hookless pool beyond the band: refused; inside the band: the loss stays bounded
     function test_sandwichOnHooklessPool() public {
-        _add(WSPYX, wspyxKey, 1e18, 3000);
+        _add(WSPYX, wspyxKey, 1e18, 4000);
         deal(WSPYX, address(router), 1e18);
         _settle(WSPYX);
         Att trader = new Att(PM, SV, wspyxKey);
@@ -434,7 +436,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
 
     /// maxSwap per swap, one swap per 30 minutes, the caller's minOut honoured
     function test_maxSwapAndInterval() public {
-        _add(HERMES, hermesKey, 200_000e18, 40_000);
+        _add(HERMES, hermesKey, 200_000e18, 41_000);
         deal(HERMES, address(router), 500_000e18);
         _settle(HERMES);
         uint256 u0 = IERC20r(USDC).balanceOf(bob);
@@ -454,7 +456,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
 
     /// a sale of less than maxSwap uses up only its part of the interval
     function test_smallSaleLeavesTheRestOfTheInterval() public {
-        _add(HERMES, hermesKey, 200_000e18, 40_000);
+        _add(HERMES, hermesKey, 200_000e18, 41_000);
         _settle(HERMES);
         deal(HERMES, address(router), 100e18); // 1/2000 of maxSwap: a second of 30 minutes
         (uint256 used,) = router.convert(HERMES, 0, 0);
@@ -488,7 +490,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
         vm.expectRevert(PactolusFeeRouterV3.BadRoute.selector);
         router.convert(MONTRA, 0, 0);
         assertEq(IERC20r(MONTRA).balanceOf(address(router)), 1_000e18, "waits here");
-        _add(KNTQ, kntqKey, 1_500e18, 3000);
+        _add(KNTQ, kntqKey, 1_500e18, 4000);
         _settle(MONTRA);
         (uint256 used,) = router.convert(MONTRA, 0, 0);
         assertGt(used, 0);
@@ -497,7 +499,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
     /// remove is instant and only stops selling; the balance stays
     function test_removeRouteInstant() public {
         deal(KNTQ, address(router), 100e18);
-        _propose(EQTSLA, eqtslaKey, 1e8, 3000);
+        _propose(EQTSLA, eqtslaKey, 1e8, 4000);
         vm.startPrank(owner);
         router.removeRoute(KNTQ);
         router.removeRoute(EQTSLA); // drops the pending proposal too
@@ -530,7 +532,7 @@ contract PactolusFeeRouterV3RefusalsForkTest is FeeRouterV3ForkBase {
         assertEq(router.owner(), bob);
         vm.prank(owner);
         vm.expectRevert(PactolusFeeRouterV3.NotOwner.selector);
-        router.proposeRoute(EQTSLA, eqtslaKey, 1e8, 3000, 50);
+        router.proposeRoute(EQTSLA, eqtslaKey, 1e8, 4000, 50);
     }
 
     function test_callbackAndNoPayoutSale() public {
@@ -631,7 +633,7 @@ contract PactolusFeeRouterV3RulesForkTest is FeeRouterV3ForkBase {
         for (uint256 i; i < 3; i++) { router.poke(ICE); _fwd(30 minutes); }
         router.convert(ICE, 0, 0);
         // a replaced route starts over, a removed one too
-        _propose(ICE, iceKey, 1_000e18, 10_000);
+        _propose(ICE, iceKey, 1_000e18, 11_000);
         _fwd(DELAY);
         vm.startPrank(owner);
         router.applyRoute(ICE, 0, type(uint160).max);
@@ -685,7 +687,7 @@ contract PactolusFeeRouterV3RulesForkTest is FeeRouterV3ForkBase {
         router.proposeRoute(ICE, iceKey, 1_000e18, 10_000, 49);
         vm.expectRevert(PactolusFeeRouterV3.BadRoute.selector);
         router.proposeRoute(ICE, iceKey, 1_000e18, 10_000, 301);
-        router.proposeRoute(ICE, iceKey, 1_000e18, 10_000, 200);
+        router.proposeRoute(ICE, iceKey, 1_000e18, 11_000, 200);
         _fwd(DELAY);
         router.applyRoute(ICE, 0, type(uint160).max);
         vm.stopPrank();
@@ -830,7 +832,7 @@ contract PactolusFeeRouterV3RulesForkTest is FeeRouterV3ForkBase {
     // ================================================================== the price a route starts from
     /// EQTSLA proposed and past its timelock; the range is 3% around the market price
     function _readyRoute() internal returns (uint160 p, uint160 lo, uint160 hi) {
-        _propose(EQTSLA, eqtslaKey, 0.1e8, 3000);
+        _propose(EQTSLA, eqtslaKey, 0.1e8, 4000);
         _fwd(DELAY);
         _mover(eqtslaKey);
         p = _price(eqtslaKey);
@@ -906,7 +908,7 @@ contract PactolusFeeRouterV3RulesForkTest is FeeRouterV3ForkBase {
     /// a refused replacement leaves the route that is active as it was
     function test_refusedReplacementChangesNothing() public {
         _settle(ICE);
-        _propose(ICE, iceKey, 1_000e18, 10_000);
+        _propose(ICE, iceKey, 1_000e18, 11_000);
         _fwd(DELAY);
         bytes32 was = _routeHash(ICE);
         vm.prank(owner);
@@ -928,7 +930,7 @@ contract PactolusFeeRouterV3RulesForkTest is FeeRouterV3ForkBase {
     function test_firstRoutesHaveARangeToo() public {
         PactolusFeeRouterV3.RouteInit[] memory r = new PactolusFeeRouterV3.RouteInit[](1);
         uint160 p = _price(eqtslaKey);
-        r[0] = PactolusFeeRouterV3.RouteInit(EQTSLA, eqtslaKey, 0.1e8, 3000, 50, 0, 0); // forgotten
+        r[0] = PactolusFeeRouterV3.RouteInit(EQTSLA, eqtslaKey, 0.1e8, 4000, 50, 0, 0); // forgotten
         vm.expectRevert(PactolusFeeRouterV3.PriceOutOfRange.selector);
         new PactolusFeeRouterV3(PM, SV, STAKING, WHYPE, TIP, owner, DELAY, r);
         (r[0].minSqrtPriceX96, r[0].maxSqrtPriceX96) = (uint160(uint256(p) * 985 / 1000), uint160(uint256(p) * 1015 / 1000));

@@ -1117,7 +1117,7 @@ contract PactolusVaultV9Module is PactolusVaultV9Base {
             || p.maxSwapImpactBps < 4 || p.maxSwapImpactBps > 200
             || p.maxSwapShareBps < 100 || p.maxSwapShareBps > 9_000
             || p.minRebalanceInterval < 5 minutes || p.minRebalanceInterval > 1 days
-            || rangeWidth * 35 / 100 <= int24(uint24(p.maxSwapImpactBps)) + tickSpacing) revert BadConfig();
+            || rangeWidth * 35 / 100 <= int24(uint24(p.maxSwapImpactBps)) + 100 + tickSpacing) revert BadConfig(); // 100: the price check's band
         _pendingParams = p;
         _paramsReadyAt = _readyAt();
         emit ChangeQueued("params", 0, _paramsReadyAt);

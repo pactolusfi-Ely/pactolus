@@ -77,9 +77,9 @@ interface IStakingRewards {
 ///         - Hook: none, or one whose permission bits cannot touch liquidity removal. Its codehash is recorded at
 ///           propose, must be unchanged at apply, and is pinned: convert() and poke() revert if it changes. (For a
 ///           hook behind a proxy this pins the proxy only; the output floor below is what protects a sale.)
-///         - Fee: static fee <= maxFee, or the dynamic-fee flag. maxFee <= 5% bounds the TOTAL cost of a swap (pool
+///         - Fee: static fee plus 1,000 <= maxFee, or the dynamic-fee flag. maxFee <= 5% bounds the TOTAL cost of a swap (pool
 ///           fee + any hook tax) on top of the price limit; convert() checks the output against it after the swap.
-///           Uniswap can add a protocol fee of up to 1,000 at any time: give a static fee's route that much more.
+///           The 1,000 are the largest protocol fee Uniswap can add, at any time.
 ///         - The output token is a payout token, or one whose route chain reaches one within MAX_HOPS, no cycles.
 ///           convert() asks this again: when a later step is removed, the sales before it stop too.
 ///
@@ -94,7 +94,7 @@ interface IStakingRewards {
 ///         - Price limit: reference -/+ IMPACT_BPS. Pools whose hook refuses partial fills then revert instead.
 ///         - Output floor: got >= amountUsed valued at that limit price, minus maxFee (and 1 bp rounding).
 ///         - Size and rate: at most `maxSwap` per swap and per SWAP_INTERVAL, per route: a swap of less uses up only its
-///           part of the interval. Choose maxSwap small against the pool's depth.
+///           part of the interval, so up to twice maxSwap can go within one. Choose maxSwap small against the pool's depth.
 ///         - The caller's minOut can only make a swap stricter. The caller gets tipBps of the output (<= 0.5%).
 contract PactolusFeeRouterV3 is PactolusBase, IUnlockCallback {
     IPoolManager public immutable poolManager;
@@ -479,7 +479,7 @@ contract PactolusFeeRouterV3 is PactolusBase, IUnlockCallback {
             || stepBps < MIN_STEP_BPS || stepBps > MAX_STEP_BPS) revert BadRoute();
         if (k.fee == DYNAMIC_FEE_FLAG) {
             if (k.hooks == address(0)) revert BadRoute(); // a dynamic fee needs a hook to set it
-        } else if (k.fee > maxFee) {
+        } else if (uint256(k.fee) + 1_000 > maxFee) { // room for the largest protocol fee of Uniswap v4
             revert FeeTooHigh();
         }
         if (k.hooks != address(0)) {

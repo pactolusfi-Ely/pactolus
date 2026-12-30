@@ -18,6 +18,7 @@ interface IFactoryOpen {
     function keeper() external view returns (address);
     function feeRecipient() external view returns (address);
     function priceCheck() external view returns (address);
+    function pricer() external view returns (address);
     function oracleFor(address c0, address c1) external view returns (address);
     function ownerCall(address vault, bytes calldata data) external returns (bytes memory); // Nest factory only
 }
@@ -47,6 +48,8 @@ interface IVaultOpen {
     function setCap(uint256 cap) external;
 }
 
+interface IMathOpen { function ONE_SIDED_FEE_BPS() external view returns (uint256); }
+
 interface ICheckOpen {
     function signer() external view returns (address);
     function admin() external view returns (address);
@@ -60,7 +63,7 @@ interface ICheckOpen {
 
 /// Opens an official V9 vault in three runs, as OWNER, all with the same description of it:
 ///   FACTORY=0x.. KEEPER=0x.. SIGNER=0x.. CURRENCY0=0x.. CURRENCY1=0x.. FEE=3000 SPACING=60 [HOOK=0x..] WIDTH=3000
-///   [HOOK_FEE=<all a trade in this pool pays, in 1/1,000,000: needed when the hook sets the fee>]
+///   [HOOK_FEE=<all a trade in this pool pays, in 1/1,000,000: needed when a hook sets or takes a fee>]
 /// 1. makes it, official and closed to deposits, and names it in its price check as a vault with an outside price.
 /// 2. once keeper/prices.js posts its price: finds it by that description, checks it and makes room for one first deposit of
 ///    about DOLLARS and for nothing else. The team then makes that deposit, from any wallet, and leaves it there:
@@ -75,7 +78,8 @@ interface ICheckOpen {
 ///   What the cap allows in dollars now: --sig "allows(address)" <vault>
 /// All refuse a pair with a token that has no market outside the pool (the second key could not judge its price), a token with
 /// a supply that Uniswap v4 cannot count (int128), and a pool fee that is not clearly below the band of the price check: trades
-/// bring a price back only when it is further off than the fee, so there the check could stay shut for long.
+/// bring a price back only when it is further off than the fee, so there the check could stay shut for long. Nor is a fee above
+/// the vaults' own for deposits of one token taken: such a deposit, withdrawn again, would be a cheaper trade.
 contract OpenVaultV9 is Script {
     address constant USDC = 0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65;
 
@@ -99,7 +103,8 @@ contract OpenVaultV9 is Script {
         (uint256 dollars, uint256 cap) = (vm.envOr("DOLLARS", uint256(0)), vm.envOr("CAP", uint256(0)));
         require(dollars == 0 || cap == 0, "DOLLARS or CAP, not both");
         address own = f.oracleFor(w.key.currency0, w.key.currency1);
-        checkPool(w.key, vm.envOr("HOOK_FEE", uint256(0)), ICheckOpen(own == address(0) ? f.priceCheck() : own).bandBps());
+        checkPool(w.key, vm.envOr("HOOK_FEE", uint256(0)), ICheckOpen(own == address(0) ? f.priceCheck() : own).bandBps(),
+            IMathOpen(f.pricer()).ONE_SIDED_FEE_BPS());
         if (dollars == 0 && cap == 0) {
             vm.startBroadcast();
             address[] memory made = new address[](1);
@@ -134,8 +139,9 @@ contract OpenVaultV9 is Script {
         if (dollars != 0) allows(address(v));
     }
 
-    /// what no vault can change later: the tokens and the fee of its pool. `hookFee` counts when the pool leaves its fee to a hook
-    function checkPool(PoolKey memory key, uint256 hookFee, uint256 bandBps) public view {
+    /// what no vault can change later: the tokens and the fee of its pool. `hookFee` counts when it is more
+    /// than the pool's own, `oneSidedBps` is what the vaults of this factory take for a deposit of one token
+    function checkPool(PoolKey memory key, uint256 hookFee, uint256 bandBps, uint256 oneSidedBps) public view {
         require(listed(key.currency0) && listed(key.currency1), "a token without an outside price");
         address[2] memory t = [key.currency0, key.currency1];
         for (uint256 i; i < 2; i++) {
@@ -144,9 +150,11 @@ contract OpenVaultV9 is Script {
         uint256 fee = key.fee;
         if (fee == 0x800000) {
             require(hookFee != 0, "the hook sets the fee: pass the most a trade pays as HOOK_FEE");
-            fee = hookFee;
+            fee = 0;
         }
+        if (hookFee > fee) fee = hookFee;
         require(fee * 10 <= bandBps * 100 * 8, "the pool's fee is too near the band of the price check");
+        require(fee <= oneSidedBps * 100, "a deposit of one token would cost less than a trade in this pool");
     }
 
     /// the first deposit is there, and whoever made it has nearly all of the vault

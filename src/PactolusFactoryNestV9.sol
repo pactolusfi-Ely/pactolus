@@ -6,6 +6,8 @@ import {PactolusSplit} from "./PactolusSplit.sol";
 import {TickMath} from "./lib/TickMath.sol";
 import {PoolKey, IPoolManager, IStateView} from "./interfaces/IUniswapV4.sol";
 
+interface ISupply { function totalSupply() external view returns (uint256); }
+
 /// @dev the parts of a Nest pool hook (an ERC-1967 proxy, one per pool) this factory reads
 interface INestHook {
     function poolId() external view returns (bytes32);
@@ -78,6 +80,7 @@ contract PactolusFactoryNestV9 {
     uint32 public constant GRACE = 3 days;
     uint16 public constant MAX_PERF_FEE = 2000;
     int24 internal constant SWAP_REACH = 50; // ticks: maxSwapImpactBps of a new vault
+    int24 internal constant CHECK_BAND = 100; // ticks: how far from the market the price check lets the slow price be held
 
     /// @notice price check of a pair, given to vaults opened from then on, in place of `priceCheck`
     address public immutable priceCheck; // the check every other vault gets (PactolusCheckV9)
@@ -148,9 +151,12 @@ contract PactolusFactoryNestV9 {
         if (vaultFor[id][width] != address(0) && msg.sender != owner) revert Exists();
         int24 ts = key.tickSpacing;
         if (ts <= 0 || width < 4 * ts || width > 20_000 || width % (2 * ts) != 0) revert BadConfig();
-        // the edges, where a rebalance is allowed, lie further from the centre than its swap may reach (vault default). In a
-        // narrower range two moves at almost the same price could undo each other, at the holders' cost
-        if (width * 35 / 100 <= SWAP_REACH + ts) revert BadConfig();
+        // the edges, where a rebalance is allowed, lie further from the centre than its swap may reach (vault default) with the
+        // centre as far from the market as the price check allows. In a narrower range moves could undo each other, at the
+        // holders' cost
+        if (width * 35 / 100 <= SWAP_REACH + CHECK_BAND + ts) revert BadConfig();
+        _fits(key.currency0);
+        _fits(key.currency1);
 
         int24 c = tick / ts * ts;
         if (tick < 0 && c != tick) c -= ts;
@@ -221,8 +227,8 @@ contract PactolusFactoryNestV9 {
     function swapFeeOf(address vault) external view returns (uint256 pips) {
         if (creatorOf[vault] == address(0)) revert BadConfig();
         (bool ok, bytes memory r) = PactolusVaultV9(payable(vault)).hooks().staticcall{gas: 50_000}(abi.encodeCall(INestHook.extsload, (FEE_SLOT)));
-        if (ok && r.length == 32) pips = uint24(abi.decode(r, (uint256)) >> 24);
-        if (pips == 0) pips = 1e6;
+        uint256 word = ok && r.length == 32 ? abi.decode(r, (uint256)) : 0;
+        pips = word == 0 ? 1e6 : uint24(word >> 24); // a highest fee of 0 is a fee too
     }
 
     /// @notice Anyone: pause a vault whose Nest hook was upgraded to an untested implementation. Withdrawals stay open.
@@ -359,6 +365,11 @@ contract PactolusFactoryNestV9 {
             inst := create(0, 0x09, 0x37)
         }
         if (inst == address(0)) revert BadConfig();
+    }
+
+    /// @dev Uniswap v4 cannot pay out fees above int128: a token with a larger supply could block withdrawals
+    function _fits(address token) internal view {
+        if (token != address(0) && ISupply(token).totalSupply() > uint128(type(int128).max)) revert BadConfig();
     }
 
     /// @dev token symbol for the share name; never reverts (weird tokens get "?")

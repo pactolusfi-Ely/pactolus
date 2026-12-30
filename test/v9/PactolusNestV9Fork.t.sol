@@ -43,7 +43,7 @@ contract PactolusNestV9ForkTest is Test {
         );
         key = PoolKey(USDC, WHYPE, 0x800000, 10, HOOK_USDC);
         vm.prank(alice);
-        vault = PactolusVaultV9(payable(factory.createVault(key, 400)));
+        vault = PactolusVaultV9(payable(factory.createVault(key, 460)));
         trader = new Ex(PM, key);
         deal(USDC, address(trader), 1e15);
         deal(WHYPE, address(trader), 1e27);
@@ -117,10 +117,10 @@ contract PactolusNestV9ForkTest is Test {
         vm.store(fake, IMPL_SLOT, vm.load(HOOK_USDC, IMPL_SLOT));
         // same proxy code + impl, but its poolId points at the real pool, not this key
         vm.expectRevert(PactolusFactoryNestV9.HookNotAllowed.selector);
-        factory.createVault(PoolKey(USDC, WHYPE, 0x800000, 10, fake), 400);
+        factory.createVault(PoolKey(USDC, WHYPE, 0x800000, 10, fake), 460);
         // duplicate (pool, width)
         vm.expectRevert(PactolusFactoryNestV9.Exists.selector);
-        factory.createVault(key, 400);
+        factory.createVault(key, 460);
         // only the owner manages vaults
         vm.expectRevert(PactolusFactoryNestV9.NotOwner.selector);
         factory.ownerCall(address(vault), abi.encodeCall(PactolusVaultV9Module.setCap, (1)));
@@ -231,7 +231,7 @@ contract PactolusNestV9ForkTest is Test {
             1000, 2500, 0, 1 days, HOOK_USDC, factory.priceCheck(), HOOK_FACTORY);
         vm.startPrank(owner);
         f.proposeOracle(USDC, WHYPE, other);
-        f.createOfficial(key, 400);
+        f.createOfficial(key, 460);
         vm.warp(vm.getBlockTimestamp() + 30 days);
         vm.expectRevert(PactolusFactoryNestV9.NotReady.selector);
         f.applyOracle();
@@ -260,10 +260,13 @@ contract PactolusNestV9ForkTest is Test {
         assertEq(vault.keeper(), keeper);
     }
 
-    function test_narrowWidthsAreRefused() public {
-        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 160);
-        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 410);
-        factory.createVault(key, 180);
+    function test_narrowWidthsAndHugeSuppliesAreRefused() public {
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 440);
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 470);
+        vm.mockCall(WHYPE, abi.encodeWithSignature("totalSupply()"), abi.encode(uint256(1) << 127));
+        vm.expectRevert(PactolusFactoryNestV9.BadConfig.selector); factory.createVault(key, 480); // more than Uniswap v4 can count
+        vm.clearMockedCalls();
+        factory.createVault(key, 480);
     }
 
     function test_feesCompoundAndWithdraw() public {
