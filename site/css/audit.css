@@ -1,0 +1,40 @@
+/* /audit: the audit's findings and our comments */
+.audit { max-width: 920px; margin: 0 auto; padding: 44px 22px 60px; }
+.audit h1 { font-size: clamp(34px, 5vw, 54px); margin: 6px 0 0; }
+.audit h2 { font-size: clamp(24px, 3vw, 32px); margin: 0 0 14px; }
+.audit section { margin-top: 48px; scroll-margin-top: 116px; }
+.audit p, .audit li { font-size: 16.5px; line-height: 1.6; }
+.audit .note { font-size: 15px; color: var(--ink-2); }
+.audit code { font-size: .88em; overflow-wrap: anywhere; }
+.au-nav { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 16px; font-weight: 600; }
+.au-nav a { padding: 8px 0; }
+.au-sum { width: 100%; border-collapse: collapse; font-size: 16px; }
+.audit .au-sum th, .audit .au-sum td { padding: 11px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.audit .au-sum th:first-child { text-align: left; }
+.audit .au-sum .sum > * { font-weight: 700; }
+.au-f { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+.au-f[hidden] { display: none; }
+.au-f button { min-height: 44px; padding: 0 14px; font: 600 14.5px var(--serif); color: var(--ink); background: transparent; border: 1px solid var(--line); cursor: pointer; }
+.au-f button[aria-pressed="true"] { background: var(--ink); color: #faf6ec; border-color: var(--ink); }
+.au-f small { font-size: 13px; font-weight: 500; }
+.au-list { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
+.au-list li { padding: 18px 0; margin: 0; border-bottom: 1px solid var(--line); scroll-margin-top: 116px; }
+.au-list li[hidden] { display: none; }
+.audit .au-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 0; font-size: 14.5px; color: var(--ink-2); }
+.au-top b { color: var(--ink); }
+.au-top em { margin-left: auto; font-style: normal; font-weight: 600; color: var(--ink); }
+.au-top .k-fixed { color: #45601f; }
+.au-top .k-changed { color: #7a5210; }
+.audit .au-list h3 { font: 600 17px/1.4 var(--serif); letter-spacing: 0; text-transform: none; margin: 6px 0; overflow-wrap: anywhere; }
+.audit .au-a { margin: 0; font-size: 16px; }
+.au-pages img { display: block; width: 100%; height: auto; margin: 0 0 14px; background: #fff; border: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .audit { padding: 28px 16px 44px; }
+  .au-sum { font-size: 14px; table-layout: fixed; }
+  .audit .au-sum th, .audit .au-sum td { padding: 10px 2px; }
+  .audit .au-sum thead th { font-size: 12.5px; vertical-align: bottom; }
+  .audit .au-sum th:first-child { width: 28%; }
+  .audit .au-sum th:nth-child(3) { width: 12%; }
+  .audit .au-sum th:nth-child(5) { width: 24%; }
+  .audit .au-top em { margin-left: 0; }
+}

@@ -1081,7 +1081,7 @@
           ${v.launch ? "" : yieldRows(v, row)}
           ${v.v9 && v.nine ? row("Fee goes to", `${v.nine.feeTo.toLowerCase() === (v.next && C.nextOn ? C.next : C.v9).feeRouter.toLowerCase() ? "The fee router, for PCTLS stakers" : "Another address"} · ${link(v.nine.feeTo)}`) : ""}
           ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && !v.to && v.supply > V9.locked(v) ? row("One token alone", aloneTxt(v)) : ""}
-          ${v.v9 ? row("Outside audit", v.next ? `Zero Cool, December 2026 · <a href="/assets/pactolus-v9-audit-summary.pdf" target="_blank" rel="noopener">our summary</a>` : "Not of this version") : ""}
+          ${v.v9 ? row("Outside audit", v.next ? `Zero Cool, December 2026 · <a href="/audit">see the findings</a>` : "Not of this version") : ""}
           ${row("Withdraw", "Any time, even when paused")}
         </table>
         ${histBox(v)}
