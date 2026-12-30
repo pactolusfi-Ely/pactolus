@@ -6,6 +6,8 @@ window.PACTOLUS = {
     factory: "0x37CC8642cD80d6a35b98A985A4D98600CB3058BC",        // PactolusFactoryV9     "0x…"
     exits: "0x2fbBcDDfd811911Dc48586f8A2aFC6dd650a71BE",          // PactolusExitsV9       "0x…"   stop-loss / take-profit for V9 vaults
     feeRouter: "0x3aAefef8Ea5C0128Ea3802C417453A4A894BBdd8",      // PactolusFeeRouterV3   "0x…"   where the vaults' performance fee goes
+    // vaults of `factory` that are not in the list any more. They open at their own address and for wallets that hold shares in them
+    hide: ["0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917"],         // HYPE/KNTQ
     // Our vaults on other exchanges, one line each: the name is the tag on the vault, `exits` the stop-loss contract that
     // belongs to that factory. Only official vaults are listed. Read only with V9 on; a line with a missing or mistyped
     // part is left out.
@@ -15,8 +17,8 @@ window.PACTOLUS = {
     //                everybody else comes. To release a vault, put its address in. Without `vaults` every official one shows.
     //   { name: "Nest", factory: "0x…", exits: "0x…", vaults: ["0x…"] },      the name "Nest" also brings its texts (pool hook, paused)
     more: [
-      { name: "Ramses", kind: "cl", factory: "0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", exits: "0x62f058236F070F920125937e1A78246a8515EeCd", vaults: ["0x0F16fb1C83D45469A717D069CF316C60c29C5a9F"] },
-      { name: "Nest", factory: "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e", exits: "0x5a72bFAC73D383F22F05f262039494D4bbC9E6Bf", vaults: ["0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF"] },
+      { name: "Ramses", kind: "cl", factory: "0x6E77Ba3468718e71609Aa8385A7DeeEB770a0011", exits: "0x62f058236F070F920125937e1A78246a8515EeCd", vaults: [] },
+      { name: "Nest", factory: "0xBd89ad6011c4073223A4C609Cc63d98a4F4BC28e", exits: "0x5a72bFAC73D383F22F05f262039494D4bbC9E6Bf", vaults: [] },
     ],
   },
   // ---------------------------------------------------------------- the new contracts: their addresses go here, and only here
@@ -29,7 +31,7 @@ window.PACTOLUS = {
     feeRouter: "0xCe611B01FE8c6d6dAbe177A9270Ad87D95cbF654",                                                 // PactolusFeeRouterV3
     lines: [
       { name: "", factory: "0x0BD65Ee841FB1e30756634d7E941eA7A80c6A0A5", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [                // Uniswap v4: PactolusFactoryV9, PactolusExitsV9
-        { vault: "", replaces: "0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65" },     // HYPE/USDC
+        { vault: "0x394Dbcb7e6325768351847589C162BC8c918EA92", replaces: "0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65" },     // HYPE/USDC
         { vault: "", replaces: "0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917" },     // HYPE/KNTQ
       ] },
       { name: "Nest", factory: "0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775", exits: "0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2", vaults: [            // PactolusFactoryNestV9, PactolusExitsV9 (may be the same as above)
@@ -150,6 +152,7 @@ if (window.PACTOLUS.ordersFollow) document.querySelectorAll("[data-follow]").for
   const P = window.PACTOLUS, isAddr = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || "") && !/^0x0{40}$/.test(a);
   P.v9on = [P.v9.factory, P.v9.exits, P.v9.feeRouter].every(isAddr);
   P.oldExits = [];
+  P.hide = new Set((P.v9.hide || []).map((a) => a.toLowerCase()));
   P.v9more = []; P.shown = [];
   P.nextOn = false; P.moves = new Map();                             // moves: a vault that has been replaced -> the new one
   if (P.v9on) {

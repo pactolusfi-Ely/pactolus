@@ -803,7 +803,7 @@
   // ------------------------------------------------------------------ the app (/app): category bar left, its vaults right
   // each category: [eyebrow, title, what it is, create action on top of the page]
   const VIEWS = {
-    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed " + (C.shown.length ? "" : "Uniswap v4 ") + "range: the keeper moves it when the price drifts and folds the fees back in. " + (V9ON ? "You can bring one token or both. No outside audit yet: one is being prepared, and each vault has a deposit cap." : "\"Any mix\" vaults take just one token, with no swap."), null],
+    pactolus: ["Two tokens · run by Pactolus", "Pactolus vaults", "Our own vaults. Two tokens in one auto-managed " + (C.shown.length ? "" : "Uniswap v4 ") + "range: the keeper moves it when the price drifts and folds the fees back in. " + (V9ON ? "You can bring one token or both. Audited by Zero Cool. Bugs are still possible, so each vault has a deposit cap." : "\"Any mix\" vaults take just one token, with no swap."), null],
     community: ["Two tokens · opened by users", "Community vaults", "Vaults other users opened for their pairs. Same keeper and safety limits as ours, but we haven't reviewed the pool or the tokens: check them before you deposit.",
       ["pair", "+ Open a vault for any pair", "Earn part of its performance fee as the creator"]],
     single: ["One token", "Single-sided vaults", "Hold one token on one side of the price. A sell wall above the price sells only into buyers; a buy wall below it buys the dips. Nothing is swapped on deposit.",
@@ -1081,11 +1081,11 @@
           ${v.launch ? "" : yieldRows(v, row)}
           ${v.v9 && v.nine ? row("Fee goes to", `${v.nine.feeTo.toLowerCase() === (v.next && C.nextOn ? C.next : C.v9).feeRouter.toLowerCase() ? "The fee router, for PCTLS stakers" : "Another address"} · ${link(v.nine.feeTo)}`) : ""}
           ${v.v9 && v.nine && v.official && !PAUSED && !waiting(v) && !v.to && v.supply > V9.locked(v) ? row("One token alone", aloneTxt(v)) : ""}
-          ${v.v9 ? row("Outside audit", "Not yet. One is being prepared") : ""}
+          ${v.v9 ? row("Outside audit", v.next ? "Zero Cool, December 2026. A few small changes made after their review are not checked by them yet" : "Not of this version") : ""}
           ${row("Withdraw", "Any time, even when paused")}
         </table>
         ${histBox(v)}
-        <p class="muted small">Unaudited and capped. <a href="#guide">How it works and the risks</a></p></div>
+        <p class="muted small">${v.next ? "Capped. An audit lowers the risk, it does not remove it." : "Unaudited and capped."} <a href="#guide">How it works and the risks</a></p></div>
         ${window.V7 && !v.retired && !toolsIn(v) ? window.V7.tools(v) : ""}
       </div>`;
   }

@@ -71,7 +71,7 @@
     const f = F.find((x) => !x.old && low(x.addr) === low(factory || ""));
     return f ? of(f, low(addr), official) : null;
   }
-  const of = (f, addr, official) => ({ addr, factory: f.addr, old: f.old, official, exits: f.exits || C.exits, tag: f.tag || "", kind: f.kind || "", hidden: official && ((!!f.vaults && !f.vaults.includes(addr)) || C.moves.has(addr)), to: C.moves.get(addr) || "" });
+  const of = (f, addr, official) => ({ addr, factory: f.addr, old: f.old, official, exits: f.exits || C.exits, tag: f.tag || "", kind: f.kind || "", hidden: official && ((!!f.vaults && !f.vaults.includes(addr)) || C.moves.has(addr) || C.hide.has(addr)), to: C.moves.get(addr) || "" });
 
   let scan = null, line = Promise.resolve();
   /** -> [{ addr, factory, old }]. Comes back after the first page; `onMore` is called when a later page adds a vault. */

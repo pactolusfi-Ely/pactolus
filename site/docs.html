@@ -62,7 +62,7 @@
       <p class="lede">Pactolus runs automated liquidity vaults on <b data-venues="and">Uniswap v4</b> on <b>Elysium</b>, Kinetiq's Hyperliquid L2. You deposit a token pair once. The vault keeps a concentrated position near the current price, moves it when price wanders, and reinvests the trading fees it earns.</p>
 
       <div class="callout warn">
-        <b>Status: V9 vaults, not externally audited yet.</b> No outside firm has audited the contracts so far. An external audit is being prepared. Every vault has a deposit cap.
+        <b>Status: V9 vaults, audited by Zero Cool in December 2026.</b> The audit covers the new vault contracts. A few small changes made after their review are not checked by them yet. Auto-buy, Range Orders and the vaults from before are not covered. An audit lowers the risk but does not remove it, so every vault has a deposit cap.
       </div>
 
 <svg class="defs" width="0" height="0" aria-hidden="true"><defs>
@@ -401,7 +401,7 @@
         <h2>Risks</h2>
         <p>Please read these before depositing.</p>
         <ul class="risks">
-          <li><b>Smart contract risk.</b> No outside firm has audited the contracts yet; an external audit is being prepared. A bug could lose funds. Deposit caps limit how much is at risk.</li>
+          <li><b>Smart contract risk.</b> Zero Cool audited the new vault contracts in December 2026, but no audit finds everything. A bug could lose funds. Deposit caps limit how much is at risk.</li>
           <li><b>Impermanent loss.</b> As price moves, the vault ends up holding more of whichever token is falling. Re-centring makes that loss permanent, because it rebalances at the new price. A strongly trending market can cost more than the fees earned. Narrow ranges earn more fees but re-centre more often.</li>
           <li><b>Keeper and owner trust.</b> The keeper only chooses when to re-centre; the contract picks the range and limits the swap price. If somebody stole the keeper's key, they could not withdraw funds, but they could try to make the vault trade at bad prices. While the second key is working, its price has to agree too, so the harm would normally stay small. It can be larger when the market moves fast, or if both keys were stolen. The owner can remove a keeper at once. The owner can also pause deposits and change the cap at once. Adding a new keeper, changing the performance fee (up to 20%), the fee recipient, the price check or the safety settings, and handing over ownership each wait <b>24 hours</b> in public on-chain first. Neither the keeper nor the owner can withdraw your funds.</li>
           <li><b>Stop-loss orders.</b> They depend on two keys being online and on enough trading in the pool. They are not a guaranteed price, and in a fast market the sale can come late.</li>
@@ -425,14 +425,18 @@
           <tr><th>PactolusExitsV9 (Pactolus Stop-Loss / Take-Profit)</th><td><code data-v9-addr="exits"></code></td></tr>
           <tr data-v9-more hidden></tr>
           <tr><th>PactolusFeeRouterV3 (fee address of the vaults)</th><td><code data-v9-addr="feeRouter"></code></td></tr>
-          <tr><th>Vault HYPE/USDC 0.3%</th><td><code>0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65</code></td></tr>
-          <tr><th>Vault HYPE/KNTQ 0.3%</th><td><code>0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917</code></td></tr>
-          <tr><th>Vault HYPE/USDC on Ramses</th><td><code>0x0F16fb1C83D45469A717D069CF316C60c29C5a9F</code></td></tr>
-          <tr><th>Vault HYPE/USDC on Nest</th><td><code>0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF</code></td></tr>
-          <tr><th>Price check of the HYPE/USDC vault</th><td><code>0x1F0B2c6ddFafF35B9d269c174178b2f6B69d64bF</code></td></tr>
-          <tr><th>Vault implementation (V9)</th><td><code>0x7eCAbBC8E022244A80a3F4Da435Ef2B0fa6CAd80</code></td></tr>
-          <tr><th>Vault module (V9: income, owner settings)</th><td><code>0xF40750cA587D50DDc3653C9F3Bfc7bCA5067BC03</code></td></tr>
-          <tr><th>PactolusMathV9 (deposit pricing)</th><td><code>0x4A5243f328e7C21236b25D69Ff014b21609BACd5</code></td></tr>
+          <tr><th>Vault HYPE/USDC 0.3%</th><td><code>0x394Dbcb7e6325768351847589C162BC8c918EA92</code></td></tr>
+          <tr><th>Price check of this vault</th><td><code>0x3782f4b136F8688a6d33fc00a3721Eb800481C56</code></td></tr>
+          <tr><th>Its implementation and module</th><td><code>0x5bADFA88e0AF660CD7cd87bF278B01D85e2b7336</code><br><code>0xb14aa7057019309fb29047afa36553a2b88d79a5</code></td></tr>
+          <tr><th>PactolusMathV9 of this vault</th><td><code>0x37712537810173583F18e91A1BEf7085112811c6</code></td></tr>
+          <tr><th>Earlier vault HYPE/USDC 0.3% (withdraw)</th><td><code>0x22eBB2199CDE4d79E775639ECb2c503Db00a3b65</code></td></tr>
+          <tr><th>Earlier vault HYPE/KNTQ 0.3%</th><td><code>0x8278a6d5A9D759Bf8d81AFC36aE52cEee329F917</code></td></tr>
+          <tr><th>Earlier vault HYPE/USDC on Ramses</th><td><code>0x0F16fb1C83D45469A717D069CF316C60c29C5a9F</code></td></tr>
+          <tr><th>Earlier vault HYPE/USDC on Nest</th><td><code>0xe6a857E308032bf056bDF4BB05F91b9a56A92bfF</code></td></tr>
+          <tr><th>Price check of the earlier HYPE/USDC vault</th><td><code>0x1F0B2c6ddFafF35B9d269c174178b2f6B69d64bF</code></td></tr>
+          <tr><th>Implementation of the earlier vaults</th><td><code>0x7eCAbBC8E022244A80a3F4Da435Ef2B0fa6CAd80</code></td></tr>
+          <tr><th>Module of the earlier vaults (income, owner settings)</th><td><code>0xF40750cA587D50DDc3653C9F3Bfc7bCA5067BC03</code></td></tr>
+          <tr><th>PactolusMathV9 of the earlier vaults (deposit pricing)</th><td><code>0x4A5243f328e7C21236b25D69Ff014b21609BACd5</code></td></tr>
           <tr><th>PactolusRangeOrders (Pactolus Range Orders, HYPE / USDC)</th><td><code>0x084a1ae4fd0ce89778dd52da4e9881539824ecc7</code></td></tr>
           <tr data-autobuy-rows hidden></tr>
           <tr><th>PactolusStaking (PCTLS staking, no owner)</th><td><code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code></td></tr>
@@ -556,7 +560,7 @@
     </form>
   </dialog>
   <script src="js/nav.js?v=20261220v88"></script>
-  <script src="js/config.js?v=20261230v133"></script>
+  <script src="js/config.js?v=20261230v134"></script>
   <script src="js/eth.js?v=20261229v132"></script>
   <script src="js/poolmath.js?v=20261224v130"></script>
   <script src="js/wallet.js?v=20261229v132"></script>
