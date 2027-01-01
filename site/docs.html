@@ -62,7 +62,7 @@
       <p class="lede">Pactolus runs automated liquidity vaults on <b data-venues="and">Uniswap v4</b> on <b>Elysium</b>, Kinetiq's Hyperliquid L2. You deposit a token pair once. The vault keeps a concentrated position near the current price, moves it when price wanders, and reinvests the trading fees it earns.</p>
 
       <div class="callout warn">
-        <b>Status: V9 vaults, audited by Zero Cool in December 2026.</b> The audit covers the new vault contracts. Auto-buy, Range Orders and the vaults from before are not covered. An audit lowers the risk but does not remove it, so every vault has a deposit cap. <a href="/audit">See every finding and our comments</a>
+        <b>Status: V9 vaults, audited by Zero Cool in December 2026.</b> The audit covers the new vault contracts. Auto-buy, Range Orders, staking and the vaults from before are not covered. An audit lowers the risk but does not remove it, so every vault has a deposit cap. <a href="/audit">See every finding and our comments</a>
       </div>
 
 <svg class="defs" width="0" height="0" aria-hidden="true"><defs>
@@ -131,6 +131,7 @@
           </svg>
           <figcaption>The position earns while price is inside the band. When price drifts into the outer 15% on either side, the keeper moves the band back around the price.</figcaption>
         </figure>
+        <p><b>How wide is the range?</b> About <b>±6%</b> around its centre in our HYPE/USDC vaults and the HYPE/KNTQ vault on Uniswap v4. The HYPE/KNTQ vault on Nest uses a wider one, from about <b>16% below to 20% above</b>, because KNTQ moves more. A wider range earns less per dollar and stays in range longer.</p>
         <p>Native HYPE is supported directly: in HYPE pairs HYPE is <code>currency0</code>, and you send it as plain HYPE with no wrapping.</p>
       </section>
 
@@ -145,7 +146,7 @@
         <ul>
           <li>The part of your deposit that matches the vault's current mix gets shares exactly pro-rata, like any balanced deposit.</li>
           <li>The rest is valued at the <b>least favourable</b> of the recent prices the vault knows: the pool, the keeper's reference, the second key's price, the slow anchor and the recent low and high. Nobody can enter at the cost of the others that way.</li>
-          <li>That extra part pays <b>0.30% to the people already in the vault</b><span data-on="Nest" hidden> (1% in our vault on Nest)</span>.</li>
+          <li>That extra part pays <b>0.30% to the people already in the vault</b><span data-on="Nest" hidden> (1% in our vaults on Nest)</span>.</li>
           <li>All such one-token parts share a <b>daily allowance of 20% of the vault's shares</b>, which refills evenly over 24 hours. The site shows how much fits right now. If more than 1% of your deposit would be lost to these limits, it is refused: deposit less, or bring some of the other token.</li>
         </ul>
         <p>The site shows a <b>No swap</b> option, on by default. Turn it off to have the site swap part of it first and deposit a balanced pair instead.</p>
@@ -332,7 +333,7 @@
         <p>Uniswap v4 pools have no built-in time-weighted average price (TWAP). Without one, an attacker could push the pool price with a large swap and then deposit at the distorted price, or trick a re-centre into selling at a bad price. Pactolus uses these prices instead:</p>
         <ul>
           <li><b>Reference price.</b> Follows the market within minutes. Deposits, compounds and re-centres revert unless it is at most <b>15 minutes</b> old and the pool price is within <b>1.5%</b> of it.</li>
-          <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>5% per day</b>. The vault centres every new range on the anchor and only swaps near it.</li>
+          <li><b>Anchor price.</b> Follows the reference slowly: by at most <b>10% per day</b> in our HYPE/USDC vaults and the HYPE/KNTQ vault on Uniswap v4 (5% until January 1, 2027), and <b>5% per day</b> in the HYPE/KNTQ vault on Nest. The vault centres every new range on the anchor and only swaps near it.</li>
           <li><b>Second key's price.</b> A separate key on another machine posts a price it takes from the market outside the pool. Deposits, compounds and re-centres also need this price to be at most <b>15 minutes</b> old and within <b>1%</b> of the pool. For HYPE / USDC, independent price feeds have to agree as well.</li>
           <li data-on="Ramses" hidden><b>The pool's own average.</b> Pools on Ramses do keep an average price. A vault there also compares the reference with the pool's average of the last 30 minutes.</li>
         </ul>
@@ -346,7 +347,7 @@
             <text x="520" y="100" class="tx sm">a real move: followed</text>
             <line x1="60" y1="192" x2="84" y2="192" class="pr spot"/><text x="90" y="196" class="tx l sm">pool price</text>
             <line x1="190" y1="192" x2="214" y2="192" class="pr ref"/><text x="220" y="196" class="tx l sm">reference (minutes)</text>
-            <line x1="360" y1="192" x2="384" y2="192" class="pr anc"/><text x="390" y="196" class="tx l sm">anchor (max 5% a day)</text>
+            <line x1="360" y1="192" x2="384" y2="192" class="pr anc"/><text x="390" y="196" class="tx l sm">anchor (slow, daily limit)</text>
           </svg>
           <figcaption>The vault only acts when the pool, the slow reference and the second key's price agree.</figcaption>
         </figure>
@@ -359,8 +360,8 @@
           <tr><th>Deposit fee</th><td>None</td></tr>
           <tr><th>Withdrawal fee</th><td>None</td></tr>
           <tr><th>Management fee</th><td>None</td></tr>
-          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, shown on its page: 10% now, hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It goes to the fee router <code data-v9-addr="feeRouter"></code>, which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of it is for stakers and <b>25%</b> goes to the vault's creator, the Pactolus treasury on Pactolus vaults. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
-          <tr><th>Uneven deposits</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.30%</b><span data-on="Nest" hidden> (1% in our vault on Nest)</span>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
+          <tr><th>Performance fee</th><td>A share of the <b>swap fees the vault earns</b>, shown on its page: 10% now, hard-capped at <b>20%</b> in the contract. It is never taken from your principal. It goes to the fee router <code>0xCe611B01FE8c6d6dAbe177A9270Ad87D95cbF654</code> (earlier vaults: <code data-v9-addr="feeRouter"></code>), which converts it to HYPE / USDC for <b>$PCTLS stakers</b> (see <a href="#staking">Staking</a>). <b>75%</b> of it is for stakers and <b>25%</b> goes to the vault's creator, the Pactolus treasury on Pactolus vaults. With the 10% fee that is 7.5% and 2.5% of the swap fees.</td></tr>
+          <tr><th>Uneven deposits</th><td>The part of a deposit that doesn't match the vault's mix pays <b>0.30%</b><span data-on="Nest" hidden> (1% in our vaults on Nest)</span>, which stays in the vault for the existing holders. The matching part pays nothing.</td></tr>
           <tr><th>Swap-first deposits</th><td>When the site swaps part of a one-token deposit for you (with No swap turned off), 0.15% of what that swap returns goes to the Pactolus treasury.</td></tr>
           <tr><th>One-token deposits</th><td>When you add liquidity directly with only one token, 0.15% of the swapped half's output goes to the Pactolus treasury. No fee when you bring both tokens.</td></tr>
           <tr><th>Pool fee</th><td>Paid by traders to the pool (for example 0.3%). This is what the vault earns.<span data-on="Ramses" hidden> On Ramses the exchange sets the fee, can change it at any time and keeps part of it (a quarter now). Our figures count only what is left for the liquidity.</span></td></tr>
@@ -522,21 +523,21 @@
             <li><b>Your rewards stay yours.</b> Unstaking books what you have earned first; claim it before or after.</li>
             <li><b>No site needed.</b> If pactolus.fun is offline, call <code>unstake(amount)</code> on the staking contract on the explorer. Amounts have 18 decimals: 1 PCTLS = <code>1000000000000000000</code>.</li>
           </ul></div>
-        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> has <b>no owner and no admin keys</b>: nobody can change the split, pause it or take the funds. The fee router <code data-v9-addr="feeRouter"></code> has an owner with one narrow power: it can remove a sale route for a fee token at once, and can add one or hand over ownership only after a public 3-day wait. It cannot take tokens out directly or change where the HYPE and USDC go; there is no sweep or rescue. A bad route could sell a fee token too cheaply, which is why every new one is public for 3 days first. Routes may use hookless pools or hooks that pass the safety check under <a href="#community">Hooked pools</a>. Anyone can trigger every step, and the keeper does so automatically.</p>
-        <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The contracts are new and have not been audited by an outside firm: use amounts you can afford to lose.</p>
+        <p>The staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> has <b>no owner and no admin keys</b>: nobody can change the split, pause it or take the funds. The fee router <code>0xCe611B01FE8c6d6dAbe177A9270Ad87D95cbF654</code> (earlier vaults: <code data-v9-addr="feeRouter"></code>) has an owner with one narrow power: it can remove a sale route for a fee token at once, and can add one or hand over ownership only after a public 3-day wait. It cannot take tokens out directly or change where the HYPE and USDC go; there is no sweep or rescue. A bad route could sell a fee token too cheaply, which is why every new one is public for 3 days first. Routes may use hookless pools or hooks that pass the safety check under <a href="#community">Hooked pools</a>. Anyone can trigger every step, and the keeper does so automatically.</p>
+        <p class="note">Rewards depend on vault volume and fees; nothing here is a promise of returns. The staking contract has not been audited by an outside firm. The fee router of the new vaults was part of the <a href="/audit">Zero Cool audit</a>. Use amounts you can afford to lose.</p>
       </section>
 
       <section id="faq">
         <h2>FAQ</h2>
-        <details><summary>Why build on Uniswap instead of a new exchange?</summary><p>Almost all swap volume on Elysium already flows through Uniswap v4 (about $13M a day), and every wallet and aggregator routes there. A new exchange would start with empty pools and no routing. Building on Uniswap means vault liquidity earns from that existing flow from day one.</p></details>
+        <details><summary>Why build on Uniswap instead of a new exchange?</summary><p>Almost all swap volume on Elysium already flows through Uniswap v4, and every wallet and aggregator routes there. A new exchange would start with empty pools and no routing. Building on Uniswap means vault liquidity earns from that existing flow from day one.</p></details>
         <details><summary>Can I lose money?</summary><p>Yes. See <a href="#risks">Risks</a>. The main ways are impermanent loss in a trending market and smart contract risk.</p></details>
         <details><summary>Why are deposits waiting for a price?</summary><p>A vault takes deposits only while the pool price, the keeper's reference and the second key's price are fresh and close together. After a sharp move, or if one of the two keys is offline, deposits wait and open again by themselves. You can withdraw the whole time.</p></details>
-        <details><summary>Have the contracts been audited?</summary><p>Not by an outside firm yet. An external audit is being prepared. Until then every vault has a deposit cap.</p></details>
-        <details><summary>Can I deposit only one token?</summary><p>Yes. It goes in as it is, with no swap. The uneven part pays 0.30%<span data-on="Nest" hidden> (1% in our vault on Nest)</span> to existing holders, and all such deposits share a daily allowance of 20% of the vault. Turn off No swap to have the site swap part of it for you first.</p></details>
+        <details><summary>Have the contracts been audited?</summary><p>The new V9 vault contracts, yes: Zero Cool audited them in December 2026 and reviewed our fixes. Auto-buy, Range Orders, staking, the keeper programs and our earlier vaults were not part of it. An audit does not find everything, so every vault has a deposit cap. <a href="/audit">See every finding and our comments</a>.</p></details>
+        <details><summary>Can I deposit only one token?</summary><p>Yes. It goes in as it is, with no swap. The uneven part pays 0.30%<span data-on="Nest" hidden> (1% in our vaults on Nest)</span> to existing holders, and all such deposits share a daily allowance of 20% of the vault. Turn off No swap to have the site swap part of it for you first.</p></details>
         <details><summary>Why do I get back a different mix of tokens than I put in?</summary><p>Your share of the vault is a share of the position, and the position's token mix changes as price moves through the range. The value of what you get back is your fraction of the vault's total value at that moment.</p></details>
         <details><summary>Can I always unstake my PCTLS?</summary><p>Yes, at any time, with no lock or waiting period. No one can pause or block it, including Pactolus. Rewards you have earned stay claimable. If the site is down, call <code>unstake</code> on the staking contract <code>0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40</code> on the explorer.</p></details>
         <details><summary>What happens if Pactolus disappears?</summary><p>Withdrawals need no keeper, no site and no owner. You can call <code>withdraw</code> on the vault contract directly from a block explorer or any wallet that can send contract calls.</p></details>
-        <details><summary>Can vaults run on pools with a hook?</summary><p>The contracts allow it for hooks that Pactolus has allowlisted after a public 24-hour wait. The vaults the site offers now are on pools without a hook.</p></details>
+        <details><summary>Can vaults run on pools with a hook?</summary><p>The contracts allow it for hooks that Pactolus has allowlisted after a public 24-hour wait. <span data-off="Nest">The vaults the site offers now are on pools without a hook.</span><span data-on="Nest" hidden>Our vaults on Nest are on pools with Nest's own hook; our Uniswap v4 vaults are on pools without one. See <a href="#community">Hooked pools</a>.</span></p></details>
       </section>
 
       <section id="glossary">

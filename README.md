@@ -17,33 +17,53 @@
 
 ## What it does
 
-- **Pools:** browse any Uniswap v4 pool and see where its liquidity sits.
-- **Range check:** see how a range would have done before you add a dollar.
-- **Direct LP:** add liquidity straight through Uniswap v4's own contracts. Your position stays in your wallet.
-- **Vaults:** deposit once, and a keeper moves the range back around the price when it drifts and folds the fees back in.
+- **Vaults:** deposit once, and a keeper moves the range back around the price when it drifts and folds the fees back in. Vaults run on Uniswap v4 and Nest.
+- **Your fees, your way:** let them compound, take them as income, or have Auto-buy turn them into another token.
+- **Stop-loss / take-profit:** orders on your vault shares. They are not a guaranteed price.
+- **Staking:** stake $PCTLS and share the vaults' performance fee, paid in HYPE and USDC.
+- **Swap, pools and direct LP:** swap, browse any Uniswap v4 pool, see where its liquidity sits, and add liquidity through Uniswap's own contracts.
+
+User docs: [pactolus.fun/docs](https://pactolus.fun/docs)
 
 ## Contracts (Elysium, chain 99901)
 
-| Contract | Address (verified on [the explorer](https://elysium.kinetiq.xyz)) |
-|---|---|
-| PactolusFactoryV4 (open: anyone can create a vault) | `0x404cDED4099020B772Be60C1353daBf40a3eFB38` |
-| PactolusVaultV4 implementation | `0xB1661208eeD9320549A6c2b295314e521eb8C55E` |
-| Vault pHYPE-KNTQ (0.3%, official) | `0xd4B9825a3f166A8021739d53C74c8730B320Ce51` |
-| Vault pHYPE-USDC (0.3%, official) | `0xC8bB2D09438dFC69292969aE07e8B3E48e054f55` |
-| $PCTLS token | `0xdcF07e937fc04aC32CA58d5C580753497451e4c0` |
-| Treasury (fee address) | `0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639` |
+The live vaults are **V9**. Their source is on the branch [`v9-fixes`](https://github.com/pactolusfi-Ely/pactolus/tree/v9-fixes), commit `8757a47`. The `contracts/` folder on this branch holds the earlier versions, staking and Range Orders.
 
-All contracts are verified on the [Elysium explorer](https://elysium.kinetiq.xyz); vaults are EIP-1167 clones of the verified implementation. The v1 and v3 vaults are retired and empty. User docs: [pactolus.fun/docs](https://pactolus.fun/docs).
+| Vault | Range | Address |
+|---|---|---|
+| HYPE/USDC on Uniswap v4 | about ±6% | `0x394Dbcb7e6325768351847589C162BC8c918EA92` |
+| HYPE/KNTQ on Uniswap v4 | about ±6% | `0xb038B7bA841F29a9Ed8BCa816321050d556A2eA3` |
+| HYPE/USDC on Nest | about ±6% | `0x572b370FF12461fcFC172c4096a4A170E0cD45Df` |
+| HYPE/KNTQ on Nest | about -16% to +20% | `0x7c377f927cC312A99CF5e1ee8966971fC12cEc74` |
+
+| Contract | Address |
+|---|---|
+| PactolusFactoryV9 (Uniswap v4) | `0x0BD65Ee841FB1e30756634d7E941eA7A80c6A0A5` |
+| PactolusFactoryNestV9 (Nest) | `0xdF069d0df7ad0909c450DdFc7cD76C9eE503C775` |
+| PactolusExitsV9 (stop-loss / take-profit) | `0xF140DA41231fa37cb4d43e972BF27E6F7F1bBCF2` |
+| PactolusFeeRouterV3 | `0xCe611B01FE8c6d6dAbe177A9270Ad87D95cbF654` |
+| PactolusStaking | `0xcFBAC9C54005E0A9d548FD5a5F4bBB717c9FAC40` |
+| $PCTLS token | `0xdcF07e937fc04aC32CA58d5C580753497451e4c0` |
+| Treasury | `0x4e431A0b9be857419C26bD6fFFC9966b9cB7a639` |
+
+All other addresses, earlier vaults included, are in the [docs](https://pactolus.fun/docs). Earlier vaults are closed to deposits; withdrawals stay open.
 
 ## Security
 
-The vaults are tested on a fork of mainnet but are **not audited**, so each vault has a small deposit cap. Direct liquidity uses only Uniswap's own contracts.
+Zero Cool audited the V9 vault contracts in December 2026 and reviewed our fixes. Every finding, with our comments: [pactolus.fun/audit](https://pactolus.fun/audit).
+
+Auto-buy, Range Orders, staking, the keeper programs and the earlier vaults were **not** part of the audit. An audit lowers the risk but does not remove it, so every vault has a deposit cap.
 
 Found something? Reach us on X at [@pactolus_fi](https://x.com/pactolus_fi).
 
 ### Trust model
 
-Withdrawals depend on nothing but the vault contract and Uniswap, and work even while deposits are paused. The **keeper** only decides *when* to act: it posts a reference price and calls `rebalance` or `redeploy`, but the vault centres the new range on a slow on-chain anchor (it can drift at most 5% a day) and only swaps near it, so a compromised keeper cannot move the range or trade far from the market. Whatever does not fit the range's ratio goes into a one-sided reserve range next to the price (no swap), so it keeps earning. Anyone can open a vault for a hookless pool; community vaults get the same keeper and owner controls and only take deposits once the owner sets a cap. The **owner** can pause deposits, change the cap and fee recipient, and remove the keeper at once; adding a keeper, raising the performance fee (hard max 20%), changing safety settings and handing over ownership wait 24 hours in public. Neither role can move user funds. Hooked pools are refused, since a hook could block withdrawals. Details in [contracts/README.md](contracts/README.md#roles-and-trust).
+- **Withdrawals** need no keeper, no fresh price and no owner, and work while deposits are paused. Vaults on Nest also depend on Nest's pool hook, which Nest can replace.
+- **The keeper** only decides *when* to act. The contract picks the range, centred on a slow on-chain anchor with a daily limit, and limits every swap.
+- **A second key** on another machine posts its own price. Deposits, compounding and re-centring need both prices to be fresh and to agree, and every stop-loss sale needs both keys.
+- **The owner** can pause deposits, change the cap and remove a keeper at once. New keepers, fee changes (hard maximum 20%), the price check, safety settings and ownership wait 24 hours in public.
+
+Neither key nor the owner can withdraw user funds. More in the [docs](https://pactolus.fun/docs#risks).
 
 ---
 
@@ -53,10 +73,10 @@ Withdrawals depend on nothing but the vault contract and Uniswap, and work even 
 
 | Path | What it is |
 |---|---|
-| [`contracts/`](contracts/) | Foundry project: `PactolusVaultV4` / `PactolusFactoryV4` (live), the retired v1–v3, fork tests and deploy scripts. See [contracts/README.md](contracts/README.md). |
-| [`keeper/`](keeper/) | Node.js bot (viem) that posts reference prices, re-centres, redeploys leftovers and compounds, for every vault of one or more factories. |
+| [`contracts/`](contracts/) | Foundry project: the earlier vault versions, staking and Range Orders, with fork tests and deploy scripts. The live V9 contracts are on [`v9-fixes`](https://github.com/pactolusfi-Ely/pactolus/tree/v9-fixes). |
+| [`keeper/`](keeper/) | Node.js bot (viem) that posts reference prices, re-centres, redeploys leftovers and compounds. This is the version for the vaults before V9; the V9 bots are not published here yet. |
 | [`indexer/`](indexer/) | Python (stdlib only) indexer that writes rolling 24h stats for every Uniswap pool to `pools.json`, and tick-level liquidity plus each hour's price range and fees for every active v4 pool (up to 200) to `depth.json`. |
-| [`site/`](site/) | Static site with no build step and no dependencies: home page (`index.html`), pools list (`pools.html`), vaults (`vaults.html`), one page per pool with liquidity map and add-liquidity (`pool.html?id=…`), your positions (`positions.html`) and docs (`docs.html`). Direct liquidity goes through Uniswap's own v4 PositionManager, Permit2 and (for one-token deposits) Universal Router (`js/lp.js`); `depth.html` only redirects old links. |
+| [`site/`](site/) | Static site with no build step: home page (`index.html`), the dApp (`app.html`), docs (`docs.html`), audit (`audit.html`) and the partner page (`embed.html`). Direct liquidity goes through Uniswap's own v4 PositionManager, Permit2 and Universal Router (`js/lp.js`). |
 
 ## How the pieces fit
 
@@ -76,7 +96,7 @@ Withdrawals depend on nothing but the vault contract and Uniswap, and work even 
 
 - The **site** reads vault state straight from the chain over JSON-RPC, and reads pool stats from `pools.json`.
 - The **indexer** never touches the vaults. It only follows the swap events of Uniswap v3 and v4.
-- The **keeper** is the only component that sends transactions, and only to vaults listed by the factory.
+- The **keeper** sends transactions only to vaults listed by the factories. For V9 vaults a second key posts its own price as well; it is not in the picture.
 
 ## Quick start (local)
 
@@ -119,7 +139,7 @@ cd keeper && npm install && RPC_URL=http://127.0.0.1:8545 FACTORY=<printed FACTO
 
 | Component | Settings |
 |---|---|
-| Site | `site/js/config.js`: chain, RPC, explorer and `factory` (`null` shows the "Opening soon" card). |
+| Site | `site/js/config.js`: chain, RPC, explorer, factories, vaults and the other contract addresses. |
 | Indexer | `PACTOLUS_RPC` env var (defaults to the public RPC); `--out` and `--state` directories. |
 | Keeper | `RPC_URL`, `FACTORY`, `KEEPER_PRIVATE_KEY` (required); `TICK_MS` (30000), `COMPOUND_HOURS` (6), `DRY_RUN=1`, `STATUS_FILE`. |
 | Contracts | `foundry.toml` has the `elysium` RPC endpoint. Deploy parameters are env vars, see [contracts/README.md](contracts/README.md#deploying). |
