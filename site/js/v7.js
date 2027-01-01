@@ -870,6 +870,25 @@
   }
 
   // ------------------------------------------------------------------ staking
+  const T_QUEUED = "0xe114f078c24460cb738328235dcc6af2caa745463f20e476f5dad162812d0a29";   // RewardQueued(token, from, amount)
+  /** What stakers have earned since the start, claimed or not: everything that came in, less what still waits or streams. rewards: { token: answer of rewards(token) } */
+  function earnedSoFar(logs, rewards, now) {
+    return Object.entries(rewards).map(([token, r]) => {
+      let sum = logs.reduce((a, l) => (BigInt(l.topics[1]) === BigInt(token) ? a + BigInt(l.data) : a), 0n);
+      const end = W256(r, 0), last = W256(r, 1), from = now > last ? now : last;
+      sum -= W256(r, 4) + (end > from ? (end - from) * W256(r, 2) / 10n ** 18n : 0n);
+      return sum > 0n ? sum : 0n;
+    });
+  }
+  async function stakersTotal(r) {
+    const el = $("#stAll"); if (!el) return;
+    try {
+      const logs = await rpc("eth_getLogs", [{ address: C.staking, topics: [T_QUEUED], fromBlock: "0x18a0000", toBlock: "latest" }]);
+      const [h, u] = earnedSoFar(logs, r, BigInt(Math.floor(Date.now() / 1000)));
+      el.innerHTML = `${fmt(units(h, 18))} <span>HYPE</span><br>${fmt(units(u, 6))} <span>USDC</span>`;
+    } catch { el.textContent = "—"; }
+  }
+
   async function stake(el) {
     if (!C.staking) { el.innerHTML = `<div class="app-empty">PCTLS staking opens soon.</div>`; return; }
     const me = W.address;
@@ -888,7 +907,8 @@
     const big = (x) => (Math.abs(x) >= 1e6 ? (x / 1e6).toFixed(2) + "M" : fmt(x));
     el.innerHTML = `<div class="app-tiles st-tiles">
         <div><dt>Total staked</dt><dd>${big(units(total, 18))}</dd><small>PCTLS</small></div>
-        <div><dt>Paid to stakers</dt><dd>${fmt(wH)} <span>HYPE</span><br>${fmt(wU)} <span>USDC</span></dd><small>per week, right now</small></div>
+        <div><dt>Total to stakers</dt><dd id="stAll">…</dd><small>since the start, claimed or not</small></div>
+        <div><dt>Being paid now</dt><dd>${fmt(wH)} <span>HYPE</span><br>${fmt(wU)} <span>USDC</span></dd><small>per week, to all stakers</small></div>
         ${me ? `<div><dt>Your stake</dt><dd>${big(units(mine, 18))}</dd><small>PCTLS · ${share.toFixed(2)}% of all staked</small></div>
         <div><dt>Your rewards</dt><dd>${fmt(units(eH, 18))} <span>HYPE</span><br>${fmt(units(eU, 6))} <span>USDC</span></dd><small>ready to claim</small></div>` : ""}</div>
       ${!me ? `<div class="app-empty">Connect a wallet to stake. <button type="button" class="btn gold" id="stConnect">Connect wallet</button></div>` : `
@@ -903,6 +923,7 @@
           <li>Unstaking does not lose your rewards: what you earned stays yours to claim.</li>
           <li>Even if this site is offline, you can unstake on the <a href="${C.explorer}/address/${C.staking}?tab=write_contract" target="_blank" rel="noopener">explorer</a> with <code>unstake</code>.</li></ul></div>
       <p class="muted small">Up to 75% of the Pactolus performance fee from the vaults goes to stakers (the other 25% to each vault's creator; fee tokens the router cannot sell stay in the router), paid in HYPE and USDC over 7 days, in proportion to your share of everything staked.</p>`;
+    stakersTotal({ [NATIVE]: r[1], [USDC]: r[2] });
     $("#stConnect")?.addEventListener("click", () => window.UI.openWallets(() => stake(el)));
     if (!me) return;
     const st = (m) => { $("#stSt").textContent = m; };
@@ -933,5 +954,5 @@
     mount(v, t0, t1, reload).catch(() => { $("#v7tools").innerHTML = `<p class="muted">The Elysium RPC is busy; try again in a moment.</p>`; });
   }
 
-  window.V7 = { tools, mount, stake, open, cached };
+  window.V7 = { tools, mount, stake, open, cached, earnedSoFar };
 })();
